@@ -34,9 +34,9 @@ static void runTestSuiteWithFailureTracking(const char* suiteName, void (*testFu
     if (const uint32_t failuresAfterSuite = Unity.TestFailures; failuresAfterSuite > failuresBeforeSuite) {
         uint32_t suiteFailureCount = failuresAfterSuite - failuresBeforeSuite;
         suiteFailures.emplace_back(suiteName, suiteFailureCount);
-        ESP_LOGI(TAG, "❌ %s suite had %lu failure(s)", suiteName, suiteFailureCount);
+        ESP_LOGI(TAG, "%s suite had %lu failure(s)", suiteName, suiteFailureCount);
     } else {
-        ESP_LOGI(TAG, "✅ %s suite passed all tests", suiteName);
+        ESP_LOGI(TAG, "%s suite passed all tests", suiteName);
     }
 }
 
@@ -96,7 +96,7 @@ extern "C" void run_all_tests(void) {
     ESP_LOGI(TAG, "==================================================");
     
     if (total_failures > 0) {
-        ESP_LOGE(TAG, "❌ %lu test(s) failed in the following test suites:", total_failures);
+        ESP_LOGE(TAG, "%lu test(s) failed in the following test suites:", total_failures);
         ESP_LOGE(TAG, "");
         
         // Show which suites had failures
@@ -108,11 +108,11 @@ extern "C" void run_all_tests(void) {
         }
         
         ESP_LOGE(TAG, "");
-        ESP_LOGE(TAG, "🔍 FAILING TEST DETAILS:");
+        ESP_LOGE(TAG, "FAILING TEST DETAILS:");
         ESP_LOGE(TAG, "   Scroll up to find lines containing ':FAIL:' in format:");
         ESP_LOGE(TAG, "   test_function_name:FAIL: Expected 116000000 Was 0");
         ESP_LOGE(TAG, "");
-        ESP_LOGE(TAG, "📋 FAILING TESTS SUMMARY:");
+        ESP_LOGE(TAG, "FAILING TESTS SUMMARY:");
         
         // Display individual failing test names
         if (!individualFailingTests.empty()) {
@@ -127,7 +127,7 @@ extern "C" void run_all_tests(void) {
         
         ESP_LOGE(TAG, "");
     } else {
-        ESP_LOGI(TAG, "✅ All tests passed!");
+        ESP_LOGI(TAG, "All tests passed!");
     }
 }
 #endif

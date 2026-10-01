@@ -462,15 +462,16 @@ namespace radio {
             return;
         }
 
+        // Radio answers repeat on every boot sync; log at INFO only when the stored value changes.
         if (num == 1 || num == 2) {
-            radioManager.getState().transverter.store(true, std::memory_order_relaxed);
-            if (isAnswer)
+            const bool changed = !radioManager.getState().transverter.exchange(true, std::memory_order_relaxed);
+            if (isAnswer && changed)
                 ESP_LOGI(TAG_EX, "Transverter enabled via EX056 answer (value: %.*s)", int(value.size()), value.data());
             else
                 ESP_LOGD(TAG_EX, "Transverter enabled via EX056 (value: %.*s)", int(value.size()), value.data());
         } else if (num == 0) {
-            radioManager.getState().transverter.store(false, std::memory_order_relaxed);
-            if (isAnswer)
+            const bool changed = radioManager.getState().transverter.exchange(false, std::memory_order_relaxed);
+            if (isAnswer && changed)
                 ESP_LOGI(TAG_EX, "Transverter disabled via EX056 answer (value: %.*s)", int(value.size()),
                      value.data());
             else
@@ -496,9 +497,9 @@ namespace radio {
         // (optional) clamp/validate range if the command has limits, e.g.:
         // num = std::clamp(num, 0, 255);
 
-        radioManager.getState().hfLinearAmpControl.store(num, std::memory_order_relaxed);
+        const bool changed = radioManager.getState().hfLinearAmpControl.exchange(num, std::memory_order_relaxed) != num;
 
-        if (isAnswer)
+        if (isAnswer && changed)
             ESP_LOGI(TAG_EX, "HF Linear Amp Control updated to %d from radio EX059", num);
         else
             ESP_LOGD(TAG_EX, "HF Linear Amp Control set to %d via EX059", num);
@@ -517,8 +518,8 @@ namespace radio {
             return;
         }
 
-        radioManager.getState().vhfLinearAmpControl.store(num, std::memory_order_relaxed);
-        if (isAnswer)
+        const bool changed = radioManager.getState().vhfLinearAmpControl.exchange(num, std::memory_order_relaxed) != num;
+        if (isAnswer && changed)
             ESP_LOGI(TAG_EX, "VHF Linear Amp Control updated to %d from radio EX060", num);
         else
             ESP_LOGD(TAG_EX, "VHF Linear Amp Control set to %d via EX060", num);
@@ -546,16 +547,16 @@ namespace radio {
         }
 
         if (mode == 0) {
-            radioManager.getState().drvConnectorMode = 0;
-            if (isAnswer)
+            const bool changed = radioManager.getState().drvConnectorMode.exchange(0) != 0;
+            if (isAnswer && changed)
                 ESP_LOGI(TAG_EX, "DRV Connector updated to DRO mode from radio EX085 (value: %.*s)", int(value.size()),
                      value.data());
             else
                 ESP_LOGD(TAG_EX, "DRV Connector set to DRO mode via EX085 (value: %.*s)", int(value.size()),
                      value.data());
         } else if (mode == 1) {
-            radioManager.getState().drvConnectorMode = 1;
-            if (isAnswer)
+            const bool changed = radioManager.getState().drvConnectorMode.exchange(1) != 1;
+            if (isAnswer && changed)
                 ESP_LOGI(TAG_EX, "DRV Connector updated to ANT mode from radio EX085 (value: %.*s)", int(value.size()),
                      value.data());
             else

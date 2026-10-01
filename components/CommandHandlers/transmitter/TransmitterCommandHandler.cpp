@@ -194,7 +194,7 @@ namespace radio
             }
             else if (!state.tryAcquireTx(command.source, currentTime))
             {
-                ESP_LOGW(TAG, "❌ TX DENIED: Source %s cannot acquire TX (owned by source %d)",
+                ESP_LOGW(TAG, "TX DENIED: Source %s cannot acquire TX (owned by source %d)",
                          sourceToString(command.source), state.getTxOwner());
                 return false;
             }
@@ -204,17 +204,17 @@ namespace radio
             {
             case TX_MODE_SEND:
                 state.isTuning.store(false);
-                ESP_LOGI(TAG, "✅ TX STATE: Set to SEND (MIC) mode by %s", sourceToString(command.source));
+                ESP_LOGI(TAG, "TX STATE: Set to SEND (MIC) mode by %s", sourceToString(command.source));
                 break;
 
             case TX_MODE_DATA_SEND:
                 state.isTuning.store(false);
-                ESP_LOGI(TAG, "✅ TX STATE: Set to DATA SEND (ACC2/USB) mode by %s", sourceToString(command.source));
+                ESP_LOGI(TAG, "TX STATE: Set to DATA SEND (ACC2/USB) mode by %s", sourceToString(command.source));
                 break;
 
             case TX_MODE_TUNE:
                 state.isTuning.store(true);
-                ESP_LOGI(TAG, "✅ TX STATE: Set to TUNE mode by %s", sourceToString(command.source));
+                ESP_LOGI(TAG, "TX STATE: Set to TUNE mode by %s", sourceToString(command.source));
                 break;
             default:
                 ESP_LOGW(TAG, "Unknown TX mode:%i", mode);
@@ -232,7 +232,7 @@ namespace radio
             }
             else
             {
-                ESP_LOGW(TAG, "❌ TX BLOCKED: Command not sent to radio (check cache/source policy)");
+                ESP_LOGW(TAG, "TX BLOCKED: Command not sent to radio (check cache/source policy)");
             }
             // Route TX state to AI-enabled interfaces (mimicking radio Answer behavior)
             const std::string txMsg = formatTXResponse(mode);
@@ -278,7 +278,7 @@ namespace radio
 
                 // Invalidate IF cache so next query rebuilds with updated TX state
                 state.commandCache.record("IF", 0);
-                ESP_LOGD(TAG, "🔄 TX ANSWER: Invalidated IF cache to reflect TX state");
+                ESP_LOGD(TAG, "TX ANSWER: Invalidated IF cache to reflect TX state");
             }
 
             // Use unified routing for TX answers
@@ -321,13 +321,13 @@ namespace radio
                 // Not the current owner and TX is actually owned by someone else.
                 if (command.isLocal())
                 {
-                    ESP_LOGW(TAG, "⚠️ RX override: %s requested RX while owned by source %d — forcing release",
+                    ESP_LOGW(TAG, "RX override: %s requested RX while owned by source %d - forcing release",
                              sourceToString(command.source), previousOwner);
                     forceRelease = true;
                 }
                 else
                 {
-                    ESP_LOGW(TAG, "❌ RX DENIED: Source %s cannot release TX (owned by source %d)",
+                    ESP_LOGW(TAG, "RX DENIED: Source %s cannot release TX (owned by source %d)",
                              sourceToString(command.source), previousOwner);
                     return false;
                 }
@@ -352,7 +352,7 @@ namespace radio
             }
             else
             {
-                ESP_LOGW(TAG, "❌ RX BLOCKED: Command not sent to radio (check cache/source policy)");
+                ESP_LOGW(TAG, "RX BLOCKED: Command not sent to radio (check cache/source policy)");
             }
 
             // Radio send succeeded (or was not required) -- now release ownership.
@@ -374,7 +374,7 @@ namespace radio
 
             state.isTuning.store(false);
             radioManager.forceReleasePrimaryControl();
-            ESP_LOGI(TAG, "✅ RX STATE: Set to RX mode by %s", sourceToString(command.source));
+            ESP_LOGI(TAG, "RX STATE: Set to RX mode by %s", sourceToString(command.source));
 
             // Route RX state to AI-enabled interfaces (mimicking radio Answer behavior)
             const std::string rxMsg = buildCommand("RX");
@@ -392,7 +392,7 @@ namespace radio
             const uint64_t currentTime = esp_timer_get_time();
             if (state.forceReleaseTx(currentTime))
             {
-                ESP_LOGI(TAG, "✅ RX STATE: Confirmed RX mode from radio - TX ownership force released");
+                ESP_LOGI(TAG, "RX STATE: Confirmed RX mode from radio - TX ownership force released");
             }
 
             state.isTuning.store(false);
@@ -413,11 +413,11 @@ namespace radio
             const uint64_t currentTime = esp_timer_get_time();
             if (state.forceReleaseTx(currentTime))
             {
-                ESP_LOGI(TAG, "✅ RX ANSWER: TX ownership force released due to radio RX answer");
+                ESP_LOGI(TAG, "RX ANSWER: TX ownership force released due to radio RX answer");
 
                 // Invalidate IF cache so next query rebuilds with updated TX/RX state
                 state.commandCache.record("IF", 0);
-                ESP_LOGD(TAG, "🔄 RX ANSWER: Invalidated IF cache to reflect RX state");
+                ESP_LOGD(TAG, "RX ANSWER: Invalidated IF cache to reflect RX state");
             }
 
             // Radio is the ultimate authority: an RX Answer means any in-progress tune

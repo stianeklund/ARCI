@@ -115,7 +115,7 @@ namespace radio
         if (isQuery(cmd))
         {
             // FA; - Query VFO A frequency
-            ESP_LOGD(TAG, "🔍 FA Query received - source: %s", cmd.isLocal() ? "LOCAL" : "REMOTE");
+            ESP_LOGD(TAG, "FA Query received - source: %s", cmd.isLocal() ? "LOCAL" : "REMOTE");
 
             // Block external USB queries during tuning to prevent interference
             /*if (rm.getState().isTuning.load() && cmd.isUsb()) {
@@ -728,7 +728,7 @@ namespace radio
             }
 
             rm.updateRxVfo(vfo);
-            ESP_LOGI(TAG, "✅ FR STATE: Updated local RX VFO to %d", vfo);
+            ESP_LOGI(TAG, "FR STATE: Updated local RX VFO to %d", vfo);
             return true;
         }
 
@@ -740,7 +740,7 @@ namespace radio
             if (vfo >= 0 && vfo <= 2)
             {
                 const bool changed = rm.updateRxVfo(vfo);
-                ESP_LOGI(TAG, "✅ FR ANSWER: Updated local RX VFO to %d", vfo);
+                ESP_LOGD(TAG, "FR ANSWER: Updated local RX VFO to %d", vfo);
                 if (changed && cmd.source == CommandSource::Remote)
                 {
                     const uint64_t now = esp_timer_get_time();
@@ -808,7 +808,7 @@ namespace radio
             }
 
             rm.updateTxVfo(actualTxVfo);
-            ESP_LOGI(TAG, "✅ FT STATE: Updated local TX VFO to %d (A=0/B=1)", actualTxVfo);
+            ESP_LOGI(TAG, "FT STATE: Updated local TX VFO to %d (A=0/B=1)", actualTxVfo);
             return true;
         }
 
@@ -823,7 +823,7 @@ namespace radio
                 // Absolute TX VFO from radio
                 const int actualTxVfo = ftParam;
                 const bool changed = rm.updateTxVfo(actualTxVfo);
-                ESP_LOGI(TAG, "✅ FT ANSWER: Updated local TX VFO to %d (A=0/B=1)", actualTxVfo);
+                ESP_LOGD(TAG, "FT ANSWER: Updated local TX VFO to %d (A=0/B=1)", actualTxVfo);
                 if (changed && cmd.source == CommandSource::Remote)
                 {
                     const uint64_t now = esp_timer_get_time();

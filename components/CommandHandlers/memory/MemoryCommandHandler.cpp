@@ -213,7 +213,7 @@ bool MemoryCommandHandler::handleMR(const RadioCommand& command,
                 if (channel >= MIN_MEMORY_CHANNEL && channel <= MAX_MEMORY_CHANNEL) {
                     radioManager.getState().memoryChannel.store(static_cast<uint16_t>(channel));
                     std::string response = formatMRResponse(radioManager.getState(), channel, splitSelector);
-                    ESP_LOGI(MemoryCommandHandler::TAG, "MR query ch=%d sel=%c — synthesized locally", channel, splitSelector);
+                    ESP_LOGI(MemoryCommandHandler::TAG, "MR query ch=%d sel=%c - synthesized locally", channel, splitSelector);
                     respondToSource(command, response, usbSerial, radioManager);
                     return true;
                 }
@@ -224,7 +224,7 @@ bool MemoryCommandHandler::handleMR(const RadioCommand& command,
             if (memChannel.valid && memChannel.channel >= MIN_MEMORY_CHANNEL && memChannel.channel <= MAX_MEMORY_CHANNEL) {
                 radioManager.getState().memoryChannel.store(static_cast<uint16_t>(memChannel.channel));
                 std::string response = formatMRResponse(radioManager.getState(), memChannel.channel);
-                ESP_LOGI(MemoryCommandHandler::TAG, "MR query ch=%d — synthesized (fallback)", memChannel.channel);
+                ESP_LOGI(MemoryCommandHandler::TAG, "MR query ch=%d - synthesized (fallback)", memChannel.channel);
                 respondToSource(command, response, usbSerial, radioManager);
                 return true;
             }

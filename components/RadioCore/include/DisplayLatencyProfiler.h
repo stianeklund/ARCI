@@ -197,17 +197,18 @@ class DisplayLatencyProfiler
         if (rtxCount > 0 || rtxDrops > 0)
         {
             const uint32_t rtxAvg = rtxStats.count > 0 ? static_cast<uint32_t>(rtxStats.sum / rtxStats.count) : 0;
-            const bool abnormal = rtxDrops > 0 || rtxStats.max >= 100'000;
-            if (abnormal)
+            // Only drops are abnormal: a long queue age without drops is the pacer doing
+            // its job during a burst (e.g. boot sync), so it stays a diagnostic.
+            if (rtxDrops > 0)
             {
-                ESP_LOGW(TAG, "RadioTX abnormal: sends=%lu rate=%lu/s pacing=%lums drops=%lu queueMs(avg=%lu max=%lu)",
+                ESP_LOGW(TAG, "RadioTX abnormal: sends=%lu rate=%lu/s pacingWaitMs=%lu drops=%lu queueMs(avg=%lu max=%lu)",
                          static_cast<unsigned long>(rtxCount), static_cast<unsigned long>(rtxCount / 10),
                          static_cast<unsigned long>(rtxPacing / 1000), static_cast<unsigned long>(rtxDrops),
                          static_cast<unsigned long>(rtxAvg / 1000), static_cast<unsigned long>(rtxStats.max / 1000));
             }
             else
             {
-                ESP_LOGD(TAG, "RadioTX: sends=%lu rate=%lu/s pacing=%lums drops=0 queueMs(avg=%lu max=%lu)",
+                ESP_LOGD(TAG, "RadioTX: sends=%lu rate=%lu/s pacingWaitMs=%lu drops=0 queueMs(avg=%lu max=%lu)",
                          static_cast<unsigned long>(rtxCount), static_cast<unsigned long>(rtxCount / 10),
                          static_cast<unsigned long>(rtxPacing / 1000),
                          static_cast<unsigned long>(rtxAvg / 1000), static_cast<unsigned long>(rtxStats.max / 1000));

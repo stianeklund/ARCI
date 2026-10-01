@@ -8,6 +8,7 @@
 #include <memory>
 #include <sstream>
 #include "NvsManager.h"
+#include "DropLogThrottle.h"
 #include "ExtendedCommandHandler.h"
 #include "RadioCommand.h"
 #include "esp_err.h"
@@ -248,11 +249,12 @@ namespace radio
     esp_err_t RadioManager::startTasks()
     {
         // Initialize TX timeout monitoring task
-        constexpr uint32_t TX_TIMEOUT_STACK_WORDS = 4096; // ~16 KB on Xtensa
-        ESP_LOGI(RadioManager::TAG, "Starting TX timeout monitoring task (stack=%lu words)",
-                 static_cast<unsigned long>(TX_TIMEOUT_STACK_WORDS));
+        // ESP-IDF's xTaskCreate takes the stack depth in bytes (not StackType_t words).
+        constexpr uint32_t TX_TIMEOUT_STACK_BYTES = 4096;
+        ESP_LOGD(RadioManager::TAG, "Starting TX timeout monitoring task (stack=%lu bytes)",
+                 static_cast<unsigned long>(TX_TIMEOUT_STACK_BYTES));
 
-        BaseType_t result = xTaskCreate(txTimeoutTask, "tx_timeout", TX_TIMEOUT_STACK_WORDS, this, 5, &txTimeoutTaskHandle_);
+        BaseType_t result = xTaskCreate(txTimeoutTask, "tx_timeout", TX_TIMEOUT_STACK_BYTES, this, 5, &txTimeoutTaskHandle_);
         if (result != pdPASS)
         {
             ESP_LOGE(RadioManager::TAG, "Failed to create TX timeout task");
@@ -355,7 +357,7 @@ namespace radio
         displaySerial_ = display;
         if (displaySerial_)
         {
-            ESP_LOGI(RadioManager::TAG, "Display serial registered for mirroring SET commands");
+            ESP_LOGD(RadioManager::TAG, "Display serial registered for mirroring SET commands");
         }
         else
         {
@@ -370,7 +372,7 @@ namespace radio
         tcp0Bridge_ = bridge;
         if (tcp0Bridge_)
         {
-            ESP_LOGI(RadioManager::TAG, "TCP0 bridge registered for CAT command routing");
+            ESP_LOGD(RadioManager::TAG, "TCP0 bridge registered for CAT command routing");
         }
         else
         {
@@ -383,7 +385,7 @@ namespace radio
         tcp1Bridge_ = bridge;
         if (tcp1Bridge_)
         {
-            ESP_LOGI(RadioManager::TAG, "TCP1 bridge registered for CAT command routing");
+            ESP_LOGD(RadioManager::TAG, "TCP1 bridge registered for CAT command routing");
         }
         else
         {
@@ -545,7 +547,7 @@ namespace radio
 
     void RadioManager::requestFrequencyUpdate()
     {
-        ESP_LOGI(TAG, "📡 Requesting frequency update: invalidating FA/FB/IF cache and querying radio");
+        ESP_LOGI(TAG, "Requesting frequency update: invalidating FA/FB/IF cache and querying radio");
 
         // Invalidate cache entries for frequency-related commands
         state_.commandCache.invalidate("FA");
@@ -815,7 +817,7 @@ namespace radio
         const bool oldPower = state_.powerOn.exchange(powerOn);
         if (oldPower != powerOn)
         {
-            ESP_LOGI(TAG, "🔌 Power state changed: %s -> %s", oldPower ? "ON" : "OFF", powerOn ? "ON" : "OFF");
+            ESP_LOGI(TAG, "Power state changed: %s -> %s", oldPower ? "ON" : "OFF", powerOn ? "ON" : "OFF");
 
             // Control display backlight based on power state
             if (displaySerial_)
@@ -900,12 +902,12 @@ namespace radio
         {
             if (mutexWaitUs >= 1000)
             {
-                ESP_LOGW(RadioManager::TAG, "🔒 Mutex contention: %.1f ms wait for: %.*s",
+                ESP_LOGW(RadioManager::TAG, "Mutex contention: %.1f ms wait for: %.*s",
                          mutexWaitUs / 1000.0, static_cast<int>(std::min(message.size(), size_t(16))), message.data());
             }
             else
             {
-                ESP_LOGW(RadioManager::TAG, "🔒 Mutex contention: %llu us wait for: %.*s",
+                ESP_LOGW(RadioManager::TAG, "Mutex contention: %llu us wait for: %.*s",
                          mutexWaitUs, static_cast<int>(std::min(message.size(), size_t(16))), message.data());
             }
         }
@@ -915,12 +917,12 @@ namespace radio
         {
             if (processingUs >= 1000)
             {
-                ESP_LOGW(RadioManager::TAG, "⚠️ Slow command: %.1f ms processing: %.*s",
+                ESP_LOGW(RadioManager::TAG, "Slow command: %.1f ms processing: %.*s",
                          processingUs / 1000.0, static_cast<int>(std::min(message.size(), size_t(16))), message.data());
             }
             else
             {
-                ESP_LOGW(RadioManager::TAG, "⚠️ Slow command: %llu us processing: %.*s",
+                ESP_LOGW(RadioManager::TAG, "Slow command: %llu us processing: %.*s",
                          processingUs, static_cast<int>(std::min(message.size(), size_t(16))), message.data());
             }
         }
@@ -928,12 +930,12 @@ namespace radio
         // Detailed performance logging at VERBOSE level
         if (totalUs >= 1000)
         {
-            ESP_LOGV(RadioManager::TAG, "📊 Dispatch: mutex=%.1f ms, processing=%.1f ms, total=%.1f ms",
+            ESP_LOGV(RadioManager::TAG, "Dispatch: mutex=%.1f ms, processing=%.1f ms, total=%.1f ms",
                      mutexWaitUs / 1000.0, processingUs / 1000.0, totalUs / 1000.0);
         }
         else
         {
-            ESP_LOGV(RadioManager::TAG, "📊 Dispatch: mutex=%llu us, processing=%llu us, total=%llu us",
+            ESP_LOGV(RadioManager::TAG, "Dispatch: mutex=%llu us, processing=%llu us, total=%llu us",
                      mutexWaitUs, processingUs, totalUs);
         }
 
@@ -1097,23 +1099,23 @@ namespace radio
     {
         if (command.empty())
         {
-            ESP_LOGE(RadioManager::TAG, "❌ BLOCKED empty command to radio");
+            ESP_LOGE(RadioManager::TAG, "BLOCKED empty command to radio");
             return false;
         }
         if (!command.ends_with(';'))
         {
-            ESP_LOGE(RadioManager::TAG, "❌ BLOCKED command missing semicolon: '%.*s'", (int)command.size(),
+            ESP_LOGE(RadioManager::TAG, "BLOCKED command missing semicolon: '%.*s'", (int)command.size(),
                      command.data());
             return false;
         }
         if (command.size() < 3)
         {
-            ESP_LOGE(RadioManager::TAG, "❌ BLOCKED command too short: len=%zu", command.size());
+            ESP_LOGE(RadioManager::TAG, "BLOCKED command too short: len=%zu", command.size());
             return false;
         }
         if (command.size() > RADIO_TX_CMD_MAX)
         {
-            ESP_LOGE(RadioManager::TAG, "❌ BLOCKED command too long: len=%zu (max=%zu)", command.size(),
+            ESP_LOGE(RadioManager::TAG, "BLOCKED command too long: len=%zu (max=%zu)", command.size(),
                      RADIO_TX_CMD_MAX);
             return false;
         }
@@ -1121,7 +1123,7 @@ namespace radio
         {
             if (c < 32 && c != ';')
             {
-                ESP_LOGE(RadioManager::TAG, "❌ BLOCKED command with invalid char (ASCII %d)", (int)c);
+                ESP_LOGE(RadioManager::TAG, "BLOCKED command with invalid char (ASCII %d)", (int)c);
                 return false;
             }
         }
@@ -1152,7 +1154,7 @@ namespace radio
             if (nowUs - lastSuppressLogUs > 1'000'000) // at most once per second
             {
                 lastSuppressLogUs = nowUs;
-                ESP_LOGI(RadioManager::TAG, "⚡ User power-off: suppressing radio traffic (e.g. '%.*s')",
+                ESP_LOGI(RadioManager::TAG, "User power-off: suppressing radio traffic (e.g. '%.*s')",
                          (int)command.size(), command.data());
             }
             return true;
@@ -1232,14 +1234,13 @@ namespace radio
         radioTxDropCount_.fetch_add(1, std::memory_order_relaxed);
         DisplayLatencyProfiler::instance().markRadioTxDrop();
         // Rate-limit the warning: a full queue is a burst symptom and would otherwise
-        // spam the log at the exact moment the system is already under load.
-        static uint64_t lastDropLogUs = 0;
-        const uint64_t nowUs = esp_timer_get_time();
-        if (nowUs - lastDropLogUs > 1'000'000) // at most once per second
+        // spam the log at the exact moment the system is already under load. One line
+        // per second at most, carrying the drops folded into it.
+        static DropLogThrottle dropLog;
+        if (const uint32_t drops = dropLog.recordDrop(esp_timer_get_time()); drops > 0)
         {
-            lastDropLogUs = nowUs;
-            ESP_LOGW(RadioManager::TAG, "Radio-TX queue full, dropped command '%.*s' (len=%zu)",
-                     (int)command.size(), command.data(), command.size());
+            ESP_LOGW(RadioManager::TAG, "Radio-TX queue full: %lu dropped in last interval (latest '%.*s')",
+                     static_cast<unsigned long>(drops), static_cast<int>(command.size()), command.data());
         }
     }
 
@@ -1247,7 +1248,7 @@ namespace radio
     {
         if (command == nullptr)
         {
-            ESP_LOGE(RadioManager::TAG, "❌ BLOCKED null command pointer");
+            ESP_LOGE(RadioManager::TAG, "BLOCKED null command pointer");
             return false;
         }
         return sendRadioCommand(std::string_view{command});
@@ -1314,7 +1315,7 @@ namespace radio
     void RadioManager::radioTxDrainTask(void *pvParameters)
     {
         auto *self = static_cast<RadioManager *>(pvParameters);
-        ESP_LOGI(RadioManager::TAG, "Radio-TX drainer task started (min gap: %llu us)",
+        ESP_LOGD(RadioManager::TAG, "Radio-TX drainer task started (min gap: %llu us)",
                  static_cast<unsigned long long>(RADIO_TX_MIN_GAP_US));
 
         RadioTxItem item{};
@@ -1463,6 +1464,10 @@ namespace radio
         };
         bool poweredOn = true;
 
+        const uint64_t bootStartUs = esp_timer_get_time();
+        ESP_LOGI(TAG, "Boot sync started (%zu core + %zu common + %zu EX queries)", BOOT_SEQUENCE_SIZE,
+                 BOOT_PHASE2_CMD_COUNT, EX_MENU_COUNT);
+
         // Transverter state first: TX/RX frequency handling depends on it, so it must be
         // known before the bulk queries below. Its EX menus are skipped in phase 2 when
         // this sync ran, so each is queried once per power-on.
@@ -1473,8 +1478,6 @@ namespace radio
         self->applyCurrentBandTunerSetting();
 
         // Phase 1: core state queries
-        ESP_LOGI(TAG, "Boot sequence phase 1: %zu core commands", BOOT_SEQUENCE_SIZE);
-
         for (size_t i = 0; poweredOn && i < BOOT_SEQUENCE_SIZE; i++)
         {
             if (*bootSequence_[i] == '\0')
@@ -1483,13 +1486,6 @@ namespace radio
         }
 
         // Phase 2: common programmer commands + all 100 EX menu queries
-        if (poweredOn)
-        {
-            ESP_LOGI(TAG, "Boot sequence phase 1 completed");
-            ESP_LOGI(TAG, "Boot sequence phase 2: %zu common + %zu EX queries",
-                     BOOT_PHASE2_CMD_COUNT, EX_MENU_COUNT);
-        }
-
         for (size_t i = 0; poweredOn && i < BOOT_PHASE2_CMD_COUNT; i++)
         {
             poweredOn = sendWhilePowered(bootPhase2Commands_[i]);
@@ -1509,13 +1505,23 @@ namespace radio
             // Wait for final responses to be processed before saving
             vTaskDelay(pdMS_TO_TICKS(500));
 
-            ESP_LOGI(TAG, "Boot sequence phase 2 completed - saving EX menu to NVS");
-
             // Save verified EX menu state to NVS
+            esp_err_t saveErr = ESP_ERR_INVALID_STATE; // no NvsManager wired
             if (self->nvsManager_)
             {
                 auto *nvs = static_cast<NvsManager *>(self->nvsManager_);
-                nvs->saveExtendedMenu();
+                saveErr = nvs->saveExtendedMenu();
+            }
+
+            const auto elapsedMs = static_cast<unsigned long long>((esp_timer_get_time() - bootStartUs) / 1000);
+            if (saveErr == ESP_OK)
+            {
+                ESP_LOGI(TAG, "Boot sync done in %llu ms; EX menu saved", elapsedMs);
+            }
+            else
+            {
+                ESP_LOGW(TAG, "Boot sync done in %llu ms; EX menu not saved: %s", elapsedMs,
+                         esp_err_to_name(saveErr));
             }
         }
         else
@@ -1570,11 +1576,11 @@ namespace radio
         // Only sync when powered on, keepAlive set, and radio connected
         if (!state_.powerOn.load() || !state_.keepAlive.load() || !isRadioConnected())
         {
-            ESP_LOGI(RadioManager::TAG, "Skip transverter menu sync: powerOn=%d keepAlive=%d connected=%d",
+            ESP_LOGD(RadioManager::TAG, "Skip transverter menu sync: powerOn=%d keepAlive=%d connected=%d",
                      (int)state_.powerOn.load(), (int)state_.keepAlive.load(), (int)isRadioConnected());
             return false;
         }
-        ESP_LOGI(RadioManager::TAG, "Synchronizing transverter-related menu settings with radio");
+        ESP_LOGD(RadioManager::TAG, "Synchronizing transverter-related menu settings with radio");
 
         // Query critical transverter-related menu settings (EX056 transverter enable,
         // EX059/EX060 HF/VHF linear amplifier control, EX085 DRV connector function).
@@ -1775,7 +1781,7 @@ namespace radio
         state_.atTuning.store(false, std::memory_order_relaxed);
         state_.commandCache.update("AC", getCurrentTimestamp());
         sendRadioCommand(enabled ? "AC010;" : "AC000;");
-        ESP_LOGI(TAG, "Applied saved ATU %s for band %d", enabled ? "IN" : "THRU", band);
+        ESP_LOGD(TAG, "Applied saved ATU %s for band %d", enabled ? "IN" : "THRU", band);
     }
 
     void RadioManager::persistTunerBandSettings() const
@@ -1875,7 +1881,7 @@ namespace radio
     {
         if (const bool oldSplit = state_.split.exchange(enabled); oldSplit != enabled)
         {
-            ESP_LOGI(RadioManager::TAG, "🔀 SPLIT: Split mode updated: %s -> %s", oldSplit ? "ON" : "OFF",
+            ESP_LOGI(RadioManager::TAG, "SPLIT: Split mode updated: %s -> %s", oldSplit ? "ON" : "OFF",
                      enabled ? "ON" : "OFF");
             applyAutoFilterPolicy();
             return true;
@@ -2582,10 +2588,12 @@ namespace radio
     void RadioManager::txTimeoutTask(void *pvParameters)
     {
         auto *radioManager = static_cast<RadioManager *>(pvParameters);
-        ESP_LOGI(RadioManager::TAG, "TX timeout monitoring task started (check interval: 1s)");
+        ESP_LOGD(RadioManager::TAG, "TX timeout monitoring task started (check interval: 1s)");
 
         const TickType_t interval = pdMS_TO_TICKS(1000); // Check every 1 second for faster recovery
 
+        // Warn only when free stack drops below this floor; new minima above it are diagnostics.
+        constexpr uint32_t TX_TIMEOUT_STACK_WARN_FLOOR_BYTES = 512;
         uint32_t minWatermark = UINT32_MAX;
         while (true)
         {
@@ -2597,19 +2605,29 @@ namespace radio
             if (const uint32_t watermark = uxTaskGetStackHighWaterMark(nullptr); watermark < minWatermark)
             {
                 minWatermark = watermark;
-                ESP_LOGW(RadioManager::TAG, "tx_timeout stack watermark: %lu words",
-                         static_cast<unsigned long>(watermark));
+                // ESP-IDF's uxTaskGetStackHighWaterMark reports bytes, not StackType_t words.
+                if (watermark < TX_TIMEOUT_STACK_WARN_FLOOR_BYTES)
+                {
+                    ESP_LOGW(RadioManager::TAG, "tx_timeout stack low: %lu bytes free (floor %lu)",
+                             static_cast<unsigned long>(watermark),
+                             static_cast<unsigned long>(TX_TIMEOUT_STACK_WARN_FLOOR_BYTES));
+                }
+                else
+                {
+                    ESP_LOGD(RadioManager::TAG, "tx_timeout stack watermark: %lu bytes",
+                             static_cast<unsigned long>(watermark));
+                }
             }
 #endif
 
             // Check for TX timeout and force release if needed
             if (radioManager->getState().isTxTimedOut(currentTime))
             {
-                ESP_LOGW(RadioManager::TAG, "⏰ TX timeout detected (owner: %d), force releasing TX",
+                ESP_LOGW(RadioManager::TAG, "TX timeout detected (owner: %d), force releasing TX",
                          radioManager->getState().getTxOwner());
                 if (radioManager->getState().forceReleaseTx(currentTime))
                 {
-                    ESP_LOGW(RadioManager::TAG, "🚨 TX timeout recovery: issuing emergency RX command");
+                    ESP_LOGW(RadioManager::TAG, "TX timeout recovery: issuing emergency RX command");
                     // dispatchMessage runs this through handleRX, which now sends "RX;" via
                     // sendUrgentRadioCommand (front-of-queue, with a direct-write fallback if
                     // the paced queue is saturated). A dropped enqueue can therefore no longer
@@ -2640,7 +2658,7 @@ namespace radio
             // Fresh timestamp: currentTime was sampled before the TX-timeout handling above.
             if (shouldClearStuckTuning(radioManager->getState(), esp_timer_get_time()))
             {
-                ESP_LOGW(RadioManager::TAG, "⏰ Stuck isTuning flag cleared (no encoder activity for >1s, not transmitting)");
+                ESP_LOGW(RadioManager::TAG, "Stuck isTuning flag cleared (no encoder activity for >1s, not transmitting)");
                 radioManager->getState().isTuning.store(false);
                 radioManager->getState().tuningStopTime.store(0);
             }
@@ -2657,7 +2675,7 @@ namespace radio
                     const bool freshIf = state.commandCache.isFresh("IF", currentTime, 400000ULL);
                     if (!freshIf)
                     {
-                        ESP_LOGD(RadioManager::TAG, "🔍 TX active: polling radio status for RX transition");
+                        ESP_LOGD(RadioManager::TAG, "TX active: polling radio status for RX transition");
                         // Send directly to radio to bypass handleLocalQueryStandard's TX-mode cache
                         // The dispatcher's TX-mode optimization would just return cached state
                         // without actually querying the radio, so we'd never detect RX transition
@@ -2693,10 +2711,10 @@ namespace radio
             // Check for TX timeout and force release if needed (redundant check for safety)
             if (radioManager->getState().isTxTimedOut(currentTime))
             {
-                ESP_LOGW(RadioManager::TAG, "⏰ TX timeout detected in keepalive, force releasing TX");
+                ESP_LOGW(RadioManager::TAG, "TX timeout detected in keepalive, force releasing TX");
                 if (radioManager->getState().forceReleaseTx(currentTime))
                 {
-                    ESP_LOGW(RadioManager::TAG, "🚨 TX timeout recovery (keepalive): issuing emergency RX command");
+                    ESP_LOGW(RadioManager::TAG, "TX timeout recovery (keepalive): issuing emergency RX command");
                     bool mirrored = false;
                     if (radioManager->panelHandler_)
                     {
@@ -3075,7 +3093,7 @@ esp_err_t packAndSaveExMenu(NvsManager& nvs) {
 
     esp_err_t err = nvs.saveExMenuBlob(data);
     if (err == ESP_OK) {
-        ESP_LOGI("NvsManager", "EX menu saved to NVS (%zu populated values)", populated);
+        ESP_LOGD("NvsManager", "EX menu saved to NVS (%zu populated values)", populated);
     }
     return err;
 }

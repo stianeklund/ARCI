@@ -76,7 +76,7 @@ void NvsManager::saveWorkerTask(void* arg) {
 }
 
 esp_err_t NvsManager::loadAndSyncOnStartup() {
-    ESP_LOGI(TAG, "Starting load and sync sequence");
+    ESP_LOGD(TAG, "Starting load and sync sequence");
     
     // Load previously saved state
     esp_err_t ret = loadRadioState();
@@ -101,7 +101,7 @@ esp_err_t NvsManager::loadAndSyncOnStartup() {
             ESP_LOGW(TAG, "Failed to save radio state after sync: %s", esp_err_to_name(ret));
         }
     } else {
-        ESP_LOGI(TAG, "Interface off or radio disconnected - skipping sync");
+        ESP_LOGD(TAG, "Interface off or radio disconnected - skipping sync");
     }
     
     return ESP_OK;
@@ -112,16 +112,14 @@ void NvsManager::onPowerStateChange(bool powerOn, bool oldState) {
         ESP_LOGE("NvsManager", "Static instance not available for callback");
         return;
     }
-    
-    ESP_LOGI(s_instance->TAG, "Power state callback: %s -> %s", 
-             oldState ? "ON" : "OFF", powerOn ? "ON" : "OFF");
-    
+
+    // Power ON needs nothing here: the boot sync re-reads the radio and saves the EX menu.
     if (!powerOn && oldState) {
         // Power turning OFF - defer the flash commits to the save worker. This callback
         // runs inside CAT dispatch (under dispatchMutex_); doing the writes here would
         // stall every other interface for the duration of the flash-cache-blocking commit.
         if (s_instance->m_saveTaskHandle != nullptr) {
-            ESP_LOGI(s_instance->TAG, "Power turning OFF - signaling deferred NVS save");
+            ESP_LOGD(s_instance->TAG, "Power turning OFF - signaling deferred NVS save");
             xTaskNotifyGive(s_instance->m_saveTaskHandle);
         } else {
             // Worker unavailable (creation failed): fall back to inline save.
@@ -129,9 +127,6 @@ void NvsManager::onPowerStateChange(bool powerOn, bool oldState) {
             s_instance->saveRadioState();
             s_instance->saveExtendedMenu();
         }
-    } else if (powerOn && !oldState) {
-        // Power turning ON - will be handled by separate sync mechanism
-        ESP_LOGI(s_instance->TAG, "Power turning ON - sync and save will be handled separately");
     }
 }
 

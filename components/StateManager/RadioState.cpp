@@ -47,9 +47,9 @@ namespace radio
 
         // Only log INFO when ownership changes or TX goes from inactive to active
         if (ownershipChanged) {
-            ESP_LOGI(TAG, "✅ TX ownership changed: source %d → %d", currentOwner, static_cast<int>(source));
+            ESP_LOGI(TAG, "TX ownership changed: source %d -> %d", currentOwner, static_cast<int>(source));
         } else if (txWasInactive) {
-            ESP_LOGI(TAG, "✅ TX activated by source %d", static_cast<int>(source));
+            ESP_LOGI(TAG, "TX activated by source %d", static_cast<int>(source));
         } else {
             ESP_LOGD(TAG, "TX re-acquired by source %d (no change)", static_cast<int>(source));
         }
@@ -75,7 +75,7 @@ namespace radio
         txActivationTime.store(0);
         isTx.store(false);
 
-        ESP_LOGI(TAG, "✅ TX released by source %d at time %" PRIu64, static_cast<int>(source), currentTime);
+        ESP_LOGI(TAG, "TX released by source %d at time %" PRIu64, static_cast<int>(source), currentTime);
         return true;
     }
 
@@ -95,7 +95,7 @@ namespace radio
         txActivationTime.store(0);
         isTx.store(false);
 
-        ESP_LOGW(TAG, "⚠️ TX force released (previous owner: %d) at time %" PRIu64, currentOwner, currentTime);
+        ESP_LOGW(TAG, "TX force released (previous owner: %d) at time %" PRIu64, currentOwner, currentTime);
         return true;
     }
 

@@ -293,7 +293,7 @@ bool StatusInfoCommandHandler::handleSM(const RadioCommand& command,
     }
     
     if (command.type == CommandType::Answer) {
-        ESP_LOGV(TAG, "🔍 SM ANSWER HANDLER called: originalMsg='%s', source=%d",
+        ESP_LOGV(TAG, "SM ANSWER HANDLER called: originalMsg='%s', source=%d",
                  command.originalMessage.c_str(), (int)command.source);
 
         // Parse and store real S-meter value from radio (P2: 4-digit value 0000-9999)

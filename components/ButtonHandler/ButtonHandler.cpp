@@ -86,7 +86,7 @@ void ButtonHandler::start()
 
     m_running = true;
     xTaskCreate(buttonTask, "ButtonTask", 4096, this, 5, &m_taskHandle);
-    ESP_LOGI(TAG, "ButtonHandler task started");
+    ESP_LOGD(TAG, "ButtonHandler task started");
 }
 
 void ButtonHandler::stop()
@@ -621,11 +621,11 @@ void ButtonHandler::setupDiagnosticMode(TCA8418Handler *tca8418)
         return;
     }
 
-    ESP_LOGI(TAG, "╔══════════════════════════════════════════════════════════════╗");
-    ESP_LOGI(TAG, "║          BUTTON DIAGNOSTIC MODE ENABLED                      ║");
-    ESP_LOGI(TAG, "║  All buttons will log their key codes without executing      ║");
-    ESP_LOGI(TAG, "║  Press each button and record the key code shown below       ║");
-    ESP_LOGI(TAG, "╚══════════════════════════════════════════════════════════════╝");
+    ESP_LOGI(TAG, "+==============================================================+");
+    ESP_LOGI(TAG, "|          BUTTON DIAGNOSTIC MODE ENABLED                      |");
+    ESP_LOGI(TAG, "|  All buttons will log their key codes without executing      |");
+    ESP_LOGI(TAG, "|  Press each button and record the key code shown below       |");
+    ESP_LOGI(TAG, "+==============================================================+");
 
     // Define all possible key codes we want to monitor
     const uint8_t testKeys[] = {
@@ -649,23 +649,23 @@ void ButtonHandler::setupDiagnosticMode(TCA8418Handler *tca8418)
             {
                 // Force log at INFO level to ensure it's visible
                 printf("\n");
-                printf("═══════════════════════════════════════════════\n");
-                printf("🔍 BUTTON TEST - KEY CODE: 0x%02X (decimal %d)\n", keyCode, keyCode);
-                printf("🔍 STATUS: %s\n", isPressed ? "PRESSED" : "RELEASED");
-                printf("🔍 Which physical button did you press?\n");
-                printf("═══════════════════════════════════════════════\n");
+                printf("===============================================\n");
+                printf("BUTTON TEST - KEY CODE: 0x%02X (decimal %d)\n", keyCode, keyCode);
+                printf("STATUS: %s\n", isPressed ? "PRESSED" : "RELEASED");
+                printf("Which physical button did you press?\n");
+                printf("===============================================\n");
 
-                ESP_LOGI("BUTTON_TEST", "═══════════════════════════════════════════════");
+                ESP_LOGI("BUTTON_TEST", "===============================================");
                 ESP_LOGI("BUTTON_TEST", "KEY CODE: 0x%02X (decimal %d)", keyCode, keyCode);
                 ESP_LOGI("BUTTON_TEST", "STATUS: %s", isPressed ? "PRESSED" : "RELEASED");
                 ESP_LOGI("BUTTON_TEST", "Which physical button did you press?");
-                ESP_LOGI("BUTTON_TEST", "═══════════════════════════════════════════════");
+                ESP_LOGI("BUTTON_TEST", "===============================================");
             });
     }
 
-    ESP_LOGI(TAG, "✅ Diagnostic mode setup complete - monitoring %d key codes", sizeof(testKeys));
-    ESP_LOGI(TAG, "📝 Record the key code for each physical button you press");
-    ESP_LOGI(TAG, "⚠️  If you don't see BUTTON_TEST messages, callbacks aren't firing");
+    ESP_LOGI(TAG, "Diagnostic mode setup complete - monitoring %d key codes", sizeof(testKeys));
+    ESP_LOGI(TAG, "Record the key code for each physical button you press");
+    ESP_LOGI(TAG, "If you don't see BUTTON_TEST messages, callbacks aren't firing");
 }
 
 void ButtonHandler::setupTCA8418KeyMappings(TCA8418Handler *tca8418)
@@ -1375,7 +1375,7 @@ void ButtonHandler::handleBandDownButton(MatrixButton &button)
 
     const char *currentName =
         (currentBandIndex >= 0 && currentBandIndex < 11) ? bandNames[currentBandIndex] : "Unknown";
-    ESP_LOGI(TAG, "🎛️ Band Down button (0x03): %s -> %s (non-blocking)", currentName, bandNames[nextBandIndex]);
+    ESP_LOGI(TAG, "Band Down button (0x03): %s -> %s (non-blocking)", currentName, bandNames[nextBandIndex]);
 
     // Invalidate frequency cache and request fresh FA/FB from radio
     // This ensures display updates quickly after band change
@@ -1437,7 +1437,7 @@ void ButtonHandler::handleBandUpButton(MatrixButton &button)
     // Read the selected radio memory's mode; never override it with an MDx setting.
     m_radioManager.dispatchMessage(m_radioManager.getPanelCATHandler(), "MD;");
 
-    ESP_LOGI(TAG, "🎛️ Band Up button (0x02): %s -> %s (non-blocking)", bandNames[currentBandIndex],
+    ESP_LOGI(TAG, "Band Up button (0x02): %s -> %s (non-blocking)", bandNames[currentBandIndex],
              bandNames[nextBandIndex]);
 
     // Invalidate frequency cache and request fresh FA/FB from radio
@@ -1485,7 +1485,7 @@ void ButtonHandler::cycleBandMemorySlot(const bool up)
     std::snprintf(command, sizeof(command), "%s%02d;", up ? "BU" : "BD", bandIndex);
     m_radioManager.dispatchMessage(m_radioManager.getPanelCATHandler(), command);
 
-    ESP_LOGI(TAG, "🎛️ Band slot cycle %s on %s: %s", up ? "up" : "down", bandNames[bandIndex], command);
+    ESP_LOGI(TAG, "Band slot cycle %s on %s: %s", up ? "up" : "down", bandNames[bandIndex], command);
 
     // Invalidate frequency cache and request fresh FA/FB so the display follows the new slot
     m_radioManager.requestFrequencyUpdate();
@@ -1710,7 +1710,7 @@ void ButtonHandler::handleVfoToggleButton()
     bool rxVfo = m_radioManager.getRxVfo(); // false=VFO A, true=VFO B
     bool splitEnabled = m_radioManager.isSplitEnabled();
 
-    ESP_LOGI(TAG, "🎛️ VFO A/B: Button pressed - Current RX=%s, Split=%s", rxVfo ? "VFO B" : "VFO A",
+    ESP_LOGI(TAG, "VFO A/B: Button pressed - Current RX=%s, Split=%s", rxVfo ? "VFO B" : "VFO A",
              splitEnabled ? "ON" : "OFF");
 
     if (splitEnabled)
@@ -2410,7 +2410,7 @@ void ButtonHandler::handleMoxButton(MatrixButton &button)
         if (isTx0On)
         {
             // Turn TX0 switch OFF
-            ESP_LOGI(TAG, "🎛️ MOX: Sending RX; command to localCATHandler");
+            ESP_LOGI(TAG, "MOX: Sending RX; command to localCATHandler");
             m_radioManager.dispatchMessage(m_radioManager.getPanelCATHandler(), "RX;");
             ESP_LOGI(TAG, "MOX switch: OFF (RX)");
             isTx0On = false;
@@ -2418,7 +2418,7 @@ void ButtonHandler::handleMoxButton(MatrixButton &button)
         else
         {
             // Turn TX0 switch ON
-            ESP_LOGI(TAG, "🎛️ MOX: Sending TX0; command to localCATHandler");
+            ESP_LOGI(TAG, "MOX: Sending TX0; command to localCATHandler");
             m_radioManager.dispatchMessage(m_radioManager.getPanelCATHandler(), "TX0;");
             ESP_LOGI(TAG, "MOX switch: ON (TX0)");
             isTx0On = true;

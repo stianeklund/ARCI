@@ -164,7 +164,7 @@ esp_err_t TcpCatBridge::initSocket() {
         return ESP_FAIL;
     }
 
-    ESP_LOGI(TAG, "Server socket listening on port %d for bridge %d", serverPort_, bridgeId_);
+    ESP_LOGD(TAG, "Server socket listening on port %d for bridge %d", serverPort_, bridgeId_);
     return ESP_OK;
 }
 
@@ -599,7 +599,7 @@ void TcpCatBridge::cleanup() {
 void TcpCatBridge::bridgeTask(void* arg) {
     auto* bridge = static_cast<TcpCatBridge*>(arg);
 
-    ESP_LOGI(TAG, "Bridge task started for bridge %d", bridge->bridgeId_);
+    ESP_LOGD(TAG, "Bridge task started for bridge %d", bridge->bridgeId_);
 
     fd_set readfds;
     fd_set writefds;
