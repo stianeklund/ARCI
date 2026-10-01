@@ -66,7 +66,7 @@ bool GainLevelCommandHandler::handleAG(const RadioCommand& command,
     }
     
     if (now - lastAgLogTime > 1000000) { // Log every second
-        ESP_LOGV(TAG, "🔍 AG DEBUG: Received %u AG commands in last second, type=%s, source=%s",
+        ESP_LOGV(TAG, "AG DEBUG: Received %u AG commands in last second, type=%s, source=%s",
                  agCommandCount,
                  (command.type == CommandType::Set ? "SET" :
                   command.type == CommandType::Read ? "READ" : "ANSWER"),
@@ -77,7 +77,7 @@ bool GainLevelCommandHandler::handleAG(const RadioCommand& command,
     
     // Log individual AG commands with values for detailed analysis
     if (command.type == CommandType::Set || command.type == CommandType::Answer) {
-        ESP_LOGV(TAG, "🎚️ AG %s: gain=%d, source=%s, originalMsg='%.*s'",
+        ESP_LOGV(TAG, "AG %s: gain=%d, source=%s, originalMsg='%.*s'",
                  (command.type == CommandType::Set ? "SET" : "ANSWER"),
                  gainValue,
                  command.isUsb() ? "USB" : (command.isTcp() ? "TCP" : "RADIO"),
@@ -86,7 +86,7 @@ bool GainLevelCommandHandler::handleAG(const RadioCommand& command,
     
     // Also log READ commands to trace the flow
     if (command.type == CommandType::Read) {
-        ESP_LOGV(TAG, "🎚️ AG READ: source=%s, originalMsg='%.*s'",
+        ESP_LOGV(TAG, "AG READ: source=%s, originalMsg='%.*s'",
                  command.isUsb() ? "USB" : (command.isTcp() ? "TCP" : "RADIO"),
                  static_cast<int>(command.originalMessage.length()), command.originalMessage.data());
     }

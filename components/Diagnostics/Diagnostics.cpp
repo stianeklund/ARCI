@@ -86,7 +86,7 @@ void Diagnostics::printStackStatus() const {
             
             // Warn about high stack usage
             if (stackUsagePercent > 80.0f) {
-                ESP_LOGW(TAG, "⚠️  HIGH STACK USAGE for task [%s]: %.1f%% used", 
+                ESP_LOGW(TAG, "HIGH STACK USAGE for task [%s]: %.1f%% used", 
                          taskInfo.name, stackUsagePercent);
             }
         } else {
@@ -415,7 +415,7 @@ void Diagnostics::runButtonTestMode(
     // Lambda to log key events for TCA8418 #1
     auto logKey1 = [](TCA8418Handler::MatrixKey key, bool pressed) {
         if (pressed) {
-            ESP_LOGI("KEY_TEST_1", "🔘 TCA8418 #1: Key 0x%02X (%d) PRESSED",
+            ESP_LOGI("KEY_TEST_1", "TCA8418 #1: Key 0x%02X (%d) PRESSED",
                      static_cast<uint8_t>(key), static_cast<uint8_t>(key));
         } else {
             ESP_LOGD("KEY_TEST_1", "   TCA8418 #1: Key 0x%02X (%d) released",
@@ -426,7 +426,7 @@ void Diagnostics::runButtonTestMode(
     // Lambda to log key events for TCA8418 #2
     auto logKey2 = [](TCA8418Handler::MatrixKey key, bool pressed) {
         if (pressed) {
-            ESP_LOGI("KEY_TEST_2", "🔘 TCA8418 #2: Key 0x%02X (%d) PRESSED",
+            ESP_LOGI("KEY_TEST_2", "TCA8418 #2: Key 0x%02X (%d) PRESSED",
                      static_cast<uint8_t>(key), static_cast<uint8_t>(key));
         } else {
             ESP_LOGD("KEY_TEST_2", "   TCA8418 #2: Key 0x%02X (%d) released",

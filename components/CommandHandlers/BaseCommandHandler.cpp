@@ -61,11 +61,12 @@ namespace radio {
         if (result != ESP_OK) {
             // A full radio-TX queue drops frames in bursts: log one line per second that
             // carries the number of drops it stands for (DisplayLatencyProfiler keeps
-            // counting every drop separately).
+            // counting every drop separately). Debug level: RadioManager::recordRadioTxDrop
+            // owns the user-visible warning; the throttle still bounds this line when D is on.
             static DropLogThrottle dropLog;
             if (const uint32_t drops = dropLog.recordDrop(esp_timer_get_time()); drops > 0) {
-                ESP_LOGE(BaseCommandHandler::TAG,
-                         "❌ Dropped radio frame (%.*s): %s (%lu dropped since last report, %lu radio send failures total)",
+                ESP_LOGD(BaseCommandHandler::TAG,
+                         "Dropped radio frame (%.*s): %s (%lu dropped since last report, %lu radio send failures total)",
                          static_cast<int>(commandStr.size()),
                          commandStr.data(),
                          esp_err_to_name(result),
@@ -213,13 +214,13 @@ namespace radio {
 
         // DEBUG: Add special logging for IF responses
         if (response.length() >= 2 && response.substr(0, 2) == "IF") {
-            ESP_LOGV(BaseCommandHandler::TAG, "🔍 IF ROUTE: strictPaired=%s, shouldForward=%s",
+            ESP_LOGV(BaseCommandHandler::TAG, "IF ROUTE: strictPaired=%s, shouldForward=%s",
                      strictPairedSource == CommandSource::UsbCdc0 ? "CDC0" : "OTHER",
                      shouldForwardCdc0 ? "YES" : "NO");
         }
 
         if (strictPairedSource != CommandSource::UsbCdc0 && shouldForwardCdc0) {
-            ESP_LOGV(BaseCommandHandler::TAG, "📤 Routing answer to CDC0: %.*s",
+            ESP_LOGV(BaseCommandHandler::TAG, "Routing answer to CDC0: %.*s",
                      static_cast<int>(response.size()), response.data());
             sendToUSB(usbSerial, response);
             if (response.length() >= 2 && response.substr(0, 2) == "FA") {
@@ -231,7 +232,7 @@ namespace radio {
 
         // DEBUG: Add special logging for IF responses
         if (response.length() >= 2 && response.substr(0, 2) == "IF") {
-            ESP_LOGV(BaseCommandHandler::TAG, "🔍 IF ROUTE CDC1: strictPaired=%s, shouldForward=%s",
+            ESP_LOGV(BaseCommandHandler::TAG, "IF ROUTE CDC1: strictPaired=%s, shouldForward=%s",
                      strictPairedSource == CommandSource::UsbCdc1 ? "CDC1" : "OTHER",
                      shouldForwardCdc1 ? "YES" : "NO");
         }
@@ -440,11 +441,11 @@ namespace radio {
                     const std::string response = buildResponse(state);
                     respondToSource(command, response, usbSerial, radioManager);
                     ESP_LOGD(BaseCommandHandler::TAG,
-                             "⚡ Power off: Serving cached %.*s (not forwarding to radio)",
+                             "Power off: Serving cached %.*s (not forwarding to radio)",
                              static_cast<int>(key.size()), key.data());
                 } else {
                     ESP_LOGD(BaseCommandHandler::TAG,
-                             "⚡ Power off: Ignoring %.*s query (no cache, not forwarding to radio)",
+                             "Power off: Ignoring %.*s query (no cache, not forwarding to radio)",
                              static_cast<int>(key.size()), key.data());
                 }
                 return true;
@@ -456,7 +457,7 @@ namespace radio {
                 const std::string response = buildResponse(state);
                 respondToSource(command, response, usbSerial, radioManager);
                 ESP_LOGD(BaseCommandHandler::TAG,
-                         "🔄 TX Mode: Responding with current state for %.*s",
+                         "TX Mode: Responding with current state for %.*s",
                          static_cast<int>(key.size()), key.data());
                 return true;
             }
@@ -519,7 +520,7 @@ namespace radio {
                 const uint64_t lastLogTime = lastCacheEmptyLogTime[slot];
 
                 if (lastLogTime == 0 || (nowUs - lastLogTime) > CACHE_EMPTY_LOG_INTERVAL_US) {
-                    ESP_LOGI(BaseCommandHandler::TAG,
+                    ESP_LOGD(BaseCommandHandler::TAG,
                              "Cache empty for %.*s - forwarding query to radio (source=%d)",
                              static_cast<int>(key.size()), key.data(), static_cast<int>(command.source));
                     lastCacheEmptyLogTime[slot] = nowUs;

@@ -235,7 +235,7 @@ namespace radio {
                 if (valid) {
                     const int32_t prevDepth = stats.currentProcessingDepth.fetch_sub(1);
                     if (prevDepth <= 0) {
-                        ESP_LOGE("CommandDispatcher", "🚨 DEPTH UNDERFLOW: Depth was %lu before decrement!", prevDepth);
+                        ESP_LOGE("CommandDispatcher", "DEPTH UNDERFLOW: Depth was %lu before decrement!", prevDepth);
                     }
                 }
             }
@@ -249,7 +249,7 @@ namespace radio {
 
         // Log local commands at INFO to diagnose programmer tool issues
         if (command.isUsb() || command.isTcp()) {
-            ESP_LOGV(CommandDispatcher::TAG, "📥 %s %s from %s: '%s'",
+            ESP_LOGV(CommandDispatcher::TAG, "%s %s from %s: '%s'",
                      command.type == CommandType::Set ? "SET" :
                      command.type == CommandType::Read ? "READ" : "ANS",
                      command.command.c_str(),
@@ -428,20 +428,20 @@ namespace radio {
             } else if (std::strlen(lastCmdCopy) >= 2) {
                 const std::string_view prefix{lastCmdCopy, 2};
                 if (auto pendingSource = findAndConsumePendingRequest(prefix, currentTime)) {
-                    ESP_LOGV(CommandDispatcher::TAG, "Forwarding '?;' to originating interface — response to pending query '%.*s'", 2, lastCmdCopy);
+                    ESP_LOGV(CommandDispatcher::TAG, "Forwarding '?;' to originating interface - response to pending query '%.*s'", 2, lastCmdCopy);
                     radioManager.sendToSource(*pendingSource, "?;");
                 } else if (radioManager.getState().queryTracker.wasRecentlyQueried(prefix, currentTime)) {
                     // Ring miss (evicted by later traffic, or sent before this
                     // dispatcher instance's ring existed): fall back to the
                     // pre-existing global-tracker gate rather than newly
                     // suppressing a response a client may still be waiting on.
-                    ESP_LOGV(CommandDispatcher::TAG, "Forwarding '?;' to CDC0 (ring miss, queryTracker hit) — response to pending query '%.*s'", 2, lastCmdCopy);
+                    ESP_LOGV(CommandDispatcher::TAG, "Forwarding '?;' to CDC0 (ring miss, queryTracker hit) - response to pending query '%.*s'", 2, lastCmdCopy);
                     radioManager.sendDirectResponse("?;");
                 } else {
-                    ESP_LOGV(CommandDispatcher::TAG, "Suppressing '?;' — no pending query for '%.*s'", 2, lastCmdCopy);
+                    ESP_LOGV(CommandDispatcher::TAG, "Suppressing '?;' - no pending query for '%.*s'", 2, lastCmdCopy);
                 }
             } else {
-                ESP_LOGV(CommandDispatcher::TAG, "Suppressing '?;' — no command context");
+                ESP_LOGV(CommandDispatcher::TAG, "Suppressing '?;' - no command context");
             }
             stats_.commandsHandled++;
             return true;

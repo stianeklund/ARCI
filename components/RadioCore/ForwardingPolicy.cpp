@@ -132,7 +132,7 @@ namespace radio
         // DEBUG: Add special logging for IF responses
         if (response.length() >= 2 && response.substr(0, 2) == "IF")
         {
-            ESP_LOGV(TAG, "🔍 IF DECISION CDC0: ai=%d, response='%.*s'", ai, (int)response.length(), response.data());
+            ESP_LOGV(TAG, "IF DECISION CDC0: ai=%d, response='%.*s'", ai, (int)response.length(), response.data());
         }
 
         ESP_LOGV(TAG, "shouldForwardToUsbCdc0: response='%.*s', ai=%d", (int)response.length(), response.data(), ai);
@@ -152,7 +152,7 @@ namespace radio
         // DEBUG: Add result logging for IF responses
         if (response.length() >= 2 && response.substr(0, 2) == "IF")
         {
-            ESP_LOGV(TAG, "🔍 IF RESULT CDC0: %s (ai=%d)", result ? "FORWARD" : "BLOCK", ai);
+            ESP_LOGV(TAG, "IF RESULT CDC0: %s (ai=%d)", result ? "FORWARD" : "BLOCK", ai);
         }
 
         return result;
@@ -167,7 +167,7 @@ namespace radio
         // DEBUG: Add special logging for IF responses
         if (response.length() >= 2 && response.substr(0, 2) == "IF")
         {
-            ESP_LOGV(TAG, "🔍 IF DECISION CDC1: ai=%d, response='%.*s'", ai, (int)response.length(), response.data());
+            ESP_LOGV(TAG, "IF DECISION CDC1: ai=%d, response='%.*s'", ai, (int)response.length(), response.data());
         }
 
         ESP_LOGV(TAG, "shouldForwardToUsbCdc1: response='%.*s', ai=%d", (int)response.length(), response.data(), ai);
@@ -187,7 +187,7 @@ namespace radio
         // DEBUG: Add result logging for IF responses
         if (response.length() >= 2 && response.substr(0, 2) == "IF")
         {
-            ESP_LOGV(TAG, "🔍 IF RESULT CDC1: %s (ai=%d)", result ? "FORWARD" : "BLOCK", ai);
+            ESP_LOGV(TAG, "IF RESULT CDC1: %s (ai=%d)", result ? "FORWARD" : "BLOCK", ai);
         }
 
         return result;
@@ -293,16 +293,16 @@ namespace radio
         {
             if (state.queryTracker.wasRecentlyQueried(prefix, currentTime))
             {
-                ESP_LOGV(TAG, "📡 AI mode %d: forwarding EX - was queried", aiMode);
+                ESP_LOGV(TAG, "AI mode %d: forwarding EX - was queried", aiMode);
                 return true;
             }
-            ESP_LOGV(TAG, "📡 AI mode %d: not forwarding EX - not queried", aiMode);
+            ESP_LOGV(TAG, "AI mode %d: not forwarding EX - not queried", aiMode);
             return false;
         }
 
         if (!handleDeduplication(response, sinkState, currentTime, false))
         {
-            ESP_LOGV(TAG, "📡 AI mode %d: skipping %.*s (dedup)", aiMode, static_cast<int>(prefix.length()),
+            ESP_LOGV(TAG, "AI mode %d: skipping %.*s (dedup)", aiMode, static_cast<int>(prefix.length()),
                      prefix.data());
             if (sink == CommandSource::Display && prefix == "FA")
             {
@@ -314,7 +314,7 @@ namespace radio
 
         if (!handleRateLimiting(response, sinkState, currentTime, sink))
         {
-            ESP_LOGV(TAG, "📡 AI mode %d: skipping %.*s (rate limited)", aiMode, static_cast<int>(prefix.length()),
+            ESP_LOGV(TAG, "AI mode %d: skipping %.*s (rate limited)", aiMode, static_cast<int>(prefix.length()),
                      prefix.data());
             if (sink == CommandSource::Display && prefix == "FA")
             {
@@ -327,7 +327,7 @@ namespace radio
         // Commit dedup state now that the frame will be forwarded
         (void)handleDeduplication(response, sinkState, currentTime, true);
 
-        ESP_LOGV(TAG, "📡 AI mode %d: forwarding %.*s", aiMode, static_cast<int>(prefix.length()), prefix.data());
+        ESP_LOGV(TAG, "AI mode %d: forwarding %.*s", aiMode, static_cast<int>(prefix.length()), prefix.data());
         return true;
     }
 
@@ -486,7 +486,7 @@ namespace radio
             const int previous = slot->load(std::memory_order_relaxed);
             if (previous == value)
             {
-                ESP_LOGV(TAG, "📉 RM%d dedup: value=%d unchanged", meterType, value);
+                ESP_LOGV(TAG, "RM%d dedup: value=%d unchanged", meterType, value);
                 return false;
             }
             if (commit)
@@ -513,7 +513,7 @@ namespace radio
             const uint64_t lastSmTime = sinkState.lastSMTime.load(std::memory_order_relaxed);
             if (lastSmTime != 0 && (currentTime - lastSmTime) < smRateLimit)
             {
-                ESP_LOGV(TAG, "📉 SM rate limited: Δ%lluµs < %lluµs (sink=%d)",
+                ESP_LOGV(TAG, "SM rate limited: dt=%lluus < %lluus (sink=%d)",
                          static_cast<unsigned long long>(currentTime - lastSmTime),
                          static_cast<unsigned long long>(smRateLimit),
                          static_cast<int>(sink));
@@ -524,7 +524,7 @@ namespace radio
             if (lastForward != 0 && (currentTime - lastForward) < FAIRNESS_WINDOW_US &&
                 sinkState.lastForwardedWasSM.load(std::memory_order_relaxed))
             {
-                ESP_LOGV(TAG, "📉 SM fairness drop: Δ%lluµs < %lluµs",
+                ESP_LOGV(TAG, "SM fairness drop: dt=%lluus < %lluus",
                          static_cast<unsigned long long>(currentTime - lastForward),
                          static_cast<unsigned long long>(FAIRNESS_WINDOW_US));
                 return false;

@@ -90,10 +90,6 @@ EncoderHandler::EncoderHandler(const gpio_num_t pinA, const gpio_num_t pinB, rad
     m_isTuning(false), m_cachedTuneVfo(-1), m_pulsesPerRev(CONFIG_TS590_DEFAULT_PPR), m_edgeRemainder(0),
     m_accelBand(0), m_lastSampleTimeUs(0), m_lastLogicalDelta(0), m_stepSizeCache(0)
 {
-#if CONFIG_ENCODER_VERBOSE_LOGS
-    // Elevate EncoderHandler logs to DEBUG when verbose mode is enabled without touching the global level
-    esp_log_level_set(TAG, ESP_LOG_DEBUG);
-#endif
     m_spinlock = portMUX_INITIALIZER_UNLOCKED;
     // Create binary semaphore for event-driven processing
     m_movementSemaphore = xSemaphoreCreateBinary();

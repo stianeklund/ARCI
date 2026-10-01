@@ -82,13 +82,13 @@ esp_err_t RadioMacroManager::executeSlotAsync(uint8_t slot) {
         // Set macro-in-progress flag to suppress AI coordination during execution
         auto &state = radioManager_.getState();
         state.macroInProgress.store(true);
-        ESP_LOGD(TAG, "🔧 Macro started: AI coordination suppressed");
+        ESP_LOGD(TAG, "Macro started: AI coordination suppressed");
 
         // First read current state to populate cache
         if (const auto readCommands = readTransverterState(); !sendCommandSequence(readCommands)) {
             setError("Failed to read transverter state");
             state.macroInProgress.store(false);
-            ESP_LOGD(TAG, "🔧 Macro failed: AI coordination restored");
+            ESP_LOGD(TAG, "Macro failed: AI coordination restored");
             return false;
         }
 
@@ -101,12 +101,12 @@ esp_err_t RadioMacroManager::executeSlotAsync(uint8_t slot) {
             sendCommandSequence(configCommands)) {
             ESP_LOGI(TAG, "Transverter macro executed successfully");
             state.macroInProgress.store(false);
-            ESP_LOGD(TAG, "🔧 Macro completed: AI coordination restored");
+            ESP_LOGD(TAG, "Macro completed: AI coordination restored");
             return true;
         }
         setError("Failed to execute transverter macro command sequence");
         state.macroInProgress.store(false);
-        ESP_LOGD(TAG, "🔧 Macro failed: AI coordination restored");
+        ESP_LOGD(TAG, "Macro failed: AI coordination restored");
         return false;
     }
 

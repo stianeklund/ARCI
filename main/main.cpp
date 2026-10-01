@@ -181,12 +181,12 @@ void setLEDColor(const uint8_t red, const uint8_t green, const uint8_t blue, con
         ret = led_strip_refresh(led_strip_handle);
         if (ret != ESP_OK)
         {
-            ESP_LOGE(TAG, "❌ Failed to refresh LED strip: %s", esp_err_to_name(ret));
+            ESP_LOGE(TAG, "Failed to refresh LED strip: %s", esp_err_to_name(ret));
         }
     }
     else
     {
-        ESP_LOGE(TAG, "❌ Failed to set LED pixel: %s", esp_err_to_name(ret));
+        ESP_LOGE(TAG, "Failed to set LED pixel: %s", esp_err_to_name(ret));
     }
 }
 
@@ -395,7 +395,7 @@ constexpr uint32_t INGRESS_DRAIN_BATCH = 32; // frames per pass before yielding 
                         const UBaseType_t watermark = uxTaskGetStackHighWaterMark(NULL);
                         if (watermark < STACK_LOW_THRESHOLD)
                         {
-                            ESP_LOGW(TAG, "⚠️ usb_task stack low: %u bytes free (consider increasing stack size)", watermark);
+                            ESP_LOGW(TAG, "usb_task stack low: %u bytes free (consider increasing stack size)", watermark);
                         }
                         ESP_LOGD(TAG, "usb_task stack watermark: %u bytes free", watermark);
                     }
@@ -465,7 +465,7 @@ constexpr uint32_t INGRESS_DRAIN_BATCH = 32; // frames per pass before yielding 
                         const UBaseType_t watermark = uxTaskGetStackHighWaterMark(NULL);
                         if (watermark < STACK_LOW_THRESHOLD)
                         {
-                            ESP_LOGW(TAG, "⚠️ usb2_task stack low: %u bytes free (consider increasing stack size)", watermark);
+                            ESP_LOGW(TAG, "usb2_task stack low: %u bytes free (consider increasing stack size)", watermark);
                         }
                         ESP_LOGD(TAG, "usb2_task stack watermark: %u bytes free", watermark);
                     }
@@ -516,7 +516,7 @@ constexpr uint32_t INGRESS_DRAIN_BATCH = 32; // frames per pass before yielding 
                     }
                     ++processed;
 
-                    ESP_LOGV(TAG, "📻 Radio: '%.*s'", static_cast<int>(messageResult.second.length()),
+                    ESP_LOGV(TAG, "Radio: '%.*s'", static_cast<int>(messageResult.second.length()),
                              messageResult.second.data());
 
                     // Dispatch to command handlers. Unlike client interfaces, a dropped radio
@@ -533,7 +533,7 @@ constexpr uint32_t INGRESS_DRAIN_BATCH = 32; // frames per pass before yielding 
                             radioManager.dispatchMessageEx(radioManager.getRemoteCATHandler(), messageResult.second);
                         if (outcome == radio::DispatchOutcome::LockTimeout)
                         {
-                            ESP_LOGW(TAG, "⚠️ Radio answer not state-processed (dispatch lock timeout), forwarding raw: "
+                            ESP_LOGW(TAG, "Radio answer not state-processed (dispatch lock timeout), forwarding raw: "
                                           "%.*s",
                                      static_cast<int>(messageResult.second.length()), messageResult.second.data());
                         }
@@ -621,7 +621,7 @@ constexpr uint32_t INGRESS_DRAIN_BATCH = 32; // frames per pass before yielding 
                     }
                     ++processed;
 
-                    ESP_LOGD(TAG, "📺 Display message received: '%.*s'", static_cast<int>(snd.length()),
+                    ESP_LOGD(TAG, "Display message received: '%.*s'", static_cast<int>(snd.length()),
                              snd.data());
 
                     // Handle display status responses (UIPS/UIPT) before standard CAT dispatch
@@ -663,7 +663,7 @@ constexpr uint32_t INGRESS_DRAIN_BATCH = 32; // frames per pass before yielding 
                             outcome = radioManager.dispatchMessageEx(*displayCatHandler, snd);
                             if (outcome == radio::DispatchOutcome::LockTimeout)
                             {
-                                ESP_LOGW(TAG, "⚠️ Display message not processed (dispatch lock timeout): %.*s",
+                                ESP_LOGW(TAG, "Display message not processed (dispatch lock timeout): %.*s",
                                          static_cast<int>(snd.length()), snd.data());
                             }
                         }
@@ -683,6 +683,7 @@ constexpr uint32_t INGRESS_DRAIN_BATCH = 32; // frames per pass before yielding 
     ESP_LOGD(TAG, "Main task started");
     uint8_t lastOnOffState = 255;
     uint64_t lastAiEnforceUs = 0; // throttle AI enforcement
+    bool aiMismatchWarned = false; // W once per mismatch run; reset when the radio matches again
     // Periodic PS0; emulation when radio is OFF and CDC connected (TS-590SG behavior)
     uint64_t lastPs0Usb0Us = 0;
     uint64_t lastPs0Usb1Us = 0;
@@ -726,9 +727,15 @@ constexpr uint32_t INGRESS_DRAIN_BATCH = 32; // frames per pass before yielding 
                         // mismatch warning.
                         ESP_LOGD(TAG, "AI mode unknown; sending AI%u;", desiredAi);
                     }
-                    else
+                    else if (!aiMismatchWarned)
                     {
                         ESP_LOGW(TAG, "AI mismatch: desired=%u reported=%u; sending AI%u;", desiredAi,
+                                 reportedAi, desiredAi);
+                        aiMismatchWarned = true;
+                    }
+                    else
+                    {
+                        ESP_LOGD(TAG, "AI mismatch persists: desired=%u reported=%u; sending AI%u;", desiredAi,
                                  reportedAi, desiredAi);
                     }
                     std::string aiCmd = "AI" + std::to_string(desiredAi) + ";";
@@ -737,6 +744,7 @@ constexpr uint32_t INGRESS_DRAIN_BATCH = 32; // frames per pass before yielding 
                 }
                 else
                 {
+                    aiMismatchWarned = false;
                     // Periodic health check: query radio's actual AI mode to detect
                     // silent mode changes (e.g. external software sending AI0 on
                     // the radio's other COM port without notification to us)
@@ -932,6 +940,8 @@ void setup()
 
     // Reduce TinyUSB CDC ACM flush warnings to VERBOSE level
     esp_log_level_set("tusb_cdc_acm", ESP_LOG_ERROR);
+    // Silence per-session wifi:<ba-add>/<ba-del> block-ack noise at INFO
+    esp_log_level_set("wifi", ESP_LOG_WARN);
 
     ESP_ERROR_CHECK(nvsManager.init());
     nvsManager.setupPowerStateCallback();
@@ -1007,7 +1017,6 @@ void setup()
 
             esp_err_t bridge0_err = tcpCatBridge0->start();
             if (bridge0_err == ESP_OK) {
-                ESP_LOGI(TAG, "TCP-CAT bridge started for port 0 on port %d", CONFIG_TCP_CAT_BRIDGE_PORT_0);
                 ESP_LOGD(TAG, "Connect via: nc %s %d",
                          wifiManager.getIpAddress().c_str(), CONFIG_TCP_CAT_BRIDGE_PORT_0);
             } else {
@@ -1051,7 +1060,6 @@ void setup()
 
             esp_err_t bridge1_err = tcpCatBridge1->start();
             if (bridge1_err == ESP_OK) {
-                ESP_LOGI(TAG, "TCP-CAT bridge started for port 1 on port %d", CONFIG_TCP_CAT_BRIDGE_PORT_1);
                 ESP_LOGD(TAG, "Connect via: nc %s %d",
                          wifiManager.getIpAddress().c_str(), CONFIG_TCP_CAT_BRIDGE_PORT_1);
             } else {

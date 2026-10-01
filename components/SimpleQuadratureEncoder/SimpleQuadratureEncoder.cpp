@@ -206,7 +206,7 @@ esp_err_t SimpleQuadratureEncoder::initialize()
         return ESP_FAIL;
     }
 
-    ESP_LOGI(TAG, "SimpleQuadratureEncoder initialized on GPIO%d/%d/%d", m_pinA, m_pinB, m_pinSW);
+    ESP_LOGD(TAG, "SimpleQuadratureEncoder initialized on GPIO%d/%d/%d", m_pinA, m_pinB, m_pinSW);
     return ESP_OK;
 }
 
@@ -363,7 +363,7 @@ void SimpleQuadratureEncoder::encoderTask(void* param)
                 int32_t delta = currentCount - lastCount;
                 lastCount = currentCount;
 
-                ESP_LOGV(TAG, "🎛️ Rotation detected: delta=%ld, total=%ld", delta, currentCount);
+                ESP_LOGV(TAG, "Rotation detected: delta=%ld, total=%ld", delta, currentCount);
 
                 if (encoder->m_rotationCallback) {
                     encoder->m_rotationCallback(delta);
@@ -377,7 +377,7 @@ void SimpleQuadratureEncoder::encoderTask(void* param)
             if (currentSwitchState != lastSwitchState) {
                 lastSwitchState = currentSwitchState;
 
-                ESP_LOGV(TAG, "🔘 Switch state changed: %s", currentSwitchState ? "PRESSED" : "RELEASED");
+                ESP_LOGV(TAG, "Switch state changed: %s", currentSwitchState ? "PRESSED" : "RELEASED");
 
                 if (encoder->m_switchCallback) {
                     encoder->m_switchCallback(currentSwitchState);

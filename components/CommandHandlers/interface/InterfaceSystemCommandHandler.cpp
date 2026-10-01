@@ -165,14 +165,14 @@ namespace radio
 
         // Don't send AI commands to radio if power is off - this keeps the radio awake
         if (state.powerOffRequestTime.load() > 0) {
-            ESP_LOGD(TAG, "⚡ Power off: Not sending AI mode to radio");
+            ESP_LOGD(TAG, "Power off: Not sending AI mode to radio");
             return;
         }
 
         // Macro-in-progress guard: suppress AI coordination during macro execution
         // This prevents AI command storms during transverter/split/band macros
         if (state.macroInProgress.load()) {
-            ESP_LOGD(TAG, "🔧 Macro in progress: Suppressing AI coordination (mode=%d)", radioAiMode);
+            ESP_LOGD(TAG, "Macro in progress: Suppressing AI coordination (mode=%d)", radioAiMode);
             return;
         }
 
@@ -182,7 +182,7 @@ namespace radio
         const uint64_t now = esp_timer_get_time();
         const uint64_t lastCoordination = state.lastAiCoordinationTime.load();
         if (lastCoordination > 0 && (now - lastCoordination) < AI_DEBOUNCE_INTERVAL_US) {
-            ESP_LOGD(TAG, "⏱️ AI coordination debounced (%.1f ms since last, min=200ms)",
+            ESP_LOGD(TAG, "AI coordination debounced (%.1f ms since last, min=200ms)",
                      (now - lastCoordination) / 1000.0);
             return;
         }
@@ -282,7 +282,8 @@ namespace radio
                 }
                 else
                 {
-                    ESP_LOGW(TAG, "📻 Radio AI answer: AI%d; (✗ expected AI%d - radio may be rejecting mode)",
+                    // Debug only: the main task's AI enforcement owns the mismatch warning.
+                    ESP_LOGD(TAG, "Radio AI answer: AI%d; (expected AI%d - radio may be rejecting mode)",
                              mode, expectedMode);
                 }
                 // The physical radio AI mode is ARCI's internal collector state. It is
@@ -291,7 +292,7 @@ namespace radio
                 // the main task keeps the physical radio at AI2/AI4. Never route this
                 // acknowledgement through the generic answer router, where a stale
                 // query origin or an AI-enabled client could expose it as AI2/AI4.
-                ESP_LOGD(TAG, "📻 Radio AI answer is internal-only: AI%d;", mode);
+                ESP_LOGD(TAG, "Radio AI answer is internal-only: AI%d;", mode);
             }
             else
             {
@@ -321,7 +322,7 @@ namespace radio
                 {
                     const int powerValue = (rm.getPowerState() == On) ? PS_ON : PS_OFF;
                     const std::string response = formatPSResponse(powerValue);
-                    ESP_LOGD(TAG, "⚡ Power off: Serving local PS state (not forwarding to radio)");
+                    ESP_LOGD(TAG, "Power off: Serving local PS state (not forwarding to radio)");
                     respondToSource(cmd, response, usbSerial, rm);
                 }
                 // Check if we have fresh cached power state
@@ -416,7 +417,7 @@ namespace radio
                     // PS0 needs multiple paced sends (TS-590SG may drop commands during
                     // busy periods). This handler runs under the dispatch lock, so the
                     // retries + delays are moved to a one-shot task off the lock.
-                    ESP_LOGI(TAG, "⚡ Scheduling PS0 to radio (3x, off dispatch lock)");
+                    ESP_LOGI(TAG, "Scheduling PS0 to radio (3x, off dispatch lock)");
                     rm.sendPowerOffToRadioAsync();
                 }
                 else
@@ -478,7 +479,7 @@ namespace radio
                 // Only run initialization sequence if state actually changes from OFF to ON
                 if (rm.updatePowerState(true) || wasOff)
                 {
-                    ESP_LOGI(TAG, "Radio reported PS1 - enabling interface keepAlive and boot sequence");
+                    ESP_LOGD(TAG, "Radio reported PS1 - enabling interface keepAlive and boot sequence");
                     // The boot task also runs the transverter menu sync and the ATU
                     // policy apply, off the dispatch lock.
                     rm.performBootSequence();

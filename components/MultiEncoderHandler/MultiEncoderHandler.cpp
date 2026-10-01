@@ -415,7 +415,7 @@ void MultiEncoderHandler::configureDefaultCallbacks() {
                 // UI mode: adjust the active control value
                 m_radioManager->adjustUIValue(static_cast<int>(delta));
                 m_radioManager->recordEncoderActivity();
-                ESP_LOGV(TAG, "🎛️ MULTI_KNOB: UI value adjusted (delta=%ld)", delta);
+                ESP_LOGV(TAG, "MULTI_KNOB: UI value adjusted (delta=%ld)", delta);
             }
             else
             {
@@ -443,11 +443,11 @@ void MultiEncoderHandler::configureDefaultCallbacks() {
                 if (newShift > 9999) newShift = 9999;
 
                 m_radioManager->setIfShift(newShift);
-                ESP_LOGI(TAG, "🎛️ EC11E2_ENC1: IF Shift %d → %d Hz", currentShift, newShift);
+                ESP_LOGI(TAG, "EC11E2_ENC1: IF Shift %d -> %d Hz", currentShift, newShift);
             } else if (currentMode == 1 || currentMode == 2 || currentMode == 5) {  // LSB/USB/AM
                 // High Cut: adjust by delta
                 m_radioManager->setHighCut(static_cast<int>(delta));
-                ESP_LOGV(TAG, "🎛️ EC11E2_ENC1: HIGH CUT adjusted (delta=%ld)", delta);
+                ESP_LOGV(TAG, "EC11E2_ENC1: HIGH CUT adjusted (delta=%ld)", delta);
             } else {
                 ESP_LOGV(TAG, "EC11E2_ENC1: No function in current mode (%d)", currentMode);
             }
@@ -461,11 +461,11 @@ void MultiEncoderHandler::configureDefaultCallbacks() {
             if (currentMode == 1 || currentMode == 2 || currentMode == 5) {  // LSB/USB/AM
                 // Low Cut: adjust by delta
                 m_radioManager->setLowCut(static_cast<int>(delta));
-                ESP_LOGV(TAG, "🎛️ EC11E2_ENC2: LOW CUT adjusted (delta=%ld)", delta);
+                ESP_LOGV(TAG, "EC11E2_ENC2: LOW CUT adjusted (delta=%ld)", delta);
             } else {
                 // Other modes: use setFilterWidth for CW/FM/FSK bandwidth control
                 m_radioManager->setFilterWidth(static_cast<int>(delta));
-                ESP_LOGV(TAG, "🎛️ EC11E2_ENC2: Filter width adjusted (delta=%ld)", delta);
+                ESP_LOGV(TAG, "EC11E2_ENC2: Filter width adjusted (delta=%ld)", delta);
             }
             break;
         }
@@ -505,17 +505,17 @@ void MultiEncoderHandler::configureDefaultCallbacks() {
                 // Mute: save current gain and set to 0
                 m_savedAfGainValue = state.afGain.load();
                 m_radioManager->setAfGain(0);
-                ESP_LOGI(TAG, "🔇 AF MUTED (saved gain: %d)", m_savedAfGainValue);
+                ESP_LOGI(TAG, "AF MUTED (saved gain: %d)", m_savedAfGainValue);
             } else {
                 // Unmute: restore saved gain
                 m_radioManager->setAfGain(m_savedAfGainValue);
-                ESP_LOGI(TAG, "🔊 AF UNMUTED (restored gain: %d)", m_savedAfGainValue);
+                ESP_LOGI(TAG, "AF UNMUTED (restored gain: %d)", m_savedAfGainValue);
             }
             break;
         }
 
         case EncoderId::RF_GAIN:
-            ESP_LOGI(TAG, "🔘 RF_GAIN switch pressed");
+            ESP_LOGI(TAG, "RF_GAIN switch pressed");
             // RF Gain encoder has no switch on this PCB (non-standard wiring)
             break;
 
@@ -524,7 +524,7 @@ void MultiEncoderHandler::configureDefaultCallbacks() {
             if (m_radioManager->isUIModeActive())
             {
                 // UI mode active: confirm and apply the value, then exit UI mode
-                ESP_LOGI(TAG, "🔘 MULTI_KNOB: Confirming UI selection");
+                ESP_LOGI(TAG, "MULTI_KNOB: Confirming UI selection");
                 m_radioManager->exitUIMode(true);  // Apply the value
             }
             else
@@ -533,7 +533,7 @@ void MultiEncoderHandler::configureDefaultCallbacks() {
                 const int currentVfo = state.currentRxVfo.load();
                 const char *command = (currentVfo == 0) ? "FR1;" : "FR0;";
                 m_radioManager->dispatchMessage(m_radioManager->getPanelCATHandler(), command);
-                ESP_LOGI(TAG, "🔘 MULTI_KNOB: VFO toggle %s -> %s",
+                ESP_LOGI(TAG, "MULTI_KNOB: VFO toggle %s -> %s",
                          currentVfo == 0 ? "A" : "B",
                          currentVfo == 0 ? "B" : "A");
             }
@@ -546,10 +546,10 @@ void MultiEncoderHandler::configureDefaultCallbacks() {
             if (currentMode == 3 || currentMode == 7) {  // CW or CW-R
                 // Reset IF Shift to center
                 m_radioManager->resetIfShift();
-                ESP_LOGI(TAG, "🔘 EC11E2_ENC1: IF Shift reset to 0 Hz");
+                ESP_LOGI(TAG, "EC11E2_ENC1: IF Shift reset to 0 Hz");
             } else if (currentMode == 1 || currentMode == 2 || currentMode == 5) {  // LSB/USB/AM
                 // Reset High Cut to default
-                ESP_LOGI(TAG, "🔘 EC11E2_ENC1: High cut reset");
+                ESP_LOGI(TAG, "EC11E2_ENC1: High cut reset");
                 // TODO: Implement high cut reset to default value
             } else {
                 ESP_LOGV(TAG, "EC11E2_ENC1 switch: No function in current mode %d", currentMode);

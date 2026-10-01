@@ -539,7 +539,7 @@ void TCA8418Handler::processKeyEvent(uint8_t eventByte) {
     // Reduce aggressive rate limiting from 10ms to 5ms and don't drop events
     static constexpr uint32_t IMPROVED_MIN_INTERVAL_MS = 5;
     if (currentTime - m_lastKeyEventTime < IMPROVED_MIN_INTERVAL_MS) {
-        ESP_LOGV(TAG, "⏱️  Fast event: %lu ms since last (processing anyway)", 
+        ESP_LOGV(TAG, "Fast event: %lu ms since last (processing anyway)", 
                  currentTime - m_lastKeyEventTime);
         // Continue processing instead of dropping the event
     }
@@ -553,7 +553,7 @@ void TCA8418Handler::processKeyEvent(uint8_t eventByte) {
     uint8_t row, column;
     getRowColumn(key, row, column);
 
-    ESP_LOGV(TAG, "🔘 Key event: 0x%02X, Key: 0x%02X, Row: %d, Col: %d, Press: %s (CH%d)",
+    ESP_LOGV(TAG, "Key event: 0x%02X, Key: 0x%02X, Row: %d, Col: %d, Press: %s (CH%d)",
              eventByte, static_cast<uint8_t>(key), row, column, isPress ? "true" : "false", m_muxChannel);
     ESP_LOGV(TAG, "RAW event 0x%02X (CH%d)", eventByte & 0x7F, m_muxChannel);   // mask off the press/release bit
 
@@ -668,7 +668,7 @@ bool TCA8418Handler::checkDeviceHealth() {
 }
 
 bool TCA8418Handler::recoverFromStuckState() {
-    ESP_LOGW(TAG, "🔧 Attempting recovery from stuck device state");
+    ESP_LOGW(TAG, "Attempting recovery from stuck device state");
     
     uint8_t intStat, keyLockEventCounter;
     bool recoverySuccessful = false;
@@ -715,9 +715,9 @@ bool TCA8418Handler::recoverFromStuckState() {
     // Step 5: Reset consecutive failures if recovery actions were taken
     if (recoverySuccessful) {
         m_consecutiveFailures = 0;
-        ESP_LOGI(TAG, "✅ Device recovery completed");
+        ESP_LOGI(TAG, "Device recovery completed");
     } else {
-        ESP_LOGW(TAG, "⚠️  No specific recovery actions were needed");
+        ESP_LOGW(TAG, "No specific recovery actions were needed");
     }
     
     return recoverySuccessful;
@@ -738,11 +738,11 @@ TCA8418Handler::EventBatch TCA8418Handler::drainEventsToEmpty() {
     batch.hasKeyLock = (intStat & INT_STAT_K_LCK_INT) != 0;
     
     if (batch.hasOverflow) {
-        ESP_LOGW(TAG, "⚠️  FIFO overflow detected (INT_STAT: 0x%02X) - draining to recover", intStat);
+        ESP_LOGW(TAG, "FIFO overflow detected (INT_STAT: 0x%02X) - draining to recover", intStat);
     }
     
     if (batch.hasKeyLock) {
-        ESP_LOGW(TAG, "⚠️  Key lock detected (INT_STAT: 0x%02X) - clearing lock state", intStat);
+        ESP_LOGW(TAG, "Key lock detected (INT_STAT: 0x%02X) - clearing lock state", intStat);
     }
     
     // Drain FIFO completely in one pass
@@ -801,7 +801,7 @@ void TCA8418Handler::processBatchedEvents(const EventBatch& batch) {
 }
 
 bool TCA8418Handler::handleOverflowRecovery() {
-    ESP_LOGW(TAG, "🔧 Recovering from FIFO overflow");
+    ESP_LOGW(TAG, "Recovering from FIFO overflow");
     
     // Per datasheet: overflow condition is cleared by reading INT_STAT
     // FIFO should already be drained by drainEventsToEmpty()
@@ -809,12 +809,12 @@ bool TCA8418Handler::handleOverflowRecovery() {
     // Reset consecutive failures since we're recovering
     m_consecutiveFailures = 0;
     
-    ESP_LOGI(TAG, "✅ Overflow recovery completed");
+    ESP_LOGI(TAG, "Overflow recovery completed");
     return true;
 }
 
 bool TCA8418Handler::handleKeyLockRecovery() {
-    ESP_LOGW(TAG, "🔧 Recovering from key lock condition");
+    ESP_LOGW(TAG, "Recovering from key lock condition");
     
     // Read current key lock event counter
     uint8_t keyLockEventCounter;
@@ -829,7 +829,7 @@ bool TCA8418Handler::handleKeyLockRecovery() {
         return false;
     }
     
-    ESP_LOGI(TAG, "✅ Key lock recovery completed (was: 0x%02X)", keyLockEventCounter);
+    ESP_LOGI(TAG, "Key lock recovery completed (was: 0x%02X)", keyLockEventCounter);
     return true;
 }
 
@@ -860,7 +860,7 @@ bool TCA8418Handler::checkStuckInterruptPin() {
     }
 
     if (currentTime - m_lastIntTime > INT_STUCK_TIMEOUT_MS) {
-        ESP_LOGW(TAG, "⚠️  INT pin stuck low for %lu ms - forcing recovery",
+        ESP_LOGW(TAG, "INT pin stuck low for %lu ms - forcing recovery",
                  currentTime - m_lastIntTime);
 
         // Force a complete drain and clear
@@ -874,7 +874,7 @@ bool TCA8418Handler::checkStuckInterruptPin() {
         // Restart the clock after recovery so we don't immediately re-trigger.
         m_lastIntTime = currentTime;
 
-        ESP_LOGI(TAG, "🔧 Forced recovery completed, drained %d events", emergencyBatch.count);
+        ESP_LOGI(TAG, "Forced recovery completed, drained %d events", emergencyBatch.count);
         return true;
     }
 
