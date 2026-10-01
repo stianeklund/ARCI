@@ -17,6 +17,7 @@
 #include "RadioState.h"
 #include "ISerialChannel.h"
 #include "PacedRadioChannel.h"
+#include "RadioTxCoalescer.h"
 
 namespace tcp_cat_bridge
 {
@@ -180,22 +181,16 @@ namespace radio
         void setNvsManager(void *nvsManager) { nvsManager_ = nvsManager; }
 
         /**
-         * @brief Synchronize transverter-related menu settings with the radio on startup
+         * @brief Synchronize transverter-related menu settings with the radio
          *
-         * Runs inline (may block waiting for radio-TX queue headroom via
-         * sendBackgroundRadioCommand); safe only when NOT called under the
-         * dispatch lock (e.g. startup load-and-sync path).
-         */
-        void syncTransverterMenuSettings() const;
-
-        /**
-         * @brief Deferred variant of syncTransverterMenuSettings()
+         * Queries TRANSVERTER_SYNC_EX_MENUS, XO and AN. Runs inline (may block waiting
+         * for radio-TX queue headroom via sendBackgroundRadioCommand); safe only when NOT
+         * called under the dispatch lock. Callers: the startup load-and-sync path and
+         * the start of bootSequenceTask (power-on).
          *
-         * Spawns a one-shot task to run the paced sync off the dispatch lock. Use this
-         * from CAT dispatch context (e.g. PS1 answer handling) so the TX-queue
-         * headroom waits never hold dispatchMutex_.
+         * @return true when the queries were sent (powered on, keepAlive, connected)
          */
-        void syncTransverterMenuSettingsAsync() const;
+        bool syncTransverterMenuSettings() const;
 
         /**
          * @brief Send PS0; (power off) to the radio, paced, off the dispatch lock
@@ -234,7 +229,10 @@ namespace radio
          */
         void setCurrentBandTunerEnabled(bool enabled);
 
-        /** Apply the configured ATU state for the current receive band, if any. */
+        /**
+         * Apply the configured ATU state for the current receive band, if any.
+         * No-op while the radio is powered off; bootSequenceTask applies it on power-on.
+         */
         void applyCurrentBandTunerSetting();
 
         // Runtime toggle for transverter offset behavior (affects display and USB CDC)
@@ -870,11 +868,12 @@ namespace radio
         // TX gate predicate are protected (not private) so unit tests can reach them via
         // TestRadioManager.
     protected:
-        // Depth 64: the drainer's 10 ms min gap rounds up to 10-20 ms at a 100 Hz tick, so
-        // it drains ~50-100 cmds/s and a full queue is roughly 0.6-1.3 s of backlog. Sized
+        // Depth 64: the drainer writes one frame per 10 ms tick (~100 cmds/s, see
+        // radioTxPacingRemainingUs), so a full queue is roughly 0.64 s of backlog. Sized
         // for concurrent interactive producers (panel + USB/TCP clients via
         // PacedRadioChannel); bulk background producers do not rely on depth, they wait for
-        // headroom via sendBackgroundRadioCommand.
+        // headroom via sendBackgroundRadioCommand. Absolute FA/FB sets never stack up: they
+        // are coalesced to one queued set per VFO (RadioTxCoalescer).
         static constexpr size_t RADIO_TX_QUEUE_DEPTH = 64;
         // Slots bulk background producers (boot sequence, transverter menu sync) must
         // leave free so interactive traffic (CAT clients, panel) is never dropped while
@@ -910,6 +909,48 @@ namespace radio
         // Never call under dispatchMutex_.
         bool sendBackgroundRadioCommand(std::string_view command) const;
 
+        // EX menus read by syncTransverterMenuSettings(): EX056 transverter enable,
+        // EX059 HF / EX060 VHF linear amplifier control, EX085 DRV connector function.
+        // bootSequenceTask runs that sync first (its answers set the transverter state
+        // before the core-state answers arrive) and skips these menus in its EX sweep,
+        // so each is queried once per power-on.
+        static constexpr std::array<uint8_t, 4> TRANSVERTER_SYNC_EX_MENUS{56, 59, 60, 85};
+        static constexpr bool isTransverterSyncExMenu(const size_t menu)
+        {
+            for (const uint8_t synced : TRANSVERTER_SYNC_EX_MENUS)
+            {
+                if (menu == synced)
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        // Nominal gap between the starts of two radio writes.
+        static constexpr uint64_t RADIO_TX_MIN_GAP_US = 10'000;
+        // The drainer can only sleep in whole 10 ms ticks and stamps a write shortly
+        // after the tick that woke it. Without slack the 10 ms deadline always lands just
+        // past the next tick, so every frame costs two ticks (20 ms, ~50 frames/s). The
+        // slack lets the next tick satisfy the deadline: the hard floor between write
+        // starts is 8 ms (still >3x the 2.4 ms wire time of a 14-byte frame at 57600
+        // baud) and the steady-state gap is one tick, ~100 frames/s.
+        static constexpr uint64_t RADIO_TX_GAP_WAKE_SLACK_US = 2'000;
+        static_assert(RADIO_TX_GAP_WAKE_SLACK_US < RADIO_TX_MIN_GAP_US, "slack must leave a real gap");
+
+        // Pure pacing decision for the drainer: microseconds it must still wait before
+        // the next write, given when the previous write started (0 = never written).
+        static constexpr uint64_t radioTxPacingRemainingUs(const uint64_t lastTxStartUs, const uint64_t nowUs)
+        {
+            constexpr uint64_t requiredGapUs = RADIO_TX_MIN_GAP_US - RADIO_TX_GAP_WAKE_SLACK_US;
+            if (lastTxStartUs == 0 || nowUs < lastTxStartUs)
+            {
+                return 0;
+            }
+            const uint64_t elapsedUs = nowUs - lastTxStartUs;
+            return elapsedUs >= requiredGapUs ? 0 : requiredGapUs - elapsedUs;
+        }
+
     private:
         // CAT frames are short; 64 matches SerialHandler::MAX_MESSAGE_LENGTH (the wire cap).
         static constexpr size_t RADIO_TX_CMD_MAX = 64;
@@ -917,16 +958,29 @@ namespace radio
         {
             char data[RADIO_TX_CMD_MAX];
             uint8_t len;
+            // Not None: a marker for the newest FA/FB set held in radioTxCoalescer_ (len 0)
+            RadioTxCoalescer::Kind coalesced;
             uint64_t enqueueUs; // esp_timer at enqueue; drainer reports enqueue->wire latency
         };
+        // Enqueues a marker for an absolute FA/FB set, or replaces the set that is still
+        // waiting in the queue. Production path only (needs radioTxQueue_).
+        bool enqueueCoalescedRadioSet(RadioTxCoalescer::Kind kind, std::string_view command) const;
+        // Queue-full accounting shared by every enqueue path (profiler, counter, W log).
+        void recordRadioTxDrop(std::string_view command) const;
+        mutable RadioTxCoalescer radioTxCoalescer_;
+        // Guards radioTxCoalescer_ and keeps offer + marker enqueue atomic for producers.
+        // Held only for a memcpy and a non-blocking xQueueSend; never with a sleep.
+        mutable RtosMutex radioTxCoalesceMutex_;
+        // Frames dropped because the radio-TX queue was full (all producers, since boot).
+        mutable std::atomic<uint32_t> radioTxDropCount_{0};
         QueueHandle_t radioTxQueue_ = nullptr;
         StaticQueue_t radioTxQueueControl_{};                                   // static queue control block
         uint8_t radioTxQueueStorage_[RADIO_TX_QUEUE_DEPTH * sizeof(RadioTxItem)]{}; // static item storage
         TaskHandle_t radioTxDrainTaskHandle_ = nullptr;
         static void radioTxDrainTask(void *pvParameters);
-        // Owned EXCLUSIVELY by radioTxDrainTask once tasks start, so it needs no lock.
+        // Start time of the previous radio write. Owned EXCLUSIVELY by radioTxDrainTask once
+        // tasks start, so it needs no lock.
         mutable uint64_t lastRadioTxUs_ = 0;
-        static constexpr uint64_t RADIO_TX_MIN_GAP_US = 10'000; // 10 ms between sends
 
         // Antenna switching system
         std::unique_ptr<antenna::AntennaSwitch> antennaSwitch_;
@@ -963,12 +1017,8 @@ namespace radio
         // also clears it immediately if xTaskCreate itself fails.
         mutable std::atomic<bool> bootSequenceRunning_{false};
 
-        // One-shot tasks that run paced radio I/O off the dispatch lock
+        // One-shot task that runs paced radio I/O off the dispatch lock
         static void powerOffTask(void *pvParameters);
-        static void transverterSyncTask(void *pvParameters);
-        // Re-arm guard for transverterSyncTask; same pattern/rationale as
-        // bootSequenceRunning_ above.
-        mutable std::atomic<bool> transverterSyncRunning_{false};
 
         // Boot sequence queries baseline radio state.
         // Note: PS/AI are NOT included - handled separately by InterfaceSystemCommandHandler.
@@ -1010,6 +1060,9 @@ namespace radio
         // context and are unaffected.
         bool sendRadioCommand(std::string_view command) const;
         bool sendRadioCommand(const char *command) const;
+
+        // Frames dropped on a full radio-TX queue since boot (PacedRadioChannel diagnostics).
+        uint32_t radioTxDropCount() const { return radioTxDropCount_.load(std::memory_order_relaxed); }
 
         // Shared validation for sendRadioCommand/sendUrgentRadioCommand: rejects
         // empty commands, commands too long for RadioTxItem, and embedded

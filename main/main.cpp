@@ -715,11 +715,22 @@ constexpr uint32_t INGRESS_DRAIN_BATCH = 32; // frames per pass before yielding 
                 const uint8_t desiredAi = static_cast<uint8_t>(
                     radio::InterfaceSystemCommandHandler::calculateRadioAIMode(state));
                 const uint8_t reportedAi = state.aiMode.load();
+                const bool aiUnknown = reportedAi == radio::RadioState::AI_MODE_UNKNOWN;
 
-                if (reportedAi != desiredAi)
+                if (aiUnknown ||
+                    !radio::InterfaceSystemCommandHandler::isRadioAiSatisfied(desiredAi, reportedAi))
                 {
-                    ESP_LOGW(TAG, "AI mismatch: desired=%u reported=%u; sending AI%u;", desiredAi,
-                             reportedAi, desiredAi);
+                    if (aiUnknown)
+                    {
+                        // Radio never answered AI; yet: set the collector mode without a
+                        // mismatch warning.
+                        ESP_LOGD(TAG, "AI mode unknown; sending AI%u;", desiredAi);
+                    }
+                    else
+                    {
+                        ESP_LOGW(TAG, "AI mismatch: desired=%u reported=%u; sending AI%u;", desiredAi,
+                                 reportedAi, desiredAi);
+                    }
                     std::string aiCmd = "AI" + std::to_string(desiredAi) + ";";
                     radioManager.sendRawRadioCommand(aiCmd);
                     radioManager.sendRawRadioCommand("AI;");

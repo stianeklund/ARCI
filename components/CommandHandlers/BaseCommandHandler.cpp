@@ -1,5 +1,6 @@
 #include "BaseCommandHandler.h"
 #include "DisplayLatencyProfiler.h"
+#include "DropLogThrottle.h"
 #include "RadioManager.h"
 #include "ForwardingPolicy.h"
 #include "esp_log.h"
@@ -58,12 +59,19 @@ namespace radio {
                  static_cast<int>(commandStr.size()), commandStr.data());
         const esp_err_t result = radioSerial.sendMessage(commandStr);
         if (result != ESP_OK) {
-            ESP_LOGE(BaseCommandHandler::TAG,
-                     "❌ Dropped radio frame (%.*s): %s (failures=%u)",
-                     static_cast<int>(commandStr.size()),
-                     commandStr.data(),
-                     esp_err_to_name(result),
-                     radioSerial.getSendFailureCount());
+            // A full radio-TX queue drops frames in bursts: log one line per second that
+            // carries the number of drops it stands for (DisplayLatencyProfiler keeps
+            // counting every drop separately).
+            static DropLogThrottle dropLog;
+            if (const uint32_t drops = dropLog.recordDrop(esp_timer_get_time()); drops > 0) {
+                ESP_LOGE(BaseCommandHandler::TAG,
+                         "❌ Dropped radio frame (%.*s): %s (%lu dropped since last report, %lu radio send failures total)",
+                         static_cast<int>(commandStr.size()),
+                         commandStr.data(),
+                         esp_err_to_name(result),
+                         static_cast<unsigned long>(drops),
+                         static_cast<unsigned long>(radioSerial.getSendFailureCount()));
+            }
         }
         return result;
     }

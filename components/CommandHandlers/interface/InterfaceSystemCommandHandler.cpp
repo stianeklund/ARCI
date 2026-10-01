@@ -276,7 +276,7 @@ namespace radio
             if (isValidAIMode(mode))
             {
                 state.aiMode.store(mode);
-                if (mode == expectedMode)
+                if (isRadioAiSatisfied(expectedMode, mode))
                 {
                     ESP_LOGV(TAG, "Radio AI answer: AI%d; (matches expected)", mode);
                 }
@@ -479,10 +479,9 @@ namespace radio
                 if (rm.updatePowerState(true) || wasOff)
                 {
                     ESP_LOGI(TAG, "Radio reported PS1 - enabling interface keepAlive and boot sequence");
+                    // The boot task also runs the transverter menu sync and the ATU
+                    // policy apply, off the dispatch lock.
                     rm.performBootSequence();
-                    // Deferred: this answer is processed under the dispatch lock; the paced
-                    // menu-sync queries must not hold the lock (they run in a one-shot task).
-                    rm.syncTransverterMenuSettingsAsync();
                 }
                 else
                 {

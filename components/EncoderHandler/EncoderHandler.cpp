@@ -517,12 +517,14 @@ void EncoderHandler::task(const bool movementDetected)
     {
         shouldUpdate = true;
         ENCODER_LOGV("shouldUpdate=true (live gate)");
+        auto &state = m_radioManager->getState();
+        // Re-assert the shared flag on every live update, not only at gesture start:
+        // the IF/RX answer paths and the stuck-tuning watchdog may clear it while this
+        // gesture is still running, and it must stay set until the gesture ends here.
+        state.isTuning.store(true);
         if (!m_isTuning)
         {
             m_isTuning = true; // Set local tuning flag
-            // Notify RadioManager that local tuning has started
-            auto &state = m_radioManager->getState();
-            state.isTuning.store(true);
             // Latch active VFO at start of turn; remain constant during this turn
             // Active VFO = TX VFO when transmitting, RX VFO when receiving
             const bool isTxActive = state.isTx.load();

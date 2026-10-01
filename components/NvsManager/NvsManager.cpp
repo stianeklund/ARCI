@@ -253,6 +253,7 @@ esp_err_t NvsManager::loadRadioState() {
     nvs_close(my_handle);
     // The cached AC state is unknown after reboot, so this deliberately sends the
     // configured policy even when the default in-memory state happens to match it.
+    // It is a no-op while the radio is off; the boot sequence applies it on power-on.
     m_radioManager.applyCurrentBandTunerSetting();
     return ESP_OK;
 #else
