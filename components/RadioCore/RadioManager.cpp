@@ -1181,28 +1181,66 @@ namespace radio
             return true;
         }
 
+        // An absolute FA/FB set supersedes any earlier unsent one: keep at most one per VFO
+        // in the queue so encoder tuning cannot fill it (see RadioTxCoalescer).
+        if (const auto kind = RadioTxCoalescer::classify(command); kind != RadioTxCoalescer::Kind::None)
+        {
+            return enqueueCoalescedRadioSet(kind, command);
+        }
+
         RadioTxItem item{};
         std::memcpy(item.data, command.data(), command.size());
         item.len = static_cast<uint8_t>(command.size());
+        item.coalesced = RadioTxCoalescer::Kind::None;
         item.enqueueUs = esp_timer_get_time();
 
         if (xQueueSend(radioTxQueue_, &item, 0) != pdTRUE)
         {
-            DisplayLatencyProfiler::instance().markRadioTxDrop();
-            // Rate-limit the warning: a full queue is a burst symptom and would otherwise
-            // spam the log at the exact moment the system is already under load.
-            static uint64_t lastDropLogUs = 0;
-            const uint64_t nowUs = esp_timer_get_time();
-            if (nowUs - lastDropLogUs > 1'000'000) // at most once per second
-            {
-                lastDropLogUs = nowUs;
-                ESP_LOGW(RadioManager::TAG, "Radio-TX queue full, dropped command '%.*s' (len=%zu)",
-                         (int)command.size(), command.data(), command.size());
-            }
+            recordRadioTxDrop(command);
             return false;
         }
         return true;
 #endif
+    }
+
+    bool RadioManager::enqueueCoalescedRadioSet(const RadioTxCoalescer::Kind kind, const std::string_view command) const
+    {
+        const uint64_t nowUs = esp_timer_get_time();
+        // offer + marker enqueue under one lock: a concurrent producer must never replace
+        // the frame of a marker that is about to fail and be discarded.
+        RtosLockGuard<RtosMutex> lock(radioTxCoalesceMutex_);
+        if (!radioTxCoalescer_.offer(kind, command, nowUs))
+        {
+            return true; // replaced the unsent set in place; its marker is already queued
+        }
+
+        RadioTxItem marker{};
+        marker.len = 0;
+        marker.coalesced = kind;
+        marker.enqueueUs = nowUs;
+        if (xQueueSend(radioTxQueue_, &marker, 0) != pdTRUE)
+        {
+            radioTxCoalescer_.discard(kind);
+            recordRadioTxDrop(command);
+            return false;
+        }
+        return true;
+    }
+
+    void RadioManager::recordRadioTxDrop(const std::string_view command) const
+    {
+        radioTxDropCount_.fetch_add(1, std::memory_order_relaxed);
+        DisplayLatencyProfiler::instance().markRadioTxDrop();
+        // Rate-limit the warning: a full queue is a burst symptom and would otherwise
+        // spam the log at the exact moment the system is already under load.
+        static uint64_t lastDropLogUs = 0;
+        const uint64_t nowUs = esp_timer_get_time();
+        if (nowUs - lastDropLogUs > 1'000'000) // at most once per second
+        {
+            lastDropLogUs = nowUs;
+            ESP_LOGW(RadioManager::TAG, "Radio-TX queue full, dropped command '%.*s' (len=%zu)",
+                     (int)command.size(), command.data(), command.size());
+        }
     }
 
     bool RadioManager::sendRadioCommand(const char *command) const
@@ -1290,48 +1328,57 @@ namespace radio
                 continue;
             }
 
-            // Enforce the global minimum gap between any two writes to the radio.
+            // Enforce the gap between the starts of two writes to the radio.
             //
-            // At CONFIG_FREERTOS_HZ=100 (10 ms tick) a single vTaskDelay() cannot be
-            // trusted to land on or after the deadline: it can wake anywhere from 0 to
-            // one tick early relative to a sub-tick remaining duration, and the finest
-            // sleep available is a full 10 ms tick. Loop, re-checking esp_timer_get_time()
-            // against the deadline each wake, so back-to-back radio writes are always
-            // spaced by at least RADIO_TX_MIN_GAP_US, with a worst case of +1 tick
-            // (i.e. at 100 Hz the effective gap is 10-20 ms, never under 10 ms).
+            // At CONFIG_FREERTOS_HZ=100 (10 ms tick) the finest sleep is one tick and a
+            // vTaskDelay() can wake up to one tick early relative to a sub-tick remaining
+            // duration. Loop, re-checking esp_timer_get_time() each wake, so writes are
+            // never closer than RADIO_TX_MIN_GAP_US - RADIO_TX_GAP_WAKE_SLACK_US; in
+            // steady state that is one write per tick (see radioTxPacingRemainingUs).
             uint64_t pacingUs = 0;
-            if (self->lastRadioTxUs_ != 0)
+            if (radioTxPacingRemainingUs(self->lastRadioTxUs_, esp_timer_get_time()) > 0)
             {
-                const uint64_t deadlineUs = self->lastRadioTxUs_ + RADIO_TX_MIN_GAP_US;
-                if (esp_timer_get_time() < deadlineUs)
+                const uint64_t pacingStartUs = esp_timer_get_time();
+                uint64_t remainingUs = 0;
+                while ((remainingUs = radioTxPacingRemainingUs(self->lastRadioTxUs_, esp_timer_get_time())) > 0)
                 {
-                    const uint64_t pacingStartUs = esp_timer_get_time();
-                    while (true)
+                    TickType_t ticks = pdMS_TO_TICKS((remainingUs + 999) / 1000);
+                    if (ticks == 0)
                     {
-                        const uint64_t now = esp_timer_get_time();
-                        if (now >= deadlineUs)
-                        {
-                            break;
-                        }
-                        const uint64_t remainingUs = deadlineUs - now;
-                        TickType_t ticks = pdMS_TO_TICKS((remainingUs + 999) / 1000);
-                        if (ticks == 0)
-                        {
-                            ticks = 1; // never spin; a 1-tick block is the finest sleep available
-                        }
-                        vTaskDelay(ticks);
+                        ticks = 1; // never spin; a 1-tick block is the finest sleep available
                     }
-                    pacingUs = esp_timer_get_time() - pacingStartUs;
+                    vTaskDelay(ticks);
                 }
+                pacingUs = esp_timer_get_time() - pacingStartUs;
+            }
+
+            // A coalesced marker: fetch the newest FA/FB set now, after pacing, so the
+            // radio gets the latest value and later sets can queue a fresh marker.
+            if (item.coalesced != RadioTxCoalescer::Kind::None)
+            {
+                RadioTxCoalescer::Frame frame{};
+                bool taken = false;
+                {
+                    RtosLockGuard<RtosMutex> lock(self->radioTxCoalesceMutex_);
+                    taken = self->radioTxCoalescer_.take(item.coalesced, frame);
+                }
+                if (!taken)
+                {
+                    continue; // defensive: a marker always has a pending frame
+                }
+                std::memcpy(item.data, frame.data, frame.len);
+                item.len = frame.len;
+                item.enqueueUs = frame.firstOfferUs;
             }
 
             const std::string_view command{item.data, item.len};
+            self->lastRadioTxUs_ = esp_timer_get_time();
             self->commandDispatcher_->recordCommandSentToRadio(command);
             self->radioSerial_.sendMessage(command);
-            self->lastRadioTxUs_ = esp_timer_get_time();
 
-            // queueLatency now means enqueue -> wire (queue wait + this send's pacing).
-            DisplayLatencyProfiler::instance().markRadioTx(self->lastRadioTxUs_ - item.enqueueUs, pacingUs);
+            // queueLatency means enqueue -> wire (queue wait + this send's pacing). For a
+            // coalesced set it is measured from the oldest superseded set.
+            DisplayLatencyProfiler::instance().markRadioTx(esp_timer_get_time() - item.enqueueUs, pacingUs);
 
             if (self->state_.isTx.load() &&
                 self->state_.getTxOwner() == static_cast<int>(CommandSource::Remote))
@@ -1416,6 +1463,15 @@ namespace radio
         };
         bool poweredOn = true;
 
+        // Transverter state first: TX/RX frequency handling depends on it, so it must be
+        // known before the bulk queries below. Its EX menus are skipped in phase 2 when
+        // this sync ran, so each is queried once per power-on.
+        const bool transverterSynced = self->syncTransverterMenuSettings();
+
+        // Apply the saved per-band ATU policy now that the radio is on (it is skipped
+        // while powered off, so the policy reaches the radio on every power-on).
+        self->applyCurrentBandTunerSetting();
+
         // Phase 1: core state queries
         ESP_LOGI(TAG, "Boot sequence phase 1: %zu core commands", BOOT_SEQUENCE_SIZE);
 
@@ -1442,6 +1498,8 @@ namespace radio
         char exCmd[12]; // "EXnnn0000;" + null
         for (size_t i = 0; poweredOn && i < EX_MENU_COUNT; i++)
         {
+            if (transverterSynced && isTransverterSyncExMenu(i))
+                continue; // Already queried by syncTransverterMenuSettings above
             snprintf(exCmd, sizeof(exCmd), "EX%03u0000;", static_cast<unsigned>(i));
             poweredOn = sendWhilePowered(exCmd);
         }
@@ -1507,71 +1565,32 @@ namespace radio
 #endif
     }
 
-    void RadioManager::syncTransverterMenuSettings() const
+    bool RadioManager::syncTransverterMenuSettings() const
     {
         // Only sync when powered on, keepAlive set, and radio connected
         if (!state_.powerOn.load() || !state_.keepAlive.load() || !isRadioConnected())
         {
             ESP_LOGI(RadioManager::TAG, "Skip transverter menu sync: powerOn=%d keepAlive=%d connected=%d",
                      (int)state_.powerOn.load(), (int)state_.keepAlive.load(), (int)isRadioConnected());
-            return;
+            return false;
         }
         ESP_LOGI(RadioManager::TAG, "Synchronizing transverter-related menu settings with radio");
 
-        // Query critical transverter-related menu settings. The radio-TX drainer paces the
-        // wire rate; sendBackgroundRadioCommand keeps this burst out of the interactive
-        // reserve and stops sending if the interface powers off.
-        sendBackgroundRadioCommand("EX0560000;"); // EX056: Transverter function enable/disable
-        sendBackgroundRadioCommand("EX0590000;"); // EX059: HF linear amplifier control
-        sendBackgroundRadioCommand("EX0600000;"); // EX060: VHF linear amplifier control
-        sendBackgroundRadioCommand("EX0850000;"); // EX085: DRV connector output function
-        sendBackgroundRadioCommand("XO;");        // XO: Transverter offset frequency and direction
-        sendBackgroundRadioCommand("AN;");        // AN: Antenna configuration
+        // Query critical transverter-related menu settings (EX056 transverter enable,
+        // EX059/EX060 HF/VHF linear amplifier control, EX085 DRV connector function).
+        // The radio-TX drainer paces the wire rate; sendBackgroundRadioCommand keeps this
+        // burst out of the interactive reserve and stops sending if the interface powers off.
+        char exCmd[12]; // "EXnnn0000;" + null
+        for (const uint8_t menu : TRANSVERTER_SYNC_EX_MENUS)
+        {
+            snprintf(exCmd, sizeof(exCmd), "EX%03u0000;", static_cast<unsigned>(menu));
+            sendBackgroundRadioCommand(exCmd);
+        }
+        sendBackgroundRadioCommand("XO;"); // XO: Transverter offset frequency and direction
+        sendBackgroundRadioCommand("AN;"); // AN: Antenna configuration
 
         ESP_LOGD(RadioManager::TAG, "Transverter menu synchronization commands sent");
-    }
-
-    void RadioManager::transverterSyncTask(void *pvParameters)
-    {
-        auto *self = static_cast<RadioManager *>(pvParameters);
-        // Runs the paced sync in its own task context, off the dispatch lock.
-        self->syncTransverterMenuSettings();
-        self->transverterSyncRunning_.store(false, std::memory_order_relaxed);
-        vTaskDelete(nullptr);
-    }
-
-    void RadioManager::syncTransverterMenuSettingsAsync() const
-    {
-#ifndef CONFIG_RUN_UNIT_TESTS
-        bool expected = false;
-        if (!transverterSyncRunning_.compare_exchange_strong(expected, true, std::memory_order_relaxed))
-        {
-            static uint64_t lastSkipLogUs = 0;
-            const uint64_t nowUs = esp_timer_get_time();
-            if (nowUs - lastSkipLogUs > 1'000'000) // at most once per second
-            {
-                lastSkipLogUs = nowUs;
-                ESP_LOGI(TAG, "Transverter menu sync already in progress, skip re-arm");
-            }
-            return;
-        }
-
-        const BaseType_t result = xTaskCreate(
-            transverterSyncTask,
-            "tvtr_sync",
-            3072,
-            const_cast<RadioManager *>(this),
-            5, // Background pacing; same priority class as boot sequence
-            nullptr);
-        if (result != pdPASS)
-        {
-            ESP_LOGW(TAG, "Failed to create transverter sync task");
-            transverterSyncRunning_.store(false, std::memory_order_relaxed);
-        }
-#else
-        // Unit tests run without a spawnable scheduler context here: execute inline.
-        syncTransverterMenuSettings();
-#endif
+        return true;
     }
 
     void RadioManager::powerOffTask(void *pvParameters)
@@ -1720,6 +1739,14 @@ namespace radio
 
     void RadioManager::applyCurrentBandTunerSetting()
     {
+        // While the radio is off an AC set cannot take effect, and marking the AC cache
+        // here would suppress the real apply after power-on. bootSequenceTask applies
+        // the policy once the radio reports PS1.
+        if (!state_.powerOn.load())
+        {
+            return;
+        }
+
         const uint64_t frequency = state_.getCurrentRxFrequency();
         if (frequency == 0)
         {
@@ -1835,6 +1862,12 @@ namespace radio
             return false; // Actively transmitting (e.g. TX_MODE_TUNE): not stuck
         }
         const uint64_t lastActivity = state.lastEncoderActivityTime.load(std::memory_order_relaxed);
+        // The encoder ISR can stamp activity after the caller sampled nowUs; that is
+        // fresh activity, and the unsigned subtraction below would wrap and clear a live tune.
+        if (lastActivity >= nowUs)
+        {
+            return false;
+        }
         return (nowUs - lastActivity) > STUCK_TUNING_TIMEOUT_US;
     }
 
@@ -2604,7 +2637,8 @@ namespace radio
             // 1s tick rather than a dedicated task. Self-limiting -- clearing isTuning
             // makes shouldClearStuckTuning() false again on the next iteration, so no
             // separate rate-limit is needed for the warning below.
-            if (shouldClearStuckTuning(radioManager->getState(), currentTime))
+            // Fresh timestamp: currentTime was sampled before the TX-timeout handling above.
+            if (shouldClearStuckTuning(radioManager->getState(), esp_timer_get_time()))
             {
                 ESP_LOGW(RadioManager::TAG, "⏰ Stuck isTuning flag cleared (no encoder activity for >1s, not transmitting)");
                 radioManager->getState().isTuning.store(false);

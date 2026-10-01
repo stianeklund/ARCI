@@ -19,9 +19,8 @@ namespace radio
      * faster than it can process them (commits f9ab2b6, f27b01b). This adapter
      * is a drop-in ISerialChannel: sendMessage() enqueues through
      * RadioManager::sendRadioCommand() instead of writing the wire directly,
-     * while every other method (receive-side, failure counters, frame
-     * callback) delegates unchanged to the real underlying channel, since only
-     * the send-to-radio path needs pacing.
+     * while the receive side and the frame callback delegate unchanged to the
+     * real underlying channel, since only the send-to-radio path needs pacing.
      */
     class PacedRadioChannel : public ISerialChannel
     {
@@ -43,7 +42,10 @@ namespace radio
             return realRadioSerial_.getMessageView();
         }
 
-        uint32_t getSendFailureCount() const override { return realRadioSerial_.getSendFailureCount(); }
+        // Frames lost on the paced radio path: dropped on a full radio-TX queue (all
+        // producers) plus UART write failures of the real channel. The UART counter alone
+        // never saw queue drops, so it read 0 while frames were being dropped.
+        uint32_t getSendFailureCount() const override;
 
         void setOnFrameCallback(std::function<void()> callback) override
         {

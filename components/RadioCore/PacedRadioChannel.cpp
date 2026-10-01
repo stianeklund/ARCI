@@ -18,4 +18,9 @@ namespace radio
         return radioManager_.sendRadioCommand(message) ? ESP_OK : ESP_ERR_NO_MEM;
     }
 
+    uint32_t PacedRadioChannel::getSendFailureCount() const
+    {
+        return radioManager_.radioTxDropCount() + realRadioSerial_.getSendFailureCount();
+    }
+
 } // namespace radio

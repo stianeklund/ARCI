@@ -3,6 +3,7 @@
 #include <array>
 #include <algorithm>
 #include <charconv>
+#include <memory>
 #include "../../SerialHandler/include/SerialHandler.h"
 #include "../include/RadioManager.h"
 #include "esp_log.h"
@@ -10,6 +11,9 @@
 #include "test_hooks.h"
 #include "../../SerialHandler/mock/include/MockSerialHandler.h"
 #include "include/CATTestUtils.h"
+#include "DropLogThrottle.h"
+#include "InterfaceSystemCommandHandler.h"
+#include "RadioTxCoalescer.h"
 #include <cstring>
 
 [[maybe_unused]] static auto TAG = "RADIOMANAGER_CAT_TEST";
@@ -35,6 +39,11 @@ namespace radio {
         using RadioManager::hasBackgroundTxHeadroom;
         using RadioManager::sendBackgroundRadioCommand;
         using RadioManager::isAllowedWhilePoweredOff;
+        using RadioManager::RADIO_TX_MIN_GAP_US;
+        using RadioManager::RADIO_TX_GAP_WAKE_SLACK_US;
+        using RadioManager::radioTxPacingRemainingUs;
+        using RadioManager::TRANSVERTER_SYNC_EX_MENUS;
+        using RadioManager::isTransverterSyncExMenu;
 
         MockSerialHandler &m_mockRadioSerial;
         MockSerialHandler &m_mockUsbSerial;
@@ -484,6 +493,8 @@ namespace {
     void test_AC_tuner_setting_follows_current_band() {
         setUpTestRadioManager();
         auto& state = testRadioManager->getState();
+        const bool previousPowerOn = state.powerOn.load();
+        state.powerOn.store(true); // the band ATU policy is only applied while powered on
         state.currentRxVfo.store(0);
         testRadioManager->updateVfoAFrequency(14074000); // 20 m
         state.tunerConfiguredBands.store(0);
@@ -506,12 +517,15 @@ namespace {
         mockRadioSerial.sentMessages.clear();
         testRadioManager->updateVfoAFrequency(14074000);
         TEST_ASSERT_EQUAL_STRING("AC010;", mockRadioSerial.sentMessages.back().c_str());
+        state.powerOn.store(previousPowerOn);
         tearDownTestRadioManager();
     }
 
     void test_AC_tune_start_enables_band_and_does_not_block_band_change() {
         setUpTestRadioManager();
         auto& state = testRadioManager->getState();
+        const bool previousPowerOn = state.powerOn.load();
+        state.powerOn.store(true); // the band ATU policy is only applied while powered on
         state.currentRxVfo.store(0);
         testRadioManager->updateVfoAFrequency(14074000); // 20 m
         state.tunerConfiguredBands.store(0);
@@ -532,6 +546,40 @@ namespace {
         testRadioManager->updateVfoAFrequency(7100000);
         TEST_ASSERT_EQUAL_STRING("AC000;", mockRadioSerial.sentMessages.back().c_str());
         TEST_ASSERT_FALSE(state.atTuning.load());
+        state.powerOn.store(previousPowerOn);
+        tearDownTestRadioManager();
+    }
+
+    // Regression: at startup the NVS load applied the ATU policy to a radio that was
+    // still off and marked the AC cache fresh, so the policy never reached the radio
+    // after power-on. While off the apply must neither send nor touch the cache.
+    void test_AC_tuner_setting_not_applied_while_powered_off() {
+        setUpTestRadioManager();
+        auto& state = testRadioManager->getState();
+        const bool previousPowerOn = state.powerOn.load();
+        const uint16_t twentyMeters = static_cast<uint16_t>(1U << 4);
+        state.currentRxVfo.store(0);
+        state.powerOn.store(false);
+        testRadioManager->updateVfoAFrequency(14074000); // 20 m
+        state.tunerConfiguredBands.store(twentyMeters);
+        state.tunerEnabledBands.store(twentyMeters);
+        state.txAtIn.store(false);
+        testRadioManager->clearCommandCache();
+        mockRadioSerial.sentMessages.clear();
+
+        testRadioManager->applyCurrentBandTunerSetting();
+        TEST_ASSERT_TRUE_MESSAGE(mockRadioSerial.sentMessages.empty(), "No AC set while the radio is off");
+        TEST_ASSERT_TRUE(state.commandCache.get("AC") == 0);
+        TEST_ASSERT_FALSE(state.txAtIn.load());
+
+        // Power-on (boot sequence) applies the saved policy.
+        state.powerOn.store(true);
+        testRadioManager->applyCurrentBandTunerSetting();
+        TEST_ASSERT_FALSE(mockRadioSerial.sentMessages.empty());
+        TEST_ASSERT_EQUAL_STRING("AC010;", mockRadioSerial.sentMessages.back().c_str());
+        TEST_ASSERT_TRUE(state.txAtIn.load());
+
+        state.powerOn.store(previousPowerOn);
         tearDownTestRadioManager();
     }
 
@@ -1572,6 +1620,14 @@ namespace {
         state.lastEncoderActivityTime.store(0);
         TEST_ASSERT_TRUE(radio::RadioManager::shouldClearStuckTuning(state, 1'000'001));
 
+        // Regression: the encoder ISR stamped activity after the watchdog sampled nowUs.
+        // That is fresh activity; the unsigned age must not wrap and clear a live tune.
+        state.lastEncoderActivityTime.store(5'000'100);
+        TEST_ASSERT_FALSE(radio::RadioManager::shouldClearStuckTuning(state, 5'000'000));
+        state.lastEncoderActivityTime.store(5'000'000);
+        TEST_ASSERT_FALSE(radio::RadioManager::shouldClearStuckTuning(state, 5'000'000));
+        state.isTuning.store(false);
+
         tearDownTestRadioManager();
     }
 
@@ -2446,6 +2502,134 @@ namespace {
         tearDownTestRadioManager();
     }
 
+    // --- Radio-TX FA/FB coalescing ---
+    void test_radio_tx_coalescer_classify() {
+        using Kind = radio::RadioTxCoalescer::Kind;
+        TEST_ASSERT_TRUE(radio::RadioTxCoalescer::classify("FA00014074000;") == Kind::VfoA);
+        TEST_ASSERT_TRUE(radio::RadioTxCoalescer::classify("FB00007100000;") == Kind::VfoB);
+        // Queries, malformed or other commands are never coalesced
+        TEST_ASSERT_TRUE(radio::RadioTxCoalescer::classify("FA;") == Kind::None);
+        TEST_ASSERT_TRUE(radio::RadioTxCoalescer::classify("FB;") == Kind::None);
+        TEST_ASSERT_TRUE(radio::RadioTxCoalescer::classify("FA0001407400;") == Kind::None);
+        TEST_ASSERT_TRUE(radio::RadioTxCoalescer::classify("FA000140740000;") == Kind::None);
+        TEST_ASSERT_TRUE(radio::RadioTxCoalescer::classify("FA0001407400X;") == Kind::None);
+        TEST_ASSERT_TRUE(radio::RadioTxCoalescer::classify("FR00000000000;") == Kind::None);
+        TEST_ASSERT_TRUE(radio::RadioTxCoalescer::classify("PS1;") == Kind::None);
+        TEST_ASSERT_TRUE(radio::RadioTxCoalescer::classify("") == Kind::None);
+    }
+
+    void test_radio_tx_coalescer_latest_value_wins() {
+        using Kind = radio::RadioTxCoalescer::Kind;
+        radio::RadioTxCoalescer coalescer;
+        radio::RadioTxCoalescer::Frame frame;
+
+        TEST_ASSERT_FALSE(coalescer.take(Kind::VfoA, frame));
+
+        // First offer needs a queue marker; later offers replace in place
+        TEST_ASSERT_TRUE(coalescer.offer(Kind::VfoA, "FA00014074000;", 100));
+        TEST_ASSERT_FALSE(coalescer.offer(Kind::VfoA, "FA00014074010;", 200));
+        TEST_ASSERT_FALSE(coalescer.offer(Kind::VfoA, "FA00014074020;", 300));
+        TEST_ASSERT_TRUE(coalescer.isPending(Kind::VfoA));
+        TEST_ASSERT_FALSE(coalescer.isPending(Kind::VfoB));
+
+        TEST_ASSERT_TRUE(coalescer.take(Kind::VfoA, frame));
+        TEST_ASSERT_EQUAL_UINT8(radio::RadioTxCoalescer::FREQUENCY_SET_LEN, frame.len);
+        TEST_ASSERT_EQUAL_STRING_LEN("FA00014074020;", frame.data, frame.len);
+        // Queue latency is measured from the oldest superseded set
+        TEST_ASSERT_TRUE(frame.firstOfferUs == 100);
+        TEST_ASSERT_FALSE(coalescer.isPending(Kind::VfoA));
+        TEST_ASSERT_FALSE(coalescer.take(Kind::VfoA, frame));
+
+        // After the drainer took it, the next offer needs a new marker
+        TEST_ASSERT_TRUE(coalescer.offer(Kind::VfoA, "FA00014074030;", 400));
+        TEST_ASSERT_TRUE(coalescer.take(Kind::VfoA, frame));
+        TEST_ASSERT_TRUE(frame.firstOfferUs == 400);
+    }
+
+    void test_radio_tx_coalescer_vfos_independent_and_discard() {
+        using Kind = radio::RadioTxCoalescer::Kind;
+        radio::RadioTxCoalescer coalescer;
+        radio::RadioTxCoalescer::Frame frame;
+
+        TEST_ASSERT_TRUE(coalescer.offer(Kind::VfoA, "FA00014074000;", 1));
+        TEST_ASSERT_TRUE(coalescer.offer(Kind::VfoB, "FB00007100000;", 2));
+        TEST_ASSERT_FALSE(coalescer.offer(Kind::VfoB, "FB00007100100;", 3));
+
+        TEST_ASSERT_TRUE(coalescer.take(Kind::VfoB, frame));
+        TEST_ASSERT_EQUAL_STRING_LEN("FB00007100100;", frame.data, frame.len);
+        TEST_ASSERT_TRUE(coalescer.isPending(Kind::VfoA));
+
+        // A failed marker enqueue discards the slot; the next offer needs a marker again
+        coalescer.discard(Kind::VfoA);
+        TEST_ASSERT_FALSE(coalescer.isPending(Kind::VfoA));
+        TEST_ASSERT_FALSE(coalescer.take(Kind::VfoA, frame));
+        TEST_ASSERT_TRUE(coalescer.offer(Kind::VfoA, "FA00014075000;", 4));
+    }
+
+    // Drainer pacing: the 10 ms gap is measured from the previous write's start, with
+    // wake slack so a 10 ms FreeRTOS tick satisfies it (one frame per tick, not per 2).
+    void test_radio_tx_pacing_one_frame_per_tick() {
+        constexpr uint64_t requiredUs =
+            TestRadioManager::RADIO_TX_MIN_GAP_US - TestRadioManager::RADIO_TX_GAP_WAKE_SLACK_US;
+        // Nothing written yet
+        TEST_ASSERT_TRUE(TestRadioManager::radioTxPacingRemainingUs(0, 5'000'000) == 0);
+        // Immediately after a write the full gap remains
+        TEST_ASSERT_TRUE(TestRadioManager::radioTxPacingRemainingUs(1'000'000, 1'000'000) == requiredUs);
+        TEST_ASSERT_TRUE(TestRadioManager::radioTxPacingRemainingUs(1'000'000, 1'003'000) == requiredUs - 3'000);
+        // One tick later (a wake can land slightly early) the gap is satisfied
+        TEST_ASSERT_TRUE(TestRadioManager::radioTxPacingRemainingUs(1'000'000, 1'000'000 + requiredUs) == 0);
+        TEST_ASSERT_TRUE(TestRadioManager::radioTxPacingRemainingUs(1'000'000, 1'010'000) == 0);
+        // Clock sampled before the stamp (another core): no wait, no wrap
+        TEST_ASSERT_TRUE(TestRadioManager::radioTxPacingRemainingUs(1'000'000, 999'000) == 0);
+    }
+
+    // --- Dropped-frame log throttling ---
+    void test_drop_log_throttle_folds_burst() {
+        radio::DropLogThrottle throttle;
+        constexpr uint64_t t0 = 10'000'000;
+
+        TEST_ASSERT_EQUAL_UINT32(1, throttle.recordDrop(t0)); // first drop logs itself
+        TEST_ASSERT_EQUAL_UINT32(0, throttle.recordDrop(t0 + 1'000));
+        TEST_ASSERT_EQUAL_UINT32(0, throttle.recordDrop(t0 + 500'000));
+        TEST_ASSERT_EQUAL_UINT32(0, throttle.recordDrop(t0 + radio::DropLogThrottle::INTERVAL_US - 1));
+        // Next line reports the folded drops plus this one
+        TEST_ASSERT_EQUAL_UINT32(4, throttle.recordDrop(t0 + radio::DropLogThrottle::INTERVAL_US));
+        // A caller whose clock sample predates the last line does not log again
+        TEST_ASSERT_EQUAL_UINT32(0, throttle.recordDrop(t0 + radio::DropLogThrottle::INTERVAL_US - 10));
+        TEST_ASSERT_EQUAL_UINT32(2, throttle.recordDrop(t0 + 5 * radio::DropLogThrottle::INTERVAL_US));
+    }
+
+    // --- AI mode: AI4 satisfies a desired AI2; unknown satisfies nothing ---
+    void test_radio_ai_mode_satisfaction() {
+        using radio::InterfaceSystemCommandHandler;
+        TEST_ASSERT_TRUE(InterfaceSystemCommandHandler::isRadioAiSatisfied(2, 2));
+        TEST_ASSERT_TRUE(InterfaceSystemCommandHandler::isRadioAiSatisfied(2, 4));
+        TEST_ASSERT_TRUE(InterfaceSystemCommandHandler::isRadioAiSatisfied(4, 4));
+        TEST_ASSERT_TRUE(InterfaceSystemCommandHandler::isRadioAiSatisfied(0, 0));
+        TEST_ASSERT_FALSE(InterfaceSystemCommandHandler::isRadioAiSatisfied(4, 2));
+        TEST_ASSERT_FALSE(InterfaceSystemCommandHandler::isRadioAiSatisfied(2, 0));
+        TEST_ASSERT_FALSE(InterfaceSystemCommandHandler::isRadioAiSatisfied(0, 2));
+        TEST_ASSERT_FALSE(InterfaceSystemCommandHandler::isRadioAiSatisfied(
+            2, radio::RadioState::AI_MODE_UNKNOWN));
+    }
+
+    void test_radio_state_ai_mode_starts_unknown() {
+        // Heap: RadioState is large and cache-line aligned; keep it off the test task stack.
+        const auto freshState = std::make_unique<radio::RadioState>();
+        TEST_ASSERT_EQUAL_UINT8(radio::RadioState::AI_MODE_UNKNOWN, freshState->aiMode.load());
+    }
+
+    // --- Transverter menus are queried once per power-on ---
+    void test_transverter_sync_menus_skipped_in_ex_sweep() {
+        for (const uint8_t menu : TestRadioManager::TRANSVERTER_SYNC_EX_MENUS) {
+            TEST_ASSERT_TRUE(TestRadioManager::isTransverterSyncExMenu(menu));
+        }
+        TEST_ASSERT_FALSE(TestRadioManager::isTransverterSyncExMenu(0));
+        TEST_ASSERT_FALSE(TestRadioManager::isTransverterSyncExMenu(55));
+        TEST_ASSERT_FALSE(TestRadioManager::isTransverterSyncExMenu(57));
+        TEST_ASSERT_FALSE(TestRadioManager::isTransverterSyncExMenu(99));
+    }
+
     // Test runner function
     extern "C" void run_radiomanager_cat_tests(void) {
         // Original basic tests
@@ -2471,6 +2655,7 @@ namespace {
         RUN_TEST(test_AC_antenna_tuner_commands);
         RUN_TEST(test_AC_tuner_setting_follows_current_band);
         RUN_TEST(test_AC_tune_start_enables_band_and_does_not_block_band_change);
+        RUN_TEST(test_AC_tuner_setting_not_applied_while_powered_off);
         RUN_TEST(test_AG_AF_gain_commands);
         RUN_TEST(test_AI_auto_information_commands);
         RUN_TEST(test_BC_beat_cancel_commands);
@@ -2589,6 +2774,16 @@ namespace {
         // Radio-TX background backpressure
         RUN_TEST(test_background_tx_headroom_leaves_interactive_reserve);
         RUN_TEST(test_background_send_stops_when_powered_off);
+
+        // Radio-TX coalescing, pacing, drop logging, AI mode, transverter sync
+        RUN_TEST(test_radio_tx_coalescer_classify);
+        RUN_TEST(test_radio_tx_coalescer_latest_value_wins);
+        RUN_TEST(test_radio_tx_coalescer_vfos_independent_and_discard);
+        RUN_TEST(test_radio_tx_pacing_one_frame_per_tick);
+        RUN_TEST(test_drop_log_throttle_folds_burst);
+        RUN_TEST(test_radio_ai_mode_satisfaction);
+        RUN_TEST(test_radio_state_ai_mode_starts_unknown);
+        RUN_TEST(test_transverter_sync_menus_skipped_in_ex_sweep);
 
         cleanupSharedRadioManager();
     }

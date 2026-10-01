@@ -34,6 +34,16 @@ namespace radio
         // This is independent from each CAT client's virtual AI preference.
         static int calculateRadioAIMode(const RadioState &state);
 
+        // True when the radio's reported AI mode gives the collector what desiredMode
+        // asks for. AI2 and AI4 both send auto-information and differ only in whether
+        // the radio keeps the setting across power-off, so AI4 also satisfies a desired
+        // AI2. A desired AI4 (a client explicitly asked for backup) still needs AI4.
+        // RadioState::AI_MODE_UNKNOWN (radio never answered) satisfies nothing.
+        static constexpr bool isRadioAiSatisfied(const int desiredMode, const int reportedMode)
+        {
+            return reportedMode == desiredMode || (desiredMode == AI_ON && reportedMode == AI_BACKUP_ON);
+        }
+
         // Public logging tag for use by helper functions
         static constexpr auto TAG = "InterfaceSystemCommandHandler";
 

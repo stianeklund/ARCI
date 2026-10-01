@@ -322,7 +322,11 @@ namespace radio
         // End of Cache Line 1 (128 bytes)
 
         // === Cache Line 2: AI modes and RIT/XIT ===
-        std::atomic<uint8_t> aiMode{0}; // Offset 128 - AI mode setting from radio (0, 1, or 2)
+        // Physical radio AI mode as last reported (0, 2 or 4). AI_MODE_UNKNOWN until the
+        // radio answers AI; so the first collector enforcement is not a false mismatch.
+        // Every consumer tests for 2/4 explicitly, so unknown behaves like AI off.
+        static constexpr uint8_t AI_MODE_UNKNOWN = 0xFF;
+        std::atomic<uint8_t> aiMode{AI_MODE_UNKNOWN}; // Offset 128
 
         // Per-CDC independent AI modes (grouped for cache efficiency)
         std::atomic<uint8_t> usbCdc0AiMode{0}; // Offset 129 - USB CDC0 AI mode (0,1,2,4 per Kenwood variants)
