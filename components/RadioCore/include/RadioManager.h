@@ -18,6 +18,8 @@
 #include "ISerialChannel.h"
 #include "PacedRadioChannel.h"
 #include "RadioTxCoalescer.h"
+#include "RadioTxBarrier.h"
+#include "BootSyncGate.h"
 
 namespace tcp_cat_bridge
 {
@@ -172,6 +174,9 @@ namespace radio
 
         /**
          * @brief Perform boot sequence initialization
+         *
+         * Starts the boot sync task. A request while a sync is in flight is not lost:
+         * the running task syncs once more before it exits (BootSyncGate).
          */
         void performBootSequence() const;
 
@@ -197,7 +202,9 @@ namespace radio
          *
          * Spawns a one-shot task that repeats PS0; three times with 50 ms pacing (the
          * TS-590SG can drop the command during busy periods). Kept off the dispatch
-         * lock so the retries/delays do not stall other interfaces' dispatch.
+         * lock so the retries/delays do not stall other interfaces' dispatch. If the
+         * task cannot be created, the three PS0; are queued inline instead (the
+         * drainer still paces them, without the 50 ms spacing).
          */
         void sendPowerOffToRadioAsync() const;
 
@@ -690,11 +697,6 @@ namespace radio
         void setRfGain(int gain) const;
 
         /**
-         * @brief Set RIT/XIT offset value
-         */
-        void setRitXitValue(int value) const;
-
-        /**
          * @brief Adjust filter width (mode-aware: FW for CW/FSK/FM, SH/SL for SSB/AM)
          * @param delta Positive=wider, negative=narrower
          */
@@ -893,8 +895,9 @@ namespace radio
         // (powerOffRequestTime > 0). Any other traffic to the RRC-1258 wakes it back
         // up, so only PS0; (power-off repeats and replies to the RRC's PS; poll) and RX
         // (never block returning the radio to receive) pass. PS1; is blocked on purpose:
-        // a user PS1 clears powerOffRequestTime before it is sent, so a PS1; reaching
-        // the gate is the radio-answer echo during the power-off debounce.
+        // every local PS1 set (any local source) clears powerOffRequestTime before it is
+        // sent, so a PS1; reaching the gate is the radio-answer echo during the
+        // power-off debounce.
         static constexpr bool isAllowedWhilePoweredOff(const std::string_view frame)
         {
             return frame == "PS0;" || frame.starts_with("RX");
@@ -961,16 +964,28 @@ namespace radio
             // Not None: a marker for the newest FA/FB set held in radioTxCoalescer_ (len 0)
             RadioTxCoalescer::Kind coalesced;
             uint64_t enqueueUs; // esp_timer at enqueue; drainer reports enqueue->wire latency
+            uint64_t seq;       // radioTxBarrier_ stamp: an RX cancels keying frames before it
         };
         // Enqueues a marker for an absolute FA/FB set, or replaces the set that is still
         // waiting in the queue. Production path only (needs radioTxQueue_).
         bool enqueueCoalescedRadioSet(RadioTxCoalescer::Kind kind, std::string_view command) const;
+        // Enqueues command as a normal frame at the back of the queue and closes the open
+        // coalescer slots behind it. Caller holds radioTxEnqueueMutex_. False when full.
+        bool enqueueNormalFrameLocked(std::string_view command, uint64_t nowUs) const;
         // Queue-full accounting shared by every enqueue path (profiler, counter, W log).
         void recordRadioTxDrop(std::string_view command) const;
         mutable RadioTxCoalescer radioTxCoalescer_;
-        // Guards radioTxCoalescer_ and keeps offer + marker enqueue atomic for producers.
-        // Held only for a memcpy and a non-blocking xQueueSend; never with a sleep.
-        mutable RtosMutex radioTxCoalesceMutex_;
+        // Sequence stamps and the RX barrier for keying frames (see RadioTxBarrier).
+        mutable RadioTxBarrier radioTxBarrier_;
+        // Guards radioTxCoalescer_ and radioTxBarrier_, and keeps each stamp + enqueue
+        // atomic so queue order matches stamp order. Held only for a memcpy and a
+        // non-blocking xQueueSend (producers) or a slot take and barrier check (drainer);
+        // never with a sleep or a UART write.
+        mutable RtosMutex radioTxEnqueueMutex_;
+        // Serializes the drainer's final cancellation check + UART write with the urgent
+        // direct-write fallback. Lock order: wire -> enqueue. Never taken under the
+        // enqueue lock or with a sleep; held only across one frame's UART write.
+        mutable RtosMutex radioTxWireMutex_;
         // Frames dropped because the radio-TX queue was full (all producers, since boot).
         mutable std::atomic<uint32_t> radioTxDropCount_{0};
         QueueHandle_t radioTxQueue_ = nullptr;
@@ -1006,19 +1021,20 @@ namespace radio
         TaskHandle_t keepaliveTaskHandle_ = nullptr;
         static void keepaliveTask(void *pvParameters);
 
-        // Boot sequence task (non-blocking paced command sending)
+        // Boot sequence task (non-blocking paced command sending). Runs runBootSync
+        // until bootSyncGate_ reports no pending re-run, then self-deletes.
         static void bootSequenceTask(void *pvParameters);
-        // Re-arm guard: true while bootSequenceTask is in flight. Prevents
-        // performBootSequence() from spawning a second overlapping instance
-        // (e.g. a rapid power-cycle or reconnect) that would race the first
-        // task's paced sends against its own. compare_exchange false->true
-        // gates task creation in performBootSequence(); the task clears it as
-        // its last action before self-deleting, and performBootSequence()
-        // also clears it immediately if xTaskCreate itself fails.
-        mutable std::atomic<bool> bootSequenceRunning_{false};
+        // One full boot sync: transverter sync, ATU policy, core/phase-2/EX queries,
+        // EX menu NVS save. Stops early once the interface powers off.
+        static void runBootSync(RadioManager *self);
+        // At most one bootSequenceTask at a time; a power-on during a sync in flight
+        // (e.g. a rapid power-cycle during the final delay or NVS save) requests a
+        // re-run instead of being dropped.
+        mutable BootSyncGate bootSyncGate_;
 
         // One-shot task that runs paced radio I/O off the dispatch lock
         static void powerOffTask(void *pvParameters);
+        static constexpr int POWER_OFF_REPEATS = 3;
 
         // Boot sequence queries baseline radio state.
         // Note: PS/AI are NOT included - handled separately by InterfaceSystemCommandHandler.
@@ -1097,7 +1113,10 @@ namespace radio
         // TransmitterCommandHandler::handleRX or the TX watchdog). Jumps the
         // paced TX queue via xQueueSendToFront instead of the back, and if the
         // queue is saturated, falls back to writing directly to the radio
-        // rather than silently dropping like sendRadioCommand does. Returns
+        // rather than silently dropping like sendRadioCommand does. An RX frame
+        // also raises the RX barrier: every TX frame queued before it (including
+        // one the drainer already holds) is dropped, so RX cannot be overtaken by
+        // an older TX (see RadioTxBarrier). Returns
         // true only if the command was actually handed to the queue or
         // written directly and accepted by the serial channel -- callers that
         // must not proceed on failure (e.g. handleRX keeping TX ownership)

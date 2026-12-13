@@ -4,6 +4,7 @@
 #include <cinttypes>
 #include <cstdint>
 #include <cstring>
+#include <cstdlib>
 #include <iomanip>
 #include <memory>
 #include <sstream>
@@ -1190,43 +1191,78 @@ namespace radio
             return enqueueCoalescedRadioSet(kind, command);
         }
 
+        bool queued = false;
+        {
+            RtosLockGuard<RtosMutex> lock(radioTxEnqueueMutex_);
+            queued = enqueueNormalFrameLocked(command, esp_timer_get_time());
+        }
+        if (!queued)
+        {
+            recordRadioTxDrop(command);
+        }
+        return queued;
+#endif
+    }
+
+    bool RadioManager::enqueueNormalFrameLocked(const std::string_view command, const uint64_t nowUs) const
+    {
         RadioTxItem item{};
         std::memcpy(item.data, command.data(), command.size());
         item.len = static_cast<uint8_t>(command.size());
         item.coalesced = RadioTxCoalescer::Kind::None;
-        item.enqueueUs = esp_timer_get_time();
-
+        item.enqueueUs = nowUs;
+        item.seq = radioTxBarrier_.stamp();
         if (xQueueSend(radioTxQueue_, &item, 0) != pdTRUE)
         {
-            recordRadioTxDrop(command);
             return false;
         }
+        // This frame now sits behind any queued FA/FB marker: a later set must not
+        // replace that marker's frame, or it would reach the radio before this frame.
+        radioTxCoalescer_.close();
         return true;
-#endif
     }
 
     bool RadioManager::enqueueCoalescedRadioSet(const RadioTxCoalescer::Kind kind, const std::string_view command) const
     {
         const uint64_t nowUs = esp_timer_get_time();
-        // offer + marker enqueue under one lock: a concurrent producer must never replace
-        // the frame of a marker that is about to fail and be discarded.
-        RtosLockGuard<RtosMutex> lock(radioTxCoalesceMutex_);
-        if (!radioTxCoalescer_.offer(kind, command, nowUs))
+        bool queued = false;
         {
-            return true; // replaced the unsent set in place; its marker is already queued
-        }
+            // offer + enqueue under one lock: a concurrent producer must never replace
+            // the frame of a marker that is about to fail and be discarded, and the
+            // close() of a normal frame must not interleave with an offer.
+            RtosLockGuard<RtosMutex> lock(radioTxEnqueueMutex_);
+            switch (radioTxCoalescer_.offer(kind, command, nowUs))
+            {
+            case RadioTxCoalescer::Offer::Replaced:
+                return true; // its marker is already queued, nothing queued after it
 
-        RadioTxItem marker{};
-        marker.len = 0;
-        marker.coalesced = kind;
-        marker.enqueueUs = nowUs;
-        if (xQueueSend(radioTxQueue_, &marker, 0) != pdTRUE)
-        {
-            radioTxCoalescer_.discard(kind);
-            recordRadioTxDrop(command);
-            return false;
+            case RadioTxCoalescer::Offer::SendPlain:
+                // The marker of this kind is closed (a normal frame is queued behind it)
+                // and still holds its frame: this set queues behind that normal frame.
+                queued = enqueueNormalFrameLocked(command, nowUs);
+                break;
+
+            case RadioTxCoalescer::Offer::NeedsMarker:
+            {
+                RadioTxItem marker{};
+                marker.len = 0;
+                marker.coalesced = kind;
+                marker.enqueueUs = nowUs;
+                marker.seq = radioTxBarrier_.stamp();
+                queued = xQueueSend(radioTxQueue_, &marker, 0) == pdTRUE;
+                if (!queued)
+                {
+                    radioTxCoalescer_.discard(kind);
+                }
+                break;
+            }
+            }
         }
-        return true;
+        if (!queued)
+        {
+            recordRadioTxDrop(command);
+        }
+        return queued;
     }
 
     void RadioManager::recordRadioTxDrop(const std::string_view command) const
@@ -1294,17 +1330,36 @@ namespace radio
         RadioTxItem item{};
         std::memcpy(item.data, command.data(), command.size());
         item.len = static_cast<uint8_t>(command.size());
+        item.coalesced = RadioTxCoalescer::Kind::None;
         item.enqueueUs = esp_timer_get_time();
 
         // RX (and other safety commands routed through this helper) must not be
         // silently dropped like a normal paced send: jump the queue via
         // xQueueSendToFront, and if it is still saturated, bypass pacing
         // entirely with a direct write rather than risk leaving the radio
-        // transmitting.
-        if (xQueueSendToFront(radioTxQueue_, &item, 0) != pdTRUE)
+        // transmitting. Jumping the queue would let RX overtake a TX queued
+        // before it (radio ends up keyed), so RX first raises the barrier that
+        // cancels every TX frame stamped so far, queued or held by the drainer.
+        // Front insertion leaves the coalescer slots open: nothing is queued
+        // behind the markers.
+        bool queued = false;
+        {
+            RtosLockGuard<RtosMutex> lock(radioTxEnqueueMutex_);
+            if (RadioTxBarrier::isUnkeyFrame(command))
+            {
+                radioTxBarrier_.raise();
+            }
+            item.seq = radioTxBarrier_.stamp();
+            queued = xQueueSendToFront(radioTxQueue_, &item, 0) == pdTRUE;
+        }
+        if (!queued)
         {
             ESP_LOGE(RadioManager::TAG, "urgent radio command '%.*s' queue full, writing directly",
                      (int)command.size(), command.data());
+            // Shares the drainer's wire/commit lock: a TX the drainer approved before
+            // this RX raised the barrier finishes first, and one checked after waits
+            // and sees the barrier. Lock order: wire -> enqueue; enqueue is released above.
+            RtosLockGuard<RtosMutex> wireLock(radioTxWireMutex_);
             commandDispatcher_->recordCommandSentToRadio(command);
             return radioSerial_.sendMessage(command) == ESP_OK;
         }
@@ -1353,29 +1408,54 @@ namespace radio
                 pacingUs = esp_timer_get_time() - pacingStartUs;
             }
 
-            // A coalesced marker: fetch the newest FA/FB set now, after pacing, so the
-            // radio gets the latest value and later sets can queue a fresh marker.
-            if (item.coalesced != RadioTxCoalescer::Kind::None)
+            // Decided after pacing, right before the write, under the wire/commit lock
+            // shared with the urgent direct-write fallback (order: wire -> enqueue):
+            //  - a coalesced marker fetches the newest FA/FB set now, so the radio gets
+            //    the latest value and later sets can queue a fresh marker;
+            //  - a TX frame an RX overtook while it waited (queued or held here during
+            //    the pacing sleep) is dropped, so the radio never sees RX; then TX;.
+            // The enqueue lock is released before the UART write; the wire lock is held
+            // until the write returns, so an approved TX cannot be overtaken by a direct RX.
+            bool cancelled = false;
+            bool taken = true;
             {
-                RadioTxCoalescer::Frame frame{};
-                bool taken = false;
+                RtosLockGuard<RtosMutex> wireLock(self->radioTxWireMutex_);
                 {
-                    RtosLockGuard<RtosMutex> lock(self->radioTxCoalesceMutex_);
-                    taken = self->radioTxCoalescer_.take(item.coalesced, frame);
+                    RtosLockGuard<RtosMutex> lock(self->radioTxEnqueueMutex_);
+                    if (item.coalesced != RadioTxCoalescer::Kind::None)
+                    {
+                        RadioTxCoalescer::Frame frame{};
+                        taken = self->radioTxCoalescer_.take(item.coalesced, frame);
+                        if (taken)
+                        {
+                            std::memcpy(item.data, frame.data, frame.len);
+                            item.len = frame.len;
+                            item.enqueueUs = frame.firstOfferUs;
+                        }
+                    }
+                    cancelled = taken &&
+                                self->radioTxBarrier_.cancels(std::string_view{item.data, item.len}, item.seq);
                 }
-                if (!taken)
+                if (taken && !cancelled)
                 {
-                    continue; // defensive: a marker always has a pending frame
+                    const std::string_view command{item.data, item.len};
+                    self->lastRadioTxUs_ = esp_timer_get_time();
+                    self->commandDispatcher_->recordCommandSentToRadio(command);
+                    self->radioSerial_.sendMessage(command);
                 }
-                std::memcpy(item.data, frame.data, frame.len);
-                item.len = frame.len;
-                item.enqueueUs = frame.firstOfferUs;
             }
 
             const std::string_view command{item.data, item.len};
-            self->lastRadioTxUs_ = esp_timer_get_time();
-            self->commandDispatcher_->recordCommandSentToRadio(command);
-            self->radioSerial_.sendMessage(command);
+            if (!taken)
+            {
+                continue; // defensive: a marker always has a pending frame
+            }
+            if (cancelled)
+            {
+                ESP_LOGW(RadioManager::TAG, "Dropped '%.*s': an RX was requested after it was queued",
+                         static_cast<int>(command.size()), command.data());
+                continue;
+            }
 
             // queueLatency means enqueue -> wire (queue wait + this send's pacing). For a
             // coalesced set it is measured from the oldest superseded set.
@@ -1446,7 +1526,16 @@ namespace radio
     void RadioManager::bootSequenceTask(void *pvParameters)
     {
         auto *self = static_cast<RadioManager *>(pvParameters);
+        do
+        {
+            self->bootSyncGate_.beginRun();
+            runBootSync(self);
+        } while (self->bootSyncGate_.finishRun());
+        vTaskDelete(nullptr); // Self-delete when done
+    }
 
+    void RadioManager::runBootSync(RadioManager *self)
+    {
         // Pacing: the radio-TX drainer is the rate limiter. It spaces wire writes by
         // RADIO_TX_MIN_GAP_US so the TS-590SG never sees commands faster than it can
         // process them (otherwise it answers ?;). This task enqueues ~137 commands, far
@@ -1530,9 +1619,6 @@ namespace radio
             // and skip the save: the EX menu was not fully re-read from the radio.
             ESP_LOGI(TAG, "Boot sequence aborted: interface powered off, skipping EX menu NVS save");
         }
-
-        self->bootSequenceRunning_.store(false, std::memory_order_relaxed);
-        vTaskDelete(nullptr); // Self-delete when done
     }
 
     void RadioManager::performBootSequence() const
@@ -1540,15 +1626,14 @@ namespace radio
 #ifndef CONFIG_RUN_UNIT_TESTS
         if (state_.powerOn.load())
         {
-            bool expected = false;
-            if (!bootSequenceRunning_.compare_exchange_strong(expected, true, std::memory_order_relaxed))
+            if (!bootSyncGate_.requestRun())
             {
-                static uint64_t lastSkipLogUs = 0;
+                static uint64_t lastRerunLogUs = 0;
                 const uint64_t nowUs = esp_timer_get_time();
-                if (nowUs - lastSkipLogUs > 1'000'000) // at most once per second
+                if (nowUs - lastRerunLogUs > 1'000'000) // at most once per second
                 {
-                    lastSkipLogUs = nowUs;
-                    ESP_LOGI(TAG, "Boot sequence already in progress, skip re-arm");
+                    lastRerunLogUs = nowUs;
+                    ESP_LOGI(TAG, "Boot sequence in progress: re-run requested");
                 }
                 return;
             }
@@ -1565,7 +1650,7 @@ namespace radio
             if (result != pdPASS)
             {
                 ESP_LOGW(TAG, "Failed to create boot sequence task");
-                bootSequenceRunning_.store(false, std::memory_order_relaxed);
+                bootSyncGate_.abandon();
             }
         }
 #endif
@@ -1610,10 +1695,10 @@ namespace radio
         // serial parameter. In production both resolve to the same UART, but a test
         // harness that injects a mock ISerialChannel into the handler will NOT observe
         // these PS0; frames.
-        for (int i = 0; i < 3; ++i)
+        for (int i = 0; i < POWER_OFF_REPEATS; ++i)
         {
             self->sendRadioCommand("PS0;");
-            if (i < 2)
+            if (i < POWER_OFF_REPEATS - 1)
             {
                 vTaskDelay(pdMS_TO_TICKS(50));
             }
@@ -1624,20 +1709,26 @@ namespace radio
     void RadioManager::sendPowerOffToRadioAsync() const
     {
 #ifndef CONFIG_RUN_UNIT_TESTS
-        xTaskCreate(
+        const BaseType_t result = xTaskCreate(
             powerOffTask,
             "ps_off",
             3072,
             const_cast<RadioManager *>(this),
             6, // Slightly above boot pacing so power-off completes promptly
             nullptr);
-#else
-        // Unit tests: send inline without inter-command delays.
-        for (int i = 0; i < 3; ++i)
+        if (result == pdPASS)
+        {
+            return;
+        }
+        // Never lose the power-off: queue the repeats inline. sendRadioCommand only
+        // enqueues (no sleep under the dispatch lock); the drainer still paces them.
+        ESP_LOGE(TAG, "Failed to create power-off task; queueing PS0 inline");
+#endif
+        // Unit tests send inline without inter-command delays.
+        for (int i = 0; i < POWER_OFF_REPEATS; ++i)
         {
             sendRadioCommand("PS0;");
         }
-#endif
     }
 
     void RadioManager::updateBandFromVfoA()
@@ -2136,29 +2227,6 @@ namespace radio
         (void)dispatchMessage(*panelHandler_, rgCommand);
     }
 
-    void RadioManager::setRitXitValue(const int value) const
-    {
-        // Use command system for RIT/XIT offset control
-        std::string command;
-        if (value > 0)
-        {
-            char buffer[16];
-            snprintf(buffer, sizeof(buffer), "RU%05d;", value);
-            command = buffer;
-        }
-        else if (value < 0)
-        {
-            char buffer[16];
-            snprintf(buffer, sizeof(buffer), "RD%05d;", -value);
-            command = buffer;
-        }
-        else
-        {
-            command = "RC;"; // Clear RIT/XIT
-        }
-        (void)dispatchMessage(*panelHandler_, command);
-    }
-
     void RadioManager::setFilterWidth(const int delta) const
     {
         const int currentMode = state_.mode.load();
@@ -2633,6 +2701,7 @@ namespace radio
                     // the paced queue is saturated). A dropped enqueue can therefore no longer
                     // swallow this emergency RX; the block below only covers dispatch itself
                     // failing (e.g. no panelHandler_ or the handler rejecting the command).
+                    // It uses the same urgent path, so the RX barrier also cancels queued TX.
                     bool mirrored = false;
                     if (radioManager->panelHandler_)
                     {
@@ -2640,8 +2709,8 @@ namespace radio
                     }
                     if (!mirrored)
                     {
-                        ESP_LOGW(RadioManager::TAG, "Emergency RX fallback: direct send");
-                        radioManager->radioSerial_.sendMessage("RX;");
+                        ESP_LOGW(RadioManager::TAG, "Emergency RX fallback: urgent send");
+                        radioManager->sendUrgentRadioCommand("RX;");
                         radioManager->sendToSource(CommandSource::UsbCdc0, "RX;");
                         radioManager->sendToSource(CommandSource::UsbCdc1, "RX;");
                         radioManager->sendToSource(CommandSource::Display, "RX;");
@@ -2676,11 +2745,13 @@ namespace radio
                     if (!freshIf)
                     {
                         ESP_LOGD(RadioManager::TAG, "TX active: polling radio status for RX transition");
-                        // Send directly to radio to bypass handleLocalQueryStandard's TX-mode cache
-                        // The dispatcher's TX-mode optimization would just return cached state
-                        // without actually querying the radio, so we'd never detect RX transition
+                        // Send straight to the paced radio-TX path, not through dispatch:
+                        // handleLocalQueryStandard's TX-mode optimization would just return
+                        // cached state without querying the radio, so we'd never detect the
+                        // RX transition. The paced path keeps the min gap, the power-off gate
+                        // and wire-time error attribution.
                         state.queryTracker.recordQuery("IF", currentTime);
-                        radioManager->radioSerial_.sendMessage("IF;");
+                        radioManager->sendRadioCommand("IF;");
                     }
                     lastTxPollTime = currentTime;
                 }
@@ -2722,8 +2793,8 @@ namespace radio
                     }
                     if (!mirrored)
                     {
-                        ESP_LOGW(RadioManager::TAG, "Emergency RX fallback (keepalive): direct send");
-                        radioManager->radioSerial_.sendMessage("RX;");
+                        ESP_LOGW(RadioManager::TAG, "Emergency RX fallback (keepalive): urgent send");
+                        radioManager->sendUrgentRadioCommand("RX;");
                         radioManager->sendToSource(CommandSource::UsbCdc0, "RX;");
                         radioManager->sendToSource(CommandSource::UsbCdc1, "RX;");
                         radioManager->sendToSource(CommandSource::Display, "RX;");
@@ -2739,7 +2810,7 @@ namespace radio
                 if (currentTime - lastPsKeepalive >= 5000000ULL)
                 { // 5s spacing
                     ESP_LOGV(RadioManager::TAG, "Sending manual keepalive PS1; to radio");
-                    radioManager->radioSerial_.sendMessage("PS1;");
+                    radioManager->sendRadioCommand("PS1;");
                     lastPsKeepalive = currentTime;
                 }
             }
@@ -3006,23 +3077,14 @@ namespace radio
                 break;
             case UIControl::RitXitOffset:
                 sendUICommand(UICommandHandler::formatUIRI(newValue));
-                // Apply RIT/XIT offset immediately to radio for real-time feedback
-                // RU/RD with param = CHANGE offset by that amount (not set absolute)
-                // RU00010; adds +10 Hz to current offset, RD00010; subtracts 10 Hz
-                state_.ritXitOffset.store(newValue);
-                // delta > 0 means moving positive (towards higher values)
-                // delta < 0 means moving negative (towards lower values)
-                if (delta > 0)
                 {
-                    // Moving positive direction - use RU with step amount
-                    snprintf(cmdBuf, sizeof(cmdBuf), "RU%05d;", step);
+                    // RU/RD are relative steps (spec): the handler adds the step to
+                    // ritXitOffset and forwards it, so dispatch only the clamped change.
+                    const int appliedDelta = newValue - current;
+                    snprintf(cmdBuf, sizeof(cmdBuf), "%s%05d;", appliedDelta > 0 ? "RU" : "RD",
+                             std::abs(appliedDelta));
+                    dispatchMessage(*panelHandler_, cmdBuf);
                 }
-                else
-                {
-                    // Moving negative direction - use RD with step amount
-                    snprintf(cmdBuf, sizeof(cmdBuf), "RD%05d;", step);
-                }
-                dispatchMessage(*panelHandler_, cmdBuf);
                 break;
             case UIControl::KeyingSpeed:
                 sendUICommand(UICommandHandler::formatUIKS(newValue));
