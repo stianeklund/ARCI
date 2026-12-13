@@ -2,7 +2,6 @@
 
 #include "esp_err.h"
 #include "esp_timer.h"
-#include "driver/gpio.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include <cstdint>
@@ -12,7 +11,8 @@
  *
  * Static interface: init() installs the driver and both CDC instances,
  * writeData() queues outbound frames, and the RX callback wakes the reader
- * (CdcSerialHandler). The host's DTR is mirrored to PIN_USB_DTR.
+ * (CdcSerialHandler). A host DTR edge marks the host app opening or closing
+ * the port and discards stale buffered TX.
  */
 class UsbCdc {
 public:
@@ -38,14 +38,6 @@ public:
      */
     static esp_err_t writeData(const uint8_t* data, size_t length, uint8_t instance = 0);
     
-    /**
-     * @brief Drive the DTR mirror pin
-     *
-     * @param state true to assert DTR, false to deassert
-     * @return ESP_OK on success, otherwise an error code
-     */
-    static esp_err_t setDTR(bool state);
-
     /**
      * @brief Check if USB CDC is connected and ready
      * 
@@ -114,10 +106,7 @@ private:
     // updates the backoff interval based on progress, and re-arms if residue
     // remains.
     static void txDrainTimerCallback(void* arg);
-    // Configures the DTR mirror GPIO pin (called by init()).
-    static esp_err_t initControlPins();
     static bool m_initialized;
-    static bool m_control_pins_initialized;
     // Host DTR as last reported per instance, for edge detection. Read and
     // written only on the TinyUSB task.
     static bool m_host_dtr[2];

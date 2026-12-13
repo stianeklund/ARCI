@@ -65,10 +65,7 @@
     #define PIN_TCA8418_INT GPIO_NUM_16        // TCA8418 #1 (Left & Right matrixes)
     #define PIN_TCA8418_INT_2 GPIO_NUM_38      // TCA8418 #2 (F1-F6 macros)
 
-    // USB CDC Control Pins (DTR, RTS, CTS)
-    #define PIN_USB_DTR GPIO_NUM_19            // Data Terminal Ready - output from ESP32
-    #define PIN_USB_RTS GPIO_NUM_20            // Request To Send - output from ESP32
-    #define PIN_USB_CTS GPIO_NUM_47            // Clear To Send - input to ESP32
+    // GPIO19/20 are native USB D-/D+ (TinyUSB CDC): never configure them as GPIO.
 
     // Display UART pins (UART2 for display communication)
     #define PIN_DISPLAY_RX GPIO_NUM_11         // UART2 RX from display
@@ -123,11 +120,6 @@
     // TCA8418 Key Matrix Interrupt Pins
     #define PIN_TCA8418_INT GPIO_NUM_16
     #define PIN_TCA8418_INT_2 GPIO_NUM_38
-
-    // USB CDC Control Pins
-    #define PIN_USB_DTR GPIO_NUM_19
-    #define PIN_USB_RTS GPIO_NUM_20
-    #define PIN_USB_CTS GPIO_NUM_47
 
     // Display UART pins
     #define PIN_DISPLAY_RX GPIO_NUM_11
