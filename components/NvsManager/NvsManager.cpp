@@ -227,7 +227,7 @@ esp_err_t NvsManager::saveRadioState()
 esp_err_t NvsManager::loadRadioState()
 {
 #ifdef CONFIG_ENABLE_NVS_PERSISTENCE
-    nvs_handle_t my_handle;
+    nvs_handle_t my_handle = 0;
     esp_err_t err = nvs_open(STORAGE_NAMESPACE, NVS_READONLY, &my_handle);
     if (err == ESP_ERR_NVS_NOT_FOUND) {
         ESP_LOGI(TAG, "NVS namespace '%s' not found. This is normal on first boot. Using default state.",
@@ -321,7 +321,7 @@ esp_err_t NvsManager::saveTunerBandSettings(const uint16_t configuredBands, cons
 esp_err_t NvsManager::saveExMenuBlob(const ExNvsData &data)
 {
 #ifdef CONFIG_ENABLE_NVS_PERSISTENCE
-    nvs_handle_t handle;
+    nvs_handle_t handle = 0;
     esp_err_t err = nvs_open(EX_MENU_NAMESPACE, NVS_READWRITE, &handle);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "Failed to open NVS namespace '%s': %s", EX_MENU_NAMESPACE, esp_err_to_name(err));
@@ -351,7 +351,7 @@ esp_err_t NvsManager::saveExMenuBlob(const ExNvsData &data)
 esp_err_t NvsManager::loadExMenuBlob(ExNvsData &data)
 {
 #ifdef CONFIG_ENABLE_NVS_PERSISTENCE
-    nvs_handle_t handle;
+    nvs_handle_t handle = 0;
     esp_err_t err = nvs_open(EX_MENU_NAMESPACE, NVS_READONLY, &handle);
     if (err == ESP_ERR_NVS_NOT_FOUND) {
         ESP_LOGI(TAG, "No EX menu data in NVS (first boot)");

@@ -125,7 +125,7 @@ bool ForwardingPolicy::shouldForwardToUsbCdc0(std::string_view response, const R
     ESP_LOGV(TAG, "shouldForwardToUsbCdc0: response='%.*s', ai=%d", (int)response.length(), response.data(), ai);
     if (response.length() < 2) return false;
 
-    bool result;
+    bool result = false;
     if (ai == 2 || ai == 4) {
         result = shouldForwardInAIMode(response, ai, state, sinkState, currentTime);
     } else {
@@ -153,7 +153,7 @@ bool ForwardingPolicy::shouldForwardToUsbCdc1(std::string_view response, const R
     ESP_LOGV(TAG, "shouldForwardToUsbCdc1: response='%.*s', ai=%d", (int)response.length(), response.data(), ai);
     if (response.length() < 2) return false;
 
-    bool result;
+    bool result = false;
     if (ai == 2 || ai == 4) {
         result = shouldForwardInAIMode(response, ai, state, sinkState, currentTime);
     } else {

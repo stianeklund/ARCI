@@ -17,7 +17,7 @@ struct AiLogTracker {
     std::atomic<int64_t> lastLogUs{0};
 };
 
-constexpr int64_t AI_LOG_INTERVAL_US = 10 * 1000 * 1000; // 10 seconds
+constexpr int64_t AI_LOG_INTERVAL_US = int64_t{10} * 1000 * 1000; // 10 seconds
 AiLogTracker g_aiLogTracker;
 
 void maybeLogAiCoordination(const radio::RadioState &state, const int radioAiMode)
@@ -191,7 +191,7 @@ bool InterfaceSystemCommandHandler::handleAI(const RadioCommand &command, ISeria
     auto &state = radioManager.getState();
 
     if (isQuery(command)) {
-        int responseMode;
+        int responseMode = 0;
 
         // Each client gets their own AI preference back, not the radio's mode
         switch (command.source) {

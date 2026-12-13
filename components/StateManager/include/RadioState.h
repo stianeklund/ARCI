@@ -725,7 +725,7 @@ struct alignas(64) RadioState // Align to cache line boundary (64 bytes on ESP32
          */
 
     // TX timeout in microseconds (30 seconds)
-    static constexpr uint64_t TX_TIMEOUT_US = 30 * 1000 * 1000;
+    static constexpr uint64_t TX_TIMEOUT_US = uint64_t{30} * 1000 * 1000;
 
     /**
          * @brief Try to acquire TX ownership

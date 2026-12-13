@@ -179,7 +179,7 @@ bool TCA8418Handler::initialize(i2c_master_bus_handle_t i2cBusHandle)
 bool TCA8418Handler::testI2CCommunication()
 {
     // Try to read the CFG register as a basic connectivity test
-    uint8_t testValue;
+    uint8_t testValue = 0;
     if (!readRegister(REG_CFG, testValue)) {
         ESP_LOGE(TAG, "Failed to read CFG register - I2C communication failed");
         return false;
@@ -194,7 +194,7 @@ bool TCA8418Handler::testI2CCommunication()
         return false;
     }
 
-    uint8_t readbackValue;
+    uint8_t readbackValue = 0;
     if (!readRegister(REG_CFG, readbackValue)) {
         ESP_LOGE(TAG, "Failed to read back test value from CFG register");
         return false;
@@ -282,7 +282,7 @@ bool TCA8418Handler::configureKeypadEngine()
     }
 
     // Verify configuration by reading back
-    uint8_t kp_gpio1, kp_gpio2, kp_gpio3;
+    uint8_t kp_gpio1 = 0, kp_gpio2 = 0, kp_gpio3 = 0;
     if (readRegister(REG_KP_GPIO1, kp_gpio1) && readRegister(REG_KP_GPIO2, kp_gpio2) &&
         readRegister(REG_KP_GPIO3, kp_gpio3)) {
         ESP_LOGD(TAG, "GPIO config: KP_GPIO1=0x%02X, KP_GPIO2=0x%02X, KP_GPIO3=0x%02X", kp_gpio1, kp_gpio2, kp_gpio3);
@@ -294,7 +294,7 @@ bool TCA8418Handler::configureKeypadEngine()
 void TCA8418Handler::clearPendingInterruptsOnTCA()
 {
     // First, drain any pending events from the FIFO
-    uint8_t keyLockEventCounter;
+    uint8_t keyLockEventCounter = 0;
     if (readRegister(REG_KEY_LCK_EC, keyLockEventCounter)) {
         uint8_t eventsInFifo = keyLockEventCounter & 0x0F;
         if (eventsInFifo > 0) {
@@ -303,7 +303,7 @@ void TCA8418Handler::clearPendingInterruptsOnTCA()
 
         // Read all events to clear the FIFO - INCREASED to 16 to handle full FIFO
         for (uint8_t i = 0; i < eventsInFifo && i < 16; i++) {
-            uint8_t eventByte;
+            uint8_t eventByte = 0;
             if (!readRegister(REG_KEY_EVENT_A, eventByte)) {
                 ESP_LOGW(TAG, "Failed to read event %d/%d", i + 1, eventsInFifo);
                 break;
@@ -322,7 +322,7 @@ void TCA8418Handler::clearPendingInterruptsOnTCA()
     }
 
     // Read INT_STAT to see what interrupts are pending
-    uint8_t intStat;
+    uint8_t intStat = 0;
     if (readRegister(REG_INT_STAT, intStat)) {
         if (intStat != 0) {
             ESP_LOGV(TAG, "INT_STAT before clear: 0x%02X", intStat);
@@ -523,7 +523,7 @@ void TCA8418Handler::processKeyEvent(uint8_t eventByte)
     MatrixKey key = extractKey(eventByte);
 
     // Get row and column for debug display
-    uint8_t row, column;
+    uint8_t row = 0, column = 0;
     getRowColumn(key, row, column);
 
     ESP_LOGV(TAG, "Key event: 0x%02X, Key: 0x%02X, Row: %d, Col: %d, Press: %s (CH%d)", eventByte,
@@ -624,7 +624,7 @@ bool TCA8418Handler::resetDevice()
 bool TCA8418Handler::checkDeviceHealth()
 {
     // Simple health check - try to read CFG register
-    uint8_t cfgValue;
+    uint8_t cfgValue = 0;
     if (!readRegister(REG_CFG, cfgValue)) {
         m_consecutiveFailures++;
         ESP_LOGW(TAG, "Health check failed - consecutive failures: %lu", m_consecutiveFailures);
@@ -649,7 +649,7 @@ bool TCA8418Handler::recoverFromStuckState()
 {
     ESP_LOGW(TAG, "Attempting recovery from stuck device state");
 
-    uint8_t intStat, keyLockEventCounter;
+    uint8_t intStat = 0, keyLockEventCounter = 0;
     bool recoverySuccessful = false;
 
     // Step 1: Read current interrupt status
@@ -683,7 +683,7 @@ bool TCA8418Handler::recoverFromStuckState()
     writeRegister(REG_INT_STAT, 0xFF);
 
     // Step 4: Verify and restore CFG register if corrupted
-    uint8_t cfgValue;
+    uint8_t cfgValue = 0;
     uint8_t expectedCfg = CFG_AI | CFG_KE_IEN | CFG_OVR_FLOW_IEN | CFG_K_LCK_IEN;
     if (readRegister(REG_CFG, cfgValue) && cfgValue != expectedCfg) {
         ESP_LOGW(TAG, "CFG register corrupted (0x%02X), restoring to 0x%02X", cfgValue, expectedCfg);
@@ -705,7 +705,7 @@ bool TCA8418Handler::recoverFromStuckState()
 TCA8418Handler::EventBatch TCA8418Handler::drainEventsToEmpty()
 {
     EventBatch batch = {};
-    uint8_t intStat;
+    uint8_t intStat = 0;
 
     // Read interrupt status first
     if (!readRegister(REG_INT_STAT, intStat)) {
@@ -731,7 +731,7 @@ TCA8418Handler::EventBatch TCA8418Handler::drainEventsToEmpty()
     const uint32_t MAX_DRAIN_LOOPS = 20; // Safety net to prevent infinite loop
 
     while (!fifoEmpty && loopCount < MAX_DRAIN_LOOPS) {
-        uint8_t keyLockEventCounter;
+        uint8_t keyLockEventCounter = 0;
         if (!readRegister(REG_KEY_LCK_EC, keyLockEventCounter)) {
             ESP_LOGE(TAG, "Failed to read event counter during drain");
             break;
@@ -747,7 +747,7 @@ TCA8418Handler::EventBatch TCA8418Handler::drainEventsToEmpty()
 
         // Read all available events in this iteration
         for (uint8_t i = 0; i < eventsInFifo && batch.count < MAX_EVENT_BATCH_SIZE; i++) {
-            uint8_t eventByte;
+            uint8_t eventByte = 0;
             if (!readRegister(REG_KEY_EVENT_A, eventByte)) {
                 ESP_LOGE(TAG, "Failed to read event %d during drain", i + 1);
                 break;
@@ -800,7 +800,7 @@ bool TCA8418Handler::handleKeyLockRecovery()
     ESP_LOGW(TAG, "Recovering from key lock condition");
 
     // Read current key lock event counter
-    uint8_t keyLockEventCounter;
+    uint8_t keyLockEventCounter = 0;
     if (!readRegister(REG_KEY_LCK_EC, keyLockEventCounter)) {
         ESP_LOGE(TAG, "Failed to read key lock counter during recovery");
         return false;
