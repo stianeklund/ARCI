@@ -81,6 +81,8 @@ namespace radio {
         [[nodiscard]] int parseOffsetValue(const RadioCommand &cmd) const;
         [[nodiscard]] static std::string formatOffsetResponse(int offset);
         [[nodiscard]] static uint32_t getStepSizeForMode(int mode);
+        // UP/DN set step count 0-99 (bare "UP;"/"DN;" = 1), -1 when the spec rejects the frame
+        [[nodiscard]] static int parseMicStepCount(const RadioCommand &cmd);
         // NOTE: Transverter offset helpers moved to RadioManager (baseToDisplayFrequency/displayToBaseFrequency)
 
         // Constants (frequency range: RadioState::isValidFrequency)

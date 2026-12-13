@@ -2,7 +2,9 @@
 #include "test_hooks.h"
 #include "ParserUtils.h"
 #include "CatSpec.h"
+#include "CatSetFrame.h"
 #include <cstddef>
+#include <cstdint>
 #include <string>
 #include <string_view>
 
@@ -261,6 +263,112 @@ void test_spec_lookups() {
     TEST_ASSERT_FALSE(radio::cat::spec::isSetOnly("RX"));
 }
 
+// ============== CatSetFrame: parseSet / validateSet / formatSet ==============
+
+// Every Set form of every spec command, filled with its lowest and its highest values,
+// parses, validates and is rebuilt byte for byte from its parsed fields.
+void test_spec_every_set_form_round_trips() {
+    std::size_t checked = 0;
+    for (const CommandSpec& command : radio::cat::spec::COMMANDS) {
+        for (const Form& form : command.forms) {
+            if (form.kind != FrameKind::Set) {
+                continue;
+            }
+            for (const bool high : {false, true}) {
+                const std::string frame = exampleFrame(command, form, high);
+                TEST_ASSERT_TRUE_MESSAGE(radio::cat::spec::validateSet(frame), frame.c_str());
+                const auto fields = radio::cat::spec::parseSet(frame);
+                TEST_ASSERT_TRUE_MESSAGE(fields.has_value(), frame.c_str());
+                const auto rebuilt = radio::cat::spec::formatSet(*fields);
+                TEST_ASSERT_TRUE_MESSAGE(rebuilt.has_value(), frame.c_str());
+                TEST_ASSERT_EQUAL_STRING_MESSAGE(frame.c_str(), std::string(rebuilt->view()).c_str(), frame.c_str());
+                ++checked;
+            }
+        }
+    }
+    TEST_ASSERT_TRUE(checked > 2U * 80U);  // 93 commands have a Set form
+}
+
+// The Set examples the JSON spec lists (it has examples for EX only).
+void test_spec_json_set_examples_validate() {
+    constexpr std::string_view SPEC_SET_EXAMPLES[] = {"EX006000005;"};
+    for (const std::string_view example : SPEC_SET_EXAMPLES) {
+        const std::string frame(example);
+        TEST_ASSERT_TRUE_MESSAGE(radio::cat::spec::validateSet(frame), frame.c_str());
+        const auto rebuilt = radio::cat::spec::formatSet(*radio::cat::spec::parseSet(frame));
+        TEST_ASSERT_TRUE_MESSAGE(rebuilt.has_value() && rebuilt->view() == example, frame.c_str());
+    }
+}
+
+void test_spec_parse_set_fields() {
+    const auto as = radio::cat::spec::parseSet("AS0310001407400021;");
+    TEST_ASSERT_TRUE(as.has_value());
+    TEST_ASSERT_EQUAL_STRING("AS", std::string(as->command->key).c_str());
+    TEST_ASSERT_EQUAL_UINT32(5, as->count);
+    TEST_ASSERT_TRUE((*as)[0] == "0");
+    TEST_ASSERT_EQUAL_INT(31, static_cast<int>(as->number(1)));
+    TEST_ASSERT_EQUAL_UINT32(14'074'000UL, static_cast<uint32_t>(as->number(2)));
+    TEST_ASSERT_TRUE((*as)[3] == "2" && (*as)[4] == "1");
+
+    const auto vs = radio::cat::spec::parseSet("VS23;");  // selector digit picks VS2
+    TEST_ASSERT_TRUE(vs.has_value());
+    TEST_ASSERT_EQUAL_STRING("VS2", std::string(vs->command->key).c_str());
+    TEST_ASSERT_EQUAL_INT(3, static_cast<int>(vs->number(0)));
+
+    const auto ky = radio::cat::spec::parseSet("KY0;");  // second KY set form
+    TEST_ASSERT_TRUE(ky.has_value());
+    TEST_ASSERT_EQUAL_UINT32(1, ky->count);
+}
+
+void test_spec_parse_set_rejects() {
+    TEST_ASSERT_FALSE(radio::cat::spec::validateSet("VS2;"));                     // missing span
+    TEST_ASSERT_FALSE(radio::cat::spec::validateSet("VS27;"));                    // span 0-6
+    TEST_ASSERT_FALSE(radio::cat::spec::validateSet("EQ018;"));                   // curve 0-7
+    TEST_ASSERT_FALSE(radio::cat::spec::validateSet("EQ01;"));                    // that is the read
+    TEST_ASSERT_FALSE(radio::cat::spec::validateSet("SU0000000000002;"));         // flags 0/1
+    TEST_ASSERT_FALSE(radio::cat::spec::validateSet("UR0606;"));                  // 18 bands
+    TEST_ASSERT_FALSE(radio::cat::spec::validateSet("SD1001;"));                  // 0-1000
+    TEST_ASSERT_FALSE(radio::cat::spec::validateSet("VD3001;"));                  // 0-3000
+    TEST_ASSERT_FALSE(radio::cat::spec::validateSet("VD500;"));                   // 4 digits
+    TEST_ASSERT_FALSE(radio::cat::spec::validateSet("AS0320001407400020;"));      // channel 00-31
+    TEST_ASSERT_FALSE(radio::cat::spec::validateSet("AS0310001407400080;"));      // mode 8
+    TEST_ASSERT_FALSE(radio::cat::spec::validateSet("SC2;"));                     // 0/1/4/5
+    TEST_ASSERT_FALSE(radio::cat::spec::validateSet("EX0060000;"));               // no value
+    TEST_ASSERT_FALSE(radio::cat::spec::validateSet("EX1000000005;"));            // menu 000-099
+    TEST_ASSERT_FALSE(radio::cat::spec::validateSet("ME0000;"));                  // not in the spec
+    TEST_ASSERT_FALSE(radio::cat::spec::validateSet("IF;"));                      // no set form
+    TEST_ASSERT_FALSE(radio::cat::spec::validateSet("EQ013"));                    // no terminator
+    TEST_ASSERT_FALSE(radio::cat::spec::parseSet("").has_value());
+}
+
+void test_spec_format_set_from_values() {
+    TEST_ASSERT_TRUE(radio::cat::spec::formatSet("EQ", {0, 1, 3})->view() == "EQ013;");
+    TEST_ASSERT_TRUE(radio::cat::spec::formatSet("SD", {50})->view() == "SD0050;");
+    TEST_ASSERT_TRUE(radio::cat::spec::formatSet("VD", {3000})->view() == "VD3000;");
+    TEST_ASSERT_TRUE(radio::cat::spec::formatSet("VS0", {1})->view() == "VS01;");
+    TEST_ASSERT_TRUE(radio::cat::spec::formatSet("VS1", {14'074'000ULL})->view() == "VS100014074000;");
+    TEST_ASSERT_TRUE(radio::cat::spec::formatSet("AS", {"0", 5, 7'100'000ULL, 3, 0})->view() ==
+                     "AS0050000710000030;");
+    TEST_ASSERT_TRUE(radio::cat::spec::formatSet("EX", {"085", "0000", "DRO"})->view() == "EX0850000DRO;");
+    TEST_ASSERT_TRUE(radio::cat::spec::formatSet("KY", {"0"})->view() == "KY0;");
+    TEST_ASSERT_TRUE(radio::cat::spec::formatSet("SS", {1, 2, 14'074'000})->view() == "SS1200014074000;");
+}
+
+void test_spec_format_set_rejects() {
+    TEST_ASSERT_FALSE(radio::cat::spec::formatSet("SD", {1001}).has_value());       // range
+    TEST_ASSERT_FALSE(radio::cat::spec::formatSet("SD", {-1}).has_value());         // negative
+    TEST_ASSERT_FALSE(radio::cat::spec::formatSet("SD", {10000}).has_value());      // wider than 4
+    TEST_ASSERT_FALSE(radio::cat::spec::formatSet("SD", {"50"}).has_value());       // text is not padded
+    TEST_ASSERT_FALSE(radio::cat::spec::formatSet("EQ", {0, 1}).has_value());       // field count
+    TEST_ASSERT_FALSE(radio::cat::spec::formatSet("EQ", {0, 1, 8}).has_value());    // enum
+    TEST_ASSERT_FALSE(radio::cat::spec::formatSet("AG", {"1", 10}).has_value());    // const P1 is "0"
+    TEST_ASSERT_FALSE(radio::cat::spec::formatSet("EX", {"006", "0000", "123456789"}).has_value());
+    TEST_ASSERT_FALSE(radio::cat::spec::formatSet("EX", {"006", "0000", ""}).has_value());
+    TEST_ASSERT_FALSE(radio::cat::spec::formatSet("IF", {}).has_value());           // no set form
+    TEST_ASSERT_FALSE(radio::cat::spec::formatSet("ZZ", {1}).has_value());          // unknown key
+    TEST_ASSERT_FALSE(radio::cat::spec::formatSet("VS", {1}).has_value());          // key, not prefix
+}
+
 // Register test functions
 extern "C" void run_cat_parser_utils_tests(void) {
     RUN_TEST(test_isValidCAT);
@@ -279,4 +387,11 @@ extern "C" void run_cat_parser_utils_tests(void) {
     RUN_TEST(test_spec_validate_rejects_wrong_kind_and_framing);
     RUN_TEST(test_spec_validate_accepts_spec_quirks);
     RUN_TEST(test_spec_lookups);
+
+    RUN_TEST(test_spec_every_set_form_round_trips);
+    RUN_TEST(test_spec_json_set_examples_validate);
+    RUN_TEST(test_spec_parse_set_fields);
+    RUN_TEST(test_spec_parse_set_rejects);
+    RUN_TEST(test_spec_format_set_from_values);
+    RUN_TEST(test_spec_format_set_rejects);
 }

@@ -26,7 +26,7 @@ bool VoiceMessageCommandHandler::handleCommand(const RadioCommand& command,
         return handleVR(command, radioSerial, usbSerial, radioManager);
     }
     if (command.command == "ME") {
-        // ME: Message status (not fully specified) — forward/query passthrough
+        // ME: not a TS-590SG CAT command (absent from the spec); reads get a local reply
         if (isQuery(command)) {
             respondToSource(command, buildCommand("ME", "0000"), usbSerial, radioManager);
             return true;
@@ -35,11 +35,8 @@ bool VoiceMessageCommandHandler::handleCommand(const RadioCommand& command,
             routeAnswerResponse(command, command.originalMessage, usbSerial, radioManager);
             return true;
         }
-        // For sets or others, just forward to radio if local
-        if (shouldSendToRadio(command)) {
-            sendToRadio(radioSerial, command.originalMessage);
-            return true;
-        }
+        // ME has no spec set form, so a set cannot be validated and is rejected.
+        ESP_LOGW(TAG, "ME set rejected (not in the CAT spec): %s", command.originalMessage.c_str());
         return false;
     }
 

@@ -1,6 +1,7 @@
 #include "FrequencyVfoCommandHandler.h"
 #include <algorithm>
 #include <charconv>
+#include "CatSetFrame.h"
 #include "DisplayLatencyProfiler.h"
 #include "RadioManager.h"
 #include "RadioState.h"
@@ -947,6 +948,17 @@ namespace radio
         return false;
     }
 
+    int FrequencyVfoCommandHandler::parseMicStepCount(const RadioCommand &cmd)
+    {
+        // UP/DN set: P1P1 = 00-99 steps. A bare "UP;"/"DN;" is one step (ARCI shorthand,
+        // sent to the radio as "UP01;"/"DN01;"). -1 when the frame follows neither.
+        if (const auto fields = cat::spec::parseSet(cmd.originalMessage))
+        {
+            return static_cast<int>(fields->number(0));
+        }
+        return cmd.paramsEmpty() ? 1 : -1;
+    }
+
     bool FrequencyVfoCommandHandler::handleUP(const RadioCommand &cmd, ISerialChannel &radioSerial,
                                               RadioManager &rm) const
     {
@@ -962,40 +974,22 @@ namespace radio
 
         if (isSet(cmd))
         {
+            const int stepCount = parseMicStepCount(cmd);
+            const auto frame = cat::spec::formatSet("UP", {stepCount});
+            if (!frame)
+            {
+                ESP_LOGW(TAG, "UP set rejected by spec: %s", cmd.originalMessage.c_str());
+                return false;
+            }
             if (shouldSendToRadio(cmd))
             {
-                // Forward parameter with zero-padding (e.g., UP15; or default UP01;)
-                std::string paramStr = getStringParam(cmd, 0, "01");
-                if (paramStr.empty())
-                {
-                    paramStr = "01";
-                }
-                else if (paramStr.length() == 1)
-                {
-                    paramStr = "0" + paramStr; // Zero-pad single digits
-                }
-                const std::string cmdStr = buildCommand("UP", paramStr);
-                sendToRadio(radioSerial, cmdStr);
+                sendToRadio(radioSerial, frame->view());
             }
 
             // Update VFO A frequency by appropriate step size
             const uint64_t currentFreq = rm.getVfoAFrequency();
             const int currentMode = rm.getMode();
             const uint32_t stepSize = getStepSizeForMode(currentMode);
-
-            std::string paramStr = getStringParam(cmd, 0, "01");
-            if (paramStr.empty())
-            {
-                paramStr = "01";
-            }
-            int stepCount = 1;
-            if (const auto [ptr, ec] = std::from_chars(paramStr.data(), paramStr.data() + paramStr.size(), stepCount);
-                ec != std::errc{})
-            {
-                ESP_LOGW(TAG, "Failed to parse UP step count '%s', defaulting to 1", paramStr.c_str());
-                stepCount = 1;
-            }
-            stepCount = std::clamp(stepCount, 0, 99);
 
             if (stepCount > 0 && stepSize > 0)
             {
@@ -1027,39 +1021,21 @@ namespace radio
 
         if (isSet(cmd))
         {
+            const int stepCount = parseMicStepCount(cmd);
+            const auto frame = cat::spec::formatSet("DN", {stepCount});
+            if (!frame)
+            {
+                ESP_LOGW(TAG, "DN set rejected by spec: %s", cmd.originalMessage.c_str());
+                return false;
+            }
             if (shouldSendToRadio(cmd))
             {
-                // Forward parameter with zero-padding (e.g., DN15; or default DN01;)
-                std::string paramStr = getStringParam(cmd, 0, "01");
-                if (paramStr.empty())
-                {
-                    paramStr = "01";
-                }
-                else if (paramStr.length() == 1)
-                {
-                    paramStr = "0" + paramStr; // Zero-pad single digits
-                }
-                const std::string cmdStr = buildCommand("DN", paramStr);
-                sendToRadio(radioSerial, cmdStr);
+                sendToRadio(radioSerial, frame->view());
             }
 
             // Update VFO A frequency by appropriate step size
             const uint64_t currentFreq = rm.getVfoAFrequency();
             const int currentMode = rm.getMode();
-
-            std::string paramStr = getStringParam(cmd, 0, "01");
-            if (paramStr.empty())
-            {
-                paramStr = "01";
-            }
-            int stepCount = 1;
-            if (const auto [ptr, ec] = std::from_chars(paramStr.data(), paramStr.data() + paramStr.size(), stepCount);
-                ec != std::errc{})
-            {
-                ESP_LOGW(TAG, "Failed to parse DN step count '%s', defaulting to 1", paramStr.c_str());
-                stepCount = 1;
-            }
-            stepCount = std::clamp(stepCount, 0, 99);
 
             if (stepCount > 0)
             {

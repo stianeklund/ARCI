@@ -1581,6 +1581,7 @@ void test_stale_cache_no_duplicate_response() {
 
 void run_audit_ws_c2_tests(); // Audit 2026-12-13 WS-C2 section at end of file
 void run_audit_ws_c1_tests(); // Audit 2026-12-13 WS-C1 section at end of file
+void run_w2_p2_spec_set_tests(); // Wave 2 W2-P2 section at end of file
 
 extern "C" void run_consolidated_command_handlers_tests() {
     // FrequencyVfoCommandHandler tests
@@ -1678,6 +1679,9 @@ extern "C" void run_consolidated_command_handlers_tests() {
 
     // Audit 2026-12-13 WS-C1: parser classification and spec shape
     run_audit_ws_c1_tests();
+
+    // Wave 2 W2-P2: sets validated against the spec and rebuilt
+    run_w2_p2_spec_set_tests();
 }
 
 // ---- Audit 2026-12-13 WS-C2 ----
@@ -2210,4 +2214,220 @@ void run_audit_ws_c1_tests() {
     RUN_TEST(test_c1_ur_ut_full_band_block);
     RUN_TEST(test_c1_eq_read_and_answer_shape);
     RUN_TEST(test_c1_mg_ml_spec_ranges);
+}
+
+// ---- Wave 2 W2-P2: Sets are validated against the spec and rebuilt ----
+// A valid Set reaches the radio as the canonical frame (byte-identical to a
+// well-formed client's); a Set the spec rejects gets "?;" and is not forwarded.
+// Frames go through the local (UsbCdc0) or remote CAT handler. Formats checked
+// against spec/ts590sg_cat_commands_v3.json.
+
+namespace {
+
+bool p2Sent(const MockSerialHandler& serial, const std::string_view frame) {
+    return std::find(serial.sentMessages.begin(), serial.sentMessages.end(), std::string(frame)) !=
+           serial.sentMessages.end();
+}
+
+bool p2SentPrefix(const MockSerialHandler& serial, const std::string_view prefix) {
+    return std::any_of(serial.sentMessages.begin(), serial.sentMessages.end(),
+                       [prefix](const std::string& msg) { return msg.starts_with(prefix); });
+}
+
+void p2Reset() {
+    initializeTestObjects();
+    testRadioManager->clearCommandCache();
+    mockRadioSerial->clearSentMessages();
+    mockUsbSerial->clearSentMessages();
+}
+
+// A valid local set reaches the radio as exactly `expected` and is not answered "?;".
+void p2ExpectForwarded(const std::string_view frame, const std::string_view expected) {
+    p2Reset();
+    testRadioManager->getLocalCATHandler().parseMessage(std::string(frame));
+    TEST_ASSERT_TRUE_MESSAGE(p2Sent(*mockRadioSerial, expected), std::string(frame).c_str());
+    TEST_ASSERT_FALSE_MESSAGE(p2Sent(*mockUsbSerial, "?;"), std::string(frame).c_str());
+}
+
+// An invalid local set is answered "?;" and nothing with its prefix reaches the radio.
+void p2ExpectRejected(const std::string_view frame) {
+    p2Reset();
+    testRadioManager->getLocalCATHandler().parseMessage(std::string(frame));
+    TEST_ASSERT_FALSE_MESSAGE(p2SentPrefix(*mockRadioSerial, frame.substr(0, 2)), std::string(frame).c_str());
+    TEST_ASSERT_TRUE_MESSAGE(p2Sent(*mockUsbSerial, "?;"), std::string(frame).c_str());
+}
+
+} // namespace
+
+void test_p2_ex_set_rebuilt_from_fields() {
+    p2ExpectForwarded("EX006000005;", "EX006000005;");
+    p2ExpectForwarded("EX00600005;", "EX00600005;");  // unpadded value keeps its width
+    p2ExpectRejected("EX0060000123456789;");           // value is 1-8 characters
+}
+
+void test_p2_eq_set() {
+    p2ExpectForwarded("EQ013;", "EQ013;");
+    p2ExpectRejected("EQ018;");  // curve 0-7
+    p2ExpectRejected("EQ2;");    // neither the read nor the set shape
+}
+
+void test_p2_ur_ut_set() {
+    p2ExpectForwarded("UR060606060606060606060606060606060630;", "UR060606060606060606060606060606060630;");
+    p2ExpectForwarded("UT000102030405060708091011121314151617;", "UT000102030405060708091011121314151617;");
+    p2ExpectRejected("UR310606060606060606060606060606060606;");  // band 0-30
+    p2ExpectRejected("UT0606;");                                  // 18 bands
+}
+
+void test_p2_sc_set() {
+    p2ExpectForwarded("SC1;", "SC1;");
+    p2ExpectForwarded("SC5;", "SC5;");
+    p2ExpectRejected("SC2;");   // 0/1/4/5
+    p2ExpectRejected("SC01;");  // was forwarded as "SC1;"
+}
+
+void test_p2_ss_set() {
+    p2ExpectForwarded("SS1200014074000;", "SS1200014074000;");
+    p2ExpectRejected("SS1500014074000;");  // P2 0-4
+    p2ExpectRejected("SS120001407400;");   // 11-digit frequency
+}
+
+void test_p2_su_set() {
+    p2ExpectForwarded("SU0101010101011;", "SU0101010101011;");
+    p2ExpectRejected("SU2000000000000;");  // P1 0/1
+    p2ExpectRejected("SU01010101010;");    // 13 flags
+}
+
+// P9: the 2-parameter AS "set" branch forwarded AS032-AS099 to the radio as reads.
+void test_p2_as_set_and_dead_read_branch() {
+    p2ExpectForwarded("AS0050000710000030;", "AS0050000710000030;");
+    TEST_ASSERT_EQUAL_UINT32(7'100'000UL,
+                             static_cast<uint32_t>(testRadioManager->getState().autoModeChannels[5].frequency.load()));
+    TEST_ASSERT_EQUAL_INT(3, testRadioManager->getState().autoModeChannels[5].mode.load());
+    p2ExpectRejected("AS032;");               // channel 00-31: not a read, not a set
+    p2ExpectRejected("AS0050000710000080;");  // mode 8 is not in the spec enum
+    p2ExpectRejected("AS00500007100000301;"); // one character too long
+}
+
+// P9: VS2 sets were parsed as "23" and rejected; "VS2;" was sent as "VS22;".
+void test_p2_vs_sets() {
+    p2ExpectForwarded("VS23;", "VS23;");
+    p2ExpectForwarded("VS01;", "VS01;");
+    p2ExpectForwarded("VS100014074000;", "VS100014074000;");
+    p2ExpectRejected("VS2;");
+    TEST_ASSERT_FALSE(p2Sent(*mockRadioSerial, "VS22;"));
+    p2ExpectRejected("VS27;");  // span 0-6
+    p2ExpectRejected("VS04;");  // status 0-3
+    p2ExpectRejected("VS5;");   // no VS5 in the spec
+}
+
+// P9: VS3/VS4 answers were rebuilt as "VS3" + params, which already start with '3'.
+void test_p2_vs3_vs4_answers_not_doubled() {
+    p2Reset();
+    const std::string vs3 = "VS30001400000000014070000000141400002;";
+    const std::string vs4 = "VS4000140700000042;";
+    testRadioManager->getLocalCATHandler().parseMessage("VS3;");
+    testRadioManager->getRemoteCATHandler().parseMessage(vs3);
+    testRadioManager->getLocalCATHandler().parseMessage("VS4;");
+    testRadioManager->getRemoteCATHandler().parseMessage(vs4);
+    TEST_ASSERT_FALSE(p2SentPrefix(*mockUsbSerial, "VS33"));
+    TEST_ASSERT_FALSE(p2SentPrefix(*mockUsbSerial, "VS44"));
+    for (const std::string& msg : mockUsbSerial->sentMessages) {
+        if (msg.starts_with("VS3")) {
+            TEST_ASSERT_EQUAL_STRING(vs3.c_str(), msg.c_str());
+        } else if (msg.starts_with("VS4")) {
+            TEST_ASSERT_EQUAL_STRING(vs4.c_str(), msg.c_str());
+        }
+    }
+}
+
+// P9: SD follows the spec range 0000-1000 (was 15-3000).
+void test_p2_sd_set_spec_range() {
+    p2ExpectForwarded("SD0000;", "SD0000;");
+    p2ExpectForwarded("SD1000;", "SD1000;");
+    p2ExpectRejected("SD1001;");
+    p2ExpectRejected("SD250;");  // 4 digits
+}
+
+void test_p2_vd_set() {
+    p2ExpectForwarded("VD0500;", "VD0500;");
+    TEST_ASSERT_EQUAL_INT(500, testRadioManager->getState().voxDelay.load());
+    p2ExpectRejected("VD3001;");
+    p2ExpectRejected("VD500;");  // was padded to "VD0500;"
+}
+
+// P8: VD; was answered "VD0500;" without asking the radio; now cache-or-forward (5 s).
+void test_p2_vd_read_cache_or_forward() {
+    p2Reset();
+    testRadioManager->getLocalCATHandler().parseMessage("VD;");
+    TEST_ASSERT_TRUE(p2Sent(*mockRadioSerial, "VD;"));
+    TEST_ASSERT_FALSE(p2SentPrefix(*mockUsbSerial, "VD"));
+
+    testRadioManager->getRemoteCATHandler().parseMessage("VD0450;");
+    mockRadioSerial->clearSentMessages();
+    mockUsbSerial->clearSentMessages();
+    testRadioManager->getLocalCATHandler().parseMessage("VD;");
+    TEST_ASSERT_TRUE(p2Sent(*mockUsbSerial, "VD0450;"));
+    TEST_ASSERT_FALSE(p2SentPrefix(*mockRadioSerial, "VD"));
+}
+
+void test_p2_qr_set() {
+    p2ExpectForwarded("QR12;", "QR12;");
+    TEST_ASSERT_TRUE(testRadioManager->getState().quickMemoryEnabled.load());
+    TEST_ASSERT_EQUAL_UINT8(2, testRadioManager->getState().quickMemoryChannel.load());
+    p2ExpectRejected("QR22;");  // P1 0/1
+    p2ExpectRejected("QR1;");
+}
+
+// P8: QR; was answered with 38 zeros; now cache-or-forward (5 s).
+void test_p2_qr_read_cache_or_forward() {
+    p2Reset();
+    testRadioManager->getLocalCATHandler().parseMessage("QR;");
+    TEST_ASSERT_TRUE(p2Sent(*mockRadioSerial, "QR;"));
+    TEST_ASSERT_FALSE(p2SentPrefix(*mockUsbSerial, "QR"));
+
+    testRadioManager->getRemoteCATHandler().parseMessage("QR13;");
+    mockRadioSerial->clearSentMessages();
+    mockUsbSerial->clearSentMessages();
+    testRadioManager->getLocalCATHandler().parseMessage("QR;");
+    TEST_ASSERT_TRUE(p2Sent(*mockUsbSerial, "QR13;"));
+    TEST_ASSERT_FALSE(p2SentPrefix(*mockRadioSerial, "QR"));
+}
+
+void test_p2_mk_set() {
+    p2ExpectForwarded("MK3;", "MK3;");
+    p2ExpectRejected("MK5;");  // keys 0-4
+    p2ExpectRejected("MK;");   // was forwarded as typed
+}
+
+void test_p2_up_dn_set() {
+    p2ExpectForwarded("UP15;", "UP15;");
+    p2ExpectForwarded("DN05;", "DN05;");
+    p2ExpectForwarded("UP;", "UP01;");  // bare UP;/DN; stay one step
+    p2ExpectForwarded("DN;", "DN01;");
+    p2ExpectRejected("UP5;");    // P1 is two digits
+    p2ExpectRejected("DNab;");   // was forwarded as typed
+}
+
+void test_p2_me_set_rejected() {
+    p2ExpectRejected("ME0001;");  // ME is not in the spec
+}
+
+void run_w2_p2_spec_set_tests() {
+    RUN_TEST(test_p2_ex_set_rebuilt_from_fields);
+    RUN_TEST(test_p2_eq_set);
+    RUN_TEST(test_p2_ur_ut_set);
+    RUN_TEST(test_p2_sc_set);
+    RUN_TEST(test_p2_ss_set);
+    RUN_TEST(test_p2_su_set);
+    RUN_TEST(test_p2_as_set_and_dead_read_branch);
+    RUN_TEST(test_p2_vs_sets);
+    RUN_TEST(test_p2_vs3_vs4_answers_not_doubled);
+    RUN_TEST(test_p2_sd_set_spec_range);
+    RUN_TEST(test_p2_vd_set);
+    RUN_TEST(test_p2_vd_read_cache_or_forward);
+    RUN_TEST(test_p2_qr_set);
+    RUN_TEST(test_p2_qr_read_cache_or_forward);
+    RUN_TEST(test_p2_mk_set);
+    RUN_TEST(test_p2_up_dn_set);
+    RUN_TEST(test_p2_me_set_rejected);
 }

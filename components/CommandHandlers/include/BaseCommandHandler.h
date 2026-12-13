@@ -64,6 +64,14 @@ protected:
     static esp_err_t sendToRadio(ISerialChannel& radioSerial, std::string_view commandStr);
 
     /**
+     * @brief Validate a Set against the CAT spec and send the frame rebuilt from its
+     * parsed fields (never the client's bytes as typed).
+     * @return false when the spec rejects the frame: nothing is sent and the
+     *         dispatcher replies "?;" to the local source.
+     */
+    static bool forwardSpecSet(const RadioCommand& command, ISerialChannel& radioSerial);
+
+    /**
      * @brief Send a response to USB/host
      * @param usbSerial USB serial interface
      * @param responseStr The response string to send (including semicolon)

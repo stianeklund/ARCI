@@ -434,8 +434,7 @@ namespace radio
         // Various settings (atomic: written under dispatch, read/written by Button/Encoder/UI paths)
         std::atomic<int> morseDecoderThreshold{0}; // Morse code decoder threshold
         std::atomic<int> carrierLevel{0}; // Carrier level
-        std::atomic<int> txEqualizer{0}; // TX Equalizer
-        std::atomic<int> rxEqualizer{0}; // RX Equalizer
+        std::atomic<int> voxDelay{0}; // VOX delay in ms (VD)
         std::atomic<int> ifFilter{0}; // IF Filter
         // Auto IF-filter follow on split+CW (UIFF). UI-synced with the display, session-only:
         // deliberately NOT NVS-persisted here (the display owns persistence), so it resets to

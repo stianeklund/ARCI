@@ -87,9 +87,17 @@ constexpr bool matchesParam(const ParamSpec& param, const std::string_view field
     return false;
 }
 
-/// True when a parameter section (between prefix and ';') follows `layout` of `command`.
-constexpr bool matchesLayout(const CommandSpec& command, const std::string_view layout,
-                             const std::string_view params) {
+/**
+ * @brief Cuts a parameter section (between prefix and ';') at the positions of
+ * `layout` and checks every field with matchesParam().
+ *
+ * onField(param, field) is called for each valid field in layout order; returning
+ * false from it stops the walk. True when the literals match, every field is valid
+ * and nothing is left over.
+ */
+template <typename OnField>
+constexpr bool cutLayout(const CommandSpec& command, const std::string_view layout, const std::string_view params,
+                         OnField&& onField) {
     std::size_t pos = 0;
     for (const char element : layout) {
         if (!isParamRef(element)) {
@@ -102,12 +110,19 @@ constexpr bool matchesLayout(const CommandSpec& command, const std::string_view 
         const ParamSpec& param = command.params[paramIndex(element)];
         // Variable-width Text is always the last element: it takes what is left.
         const std::size_t width = std::min<std::size_t>(param.width, params.size() - pos);
-        if (!matchesParam(param, params.substr(pos, width))) {
+        const std::string_view field = params.substr(pos, width);
+        if (!matchesParam(param, field) || !onField(param, field)) {
             return false;
         }
         pos += width;
     }
     return pos == params.size();
+}
+
+/// True when a parameter section (between prefix and ';') follows `layout` of `command`.
+constexpr bool matchesLayout(const CommandSpec& command, const std::string_view layout,
+                             const std::string_view params) {
+    return cutLayout(command, layout, params, [](const ParamSpec&, std::string_view) { return true; });
 }
 
 /// True when the command has at least one form of `kind`.

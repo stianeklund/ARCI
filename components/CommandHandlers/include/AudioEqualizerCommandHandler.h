@@ -37,13 +37,6 @@ private:
                                     ISerialChannel& usbSerial,
                                     RadioManager& radioManager);
 
-    static bool isValidEqSetting(std::string_view params);
-    static bool isValidBandLevels(std::string_view bands);
-
-    static constexpr char MAX_EQ_TARGET = '1';
-    static constexpr char MAX_EQ_MODE = '7';
-    static constexpr char MAX_EQ_CURVE = '7';
-    static constexpr unsigned MAX_EQ_BAND_LEVEL = 30;
     static constexpr int EQ_BAND_COUNT = 18;
 };
 
