@@ -986,6 +986,48 @@ namespace {
         tearDownTestRadioManager();
     }
 
+    // IS sets are stored and sent as the shift the radio applies (CW: 300-1000 Hz,
+    // 50 Hz steps), so a cached IS; matches the radio. Outside CW/CW-R the radio
+    // rejects IS, so ARCI answers ?; without touching its state.
+    void test_IS_set_uses_radio_rounding_and_mode() {
+        setUpTestRadioManager();
+        testRadioManager->clearCommandCache();
+        auto &state = testRadioManager->getState();
+        const auto sent = [](const MockSerialHandler &serial, const char *frame) {
+            return std::find(serial.sentMessages.begin(), serial.sentMessages.end(), frame) !=
+                   serial.sentMessages.end();
+        };
+
+        state.mode.store(3);  // CW
+        mockRadioSerial.clearSentMessages();
+        testRadioManager->getLocalCATHandler().parseMessage("IS 0633;");
+        testRadioManager->getLocalCATHandler().parseMessage("IS 0000;");
+        testRadioManager->getLocalCATHandler().parseMessage("IS 9999;");
+        TEST_ASSERT_TRUE(sent(mockRadioSerial, "IS 0600;"));
+        TEST_ASSERT_TRUE(sent(mockRadioSerial, "IS 0300;"));
+        TEST_ASSERT_TRUE(sent(mockRadioSerial, "IS 1000;"));
+        TEST_ASSERT_EQUAL_INT(1000, state.ifShiftValue.load());
+
+        testRadioManager->getLocalCATHandler().parseMessage("IS 0633;");
+        mockUsbSerial.clearSentMessages();
+        testRadioManager->getLocalCATHandler().parseMessage("IS;");
+        TEST_ASSERT_TRUE_MESSAGE(sent(mockUsbSerial, "IS 0600;"), "cached IS must be the applied 600 Hz");
+
+        state.mode.store(2);  // USB
+        mockRadioSerial.clearSentMessages();
+        mockUsbSerial.clearSentMessages();
+        testRadioManager->getLocalCATHandler().parseMessage("IS 0500;");
+        TEST_ASSERT_FALSE(sent(mockRadioSerial, "IS 0500;"));
+        TEST_ASSERT_TRUE(sent(mockUsbSerial, "?;"));
+        TEST_ASSERT_EQUAL_INT(600, state.ifShiftValue.load());
+
+        state.mode.store(-1);  // unknown: left to the radio
+        mockRadioSerial.clearSentMessages();
+        testRadioManager->getLocalCATHandler().parseMessage("IS 0500;");
+        TEST_ASSERT_TRUE(sent(mockRadioSerial, "IS 0500;"));
+        tearDownTestRadioManager();
+    }
+
     void test_KS_keying_speed_commands() {
         setUpTestRadioManager();
 
@@ -3026,6 +3068,7 @@ namespace {
         RUN_TEST(test_GT_AGC_commands);
         RUN_TEST(test_ID_radio_identification_commands);
         RUN_TEST(test_IS_DSP_filter_shift_commands);
+        RUN_TEST(test_IS_set_uses_radio_rounding_and_mode);
         RUN_TEST(test_KS_keying_speed_commands);
         RUN_TEST(test_KY_keying_commands);
         RUN_TEST(test_LK_lock_commands);

@@ -1,6 +1,7 @@
 #include "include/MultiEncoderHandler.h"
 #include "../../include/pin_definitions.h"
 #include "QuadratureDecoder.h"  // Shared quadrature decoding logic
+#include "CwIfShift.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 
@@ -394,12 +395,11 @@ void MultiEncoderHandler::configureDefaultCallbacks() {
         case EncoderId::EC11E2_ENC1: {
             // EC11E #2 Encoder 1 (Outer shaft): High Cut (LSB/USB/AM) or IF Shift (CW/CW-R)
             const int currentMode = state.mode.load();
-            if (currentMode == 3 || currentMode == 7) {  // CW or CW-R
-                // IF Shift: increment by 100 Hz per click
-                const int currentShift = state.ifShiftValue.load();
-                int newShift = currentShift + (static_cast<int>(delta) * 100);
-                if (newShift < 0) newShift = 0;
-                if (newShift > 9999) newShift = 9999;
+            if (radio::cat::cw_if_shift::appliesInMode(currentMode)) {
+                // IF Shift: one 50 Hz radio step per click, from the shift the radio
+                // applies (an unread 0 counts as 300); setIfShift clamps to 300-1000.
+                const int currentShift = radio::cat::cw_if_shift::effectiveHz(state.ifShiftValue.load());
+                const int newShift = currentShift + static_cast<int>(delta) * radio::cat::cw_if_shift::kStepHz;
 
                 m_radioManager->setIfShift(newShift);
                 ESP_LOGI(TAG, "EC11E2_ENC1: IF Shift %d -> %d Hz", currentShift, newShift);
@@ -504,10 +504,10 @@ void MultiEncoderHandler::configureDefaultCallbacks() {
             // EC11E #2 Encoder 1 switch (outer shaft - non-standard wiring): Reset IF Shift or High Cut
             const int currentMode = state.mode.load();
 
-            if (currentMode == 3 || currentMode == 7) {  // CW or CW-R
-                // Reset IF Shift to center
+            if (radio::cat::cw_if_shift::appliesInMode(currentMode)) {
+                // Reset IF Shift: centre the passband on the CW pitch
                 m_radioManager->resetIfShift();
-                ESP_LOGI(TAG, "EC11E2_ENC1: IF Shift reset to 0 Hz");
+                ESP_LOGI(TAG, "EC11E2_ENC1: IF Shift reset to the CW pitch");
             } else if (currentMode == 1 || currentMode == 2 || currentMode == 5) {  // LSB/USB/AM
                 // Reset High Cut to default
                 ESP_LOGI(TAG, "EC11E2_ENC1: High cut reset");
