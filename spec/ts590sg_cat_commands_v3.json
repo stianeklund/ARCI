@@ -666,9 +666,9 @@
       "read",
       "answer"
     ],
-    "notes": "FR P1=0/1/2 selects VFO A/B or Memory; FT supports 0/1 only and forces split.",
+    "notes": "FR and FT share P1 (0: VFO A, 1: VFO B, 2: Memory Channel). FT cannot select Memory Channel mode (use FR), so an FT set takes 0/1 only (P2). FR selects a VFO in simplex; FT selects the TX VFO in split.",
     "formats": {
-      "set": "FTP1;",
+      "set": "FTP2;",
       "read": "FT;",
       "answer": "FTP1;"
     },
@@ -680,9 +680,19 @@
         "enum": {
           "0": "VFO A",
           "1": "VFO B",
-          "2": "Memory Channel (FR only)"
+          "2": "Memory Channel"
         },
-        "description": "Target oscillator or memory"
+        "description": "Selected VFO or memory channel (answer)"
+      },
+      {
+        "id": "P2",
+        "width": 1,
+        "type": "enum",
+        "enum": {
+          "0": "VFO A",
+          "1": "VFO B"
+        },
+        "description": "TX VFO to select (set); Memory Channel needs FR"
       }
     ]
   },

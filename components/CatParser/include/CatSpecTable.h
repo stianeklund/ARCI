@@ -291,11 +291,12 @@ inline constexpr std::array<Form, 3> FS_FORMS{{
 }};
 
 // FT
-inline constexpr std::array<ParamSpec, 1> FT_PARAMS{{
+inline constexpr std::array<ParamSpec, 2> FT_PARAMS{{
     {"P1", ParamType::Enum, 1, 1, 0, 0, "012"},
+    {"P2", ParamType::Enum, 1, 1, 0, 0, "01"},
 }};
 inline constexpr std::array<Form, 3> FT_FORMS{{
-    {FrameKind::Set, "\001"},  // FTP1;
+    {FrameKind::Set, "\002"},  // FTP2;
     {FrameKind::Read, ""},  // FT;
     {FrameKind::Answer, "\001"},  // FTP1;
 }};
