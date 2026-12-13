@@ -1108,24 +1108,38 @@ void test_KY_keying_commands()
 void test_LK_lock_commands()
 {
     setUpTestRadioManager();
+    auto &panelLock = testRadioManager->getState().panelLock;
+    panelLock.store(false);
     mockRadioSerial.clearSentMessages();
     mockUsbSerial.sentMessages.clear();
 
-    // The read is the radio's lock state: forwarded, never answered from ARCI's panel lock
+    // LK is ARCI's panel lock: answered locally, never sent to the radio
     testRadioManager->getLocalCATHandler().parseMessage("LK;");
-    test_utils::CATTestHelper::assertForwardedToRadio(mockRadioSerial, "LK;");
-    TEST_ASSERT_TRUE(mockUsbSerial.sentMessages.empty());
+    TEST_ASSERT_EQUAL_STRING("LK00;", mockUsbSerial.sentMessages.back().c_str());
 
     testRadioManager->getLocalCATHandler().parseMessage("LK10;");
-    test_utils::CATTestHelper::assertForwardedToRadio(mockRadioSerial, "LK10;");
-    TEST_ASSERT_TRUE(testRadioManager->getState().panelLock.load());
+    TEST_ASSERT_TRUE(panelLock.load());
+    testRadioManager->getLocalCATHandler().parseMessage("LK;");
+    TEST_ASSERT_EQUAL_STRING("LK10;", mockUsbSerial.sentMessages.back().c_str());
 
-    // LKP1P2; only: the one-digit form is answered with ?; and not sent
-    mockRadioSerial.clearSentMessages();
-    testRadioManager->getLocalCATHandler().parseMessage("LK0;");
-    TEST_ASSERT_TRUE(mockRadioSerial.sentMessages.empty());
+    // The ENT long-press lock is the same state, so LK; reports it too
+    panelLock.store(false);
+    testRadioManager->getLocalCATHandler().parseMessage("LK;");
+    TEST_ASSERT_EQUAL_STRING("LK00;", mockUsbSerial.sentMessages.back().c_str());
+
+    // LKP1P2; only: the one-digit form is answered with ?; and changes nothing
+    testRadioManager->getLocalCATHandler().parseMessage("LK1;");
     TEST_ASSERT_EQUAL_STRING("?;", mockUsbSerial.sentMessages.back().c_str());
-    TEST_ASSERT_TRUE(testRadioManager->getState().panelLock.load());
+    TEST_ASSERT_FALSE(panelLock.load());
+
+    // The radio's own LK answer is consumed: not routed, no effect on ARCI's lock
+    const size_t usbCount = mockUsbSerial.sentMessages.size();
+    testRadioManager->getRemoteCATHandler().parseMessage("LK10;");
+    TEST_ASSERT_EQUAL_UINT32(usbCount, mockUsbSerial.sentMessages.size());
+    TEST_ASSERT_FALSE(panelLock.load());
+
+    TEST_ASSERT_FALSE(std::any_of(mockRadioSerial.sentMessages.begin(), mockRadioSerial.sentMessages.end(),
+                                  [](const std::string &m) { return m.starts_with("LK"); }));
     tearDownTestRadioManager();
 }
 
