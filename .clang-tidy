@@ -4,6 +4,11 @@
 # (clang-analyzer-core.NullDereference, clang-analyzer-unix.*).
 # cppcoreguidelines-pro-type-static-cast-downcast stays on without RTTI: each finding is an
 # unchecked downcast, fixed by design (virtual dispatch) or a NOLINT stating why the type holds.
+# Running it (esp-clang ships with ESP-IDF: 20.1.1 for v6.0, 21.1.3 for v6.1.1):
+#   idf.py -B build-clang -D IDF_TOOLCHAIN=clang reconfigure   # clang compile database
+#   clang-tidy -p build-clang <files>                          # esp-clang's clang-tidy
+# `idf.py clang-check` passes its own -checks list and ignores this file unless
+# --run-clang-tidy-options is given.
 # Omitted on purpose:
 #   exception checks.
 #   clang-analyzer-deadcode.*: with CONFIG_LOG_MAXIMUM_LEVEL below DEBUG, values computed only
