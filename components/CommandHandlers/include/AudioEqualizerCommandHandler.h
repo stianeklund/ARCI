@@ -27,30 +27,23 @@ public:
 private:
     static constexpr const char* TAG = "AudioEqualizerCommandHandler";
     
-    bool handleEQ(const RadioCommand& command,
-                  ISerialChannel& radioSerial,
-                  ISerialChannel& usbSerial,
-                  RadioManager& radioManager) const;
-    
-    bool handleUR(const RadioCommand& command,
-                  ISerialChannel& radioSerial,
-                  ISerialChannel& usbSerial,
-                  RadioManager& radioManager) const;
-    
-    bool handleUT(const RadioCommand& command,
-                  ISerialChannel& radioSerial,
-                  ISerialChannel& usbSerial,
-                  RadioManager& radioManager) const;
-    
-    // Helper functions
-    int parseEqualizerMode(const RadioCommand& command) const;
-    std::string parseEqualizerBands(const RadioCommand& command) const;
-    
-    // Constants
-    static constexpr int MIN_EQ_MODE = 0;
-    static constexpr int MAX_EQ_MODE = 7;  // TS-590SG has 8 EQ settings (0-7)
-    static constexpr int MIN_EQ_BAND_LEVEL = 0;
-    static constexpr int MAX_EQ_BAND_LEVEL = 30;  // 18-band equalizer levels (00-30)
+    static bool handleEQ(const RadioCommand& command,
+                         ISerialChannel& radioSerial,
+                         ISerialChannel& usbSerial,
+                         RadioManager& radioManager);
+
+    static bool handleUserEqualizer(const RadioCommand& command,
+                                    ISerialChannel& radioSerial,
+                                    ISerialChannel& usbSerial,
+                                    RadioManager& radioManager);
+
+    static bool isValidEqSetting(std::string_view params);
+    static bool isValidBandLevels(std::string_view bands);
+
+    static constexpr char MAX_EQ_TARGET = '1';
+    static constexpr char MAX_EQ_MODE = '7';
+    static constexpr char MAX_EQ_CURVE = '7';
+    static constexpr unsigned MAX_EQ_BAND_LEVEL = 30;
     static constexpr int EQ_BAND_COUNT = 18;
 };
 

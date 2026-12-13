@@ -15,7 +15,7 @@ namespace radio {
  * Commands handled:
  * - MC: Memory channel selection/recall
  * - MW: Memory write (store current settings to memory)
- * - MR: Memory read (recall settings from memory) 
+ * - MR: Memory read (forwarded to the radio; answer routed to the requester)
  * - QI: Quick memory store (store to quick memory)
  * - QD: Quick memory delete/clear
  * - QR: Quick memory recall
@@ -75,7 +75,6 @@ private:
     
     MemoryChannel parseMemoryChannel(const RadioCommand& command) const;
     std::string formatMCResponse(int channel) const;
-    std::string formatMRResponse(const RadioState& state, int channel, char splitSelector = '0') const;
     
     // Memory channel limits
     static constexpr int MIN_MEMORY_CHANNEL = 0;

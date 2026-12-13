@@ -2,6 +2,7 @@
 #include "RadioManager.h"
 #include "ForwardingPolicy.h"
 #include "esp_log.h"
+#include <algorithm>
 #include <charconv>
 
 namespace radio {
@@ -62,7 +63,7 @@ bool GainLevelCommandHandler::handleAG(const RadioCommand& command,
     // Extract gain value for logging
     int gainValue = -1;
     if (command.type == CommandType::Set || command.type == CommandType::Answer) {
-        gainValue = parseGainValue(command);
+        gainValue = parseAfGain(command);
     }
     
     if (now - lastAgLogTime > 1000000) { // Log every second
@@ -92,7 +93,7 @@ bool GainLevelCommandHandler::handleAG(const RadioCommand& command,
     }
     
     if (isSet(command)) {
-        const int gain = parseGainValue(command);
+        const int gain = parseAfGain(command);
         if (!isValidGainValue(gain)) {
             ESP_LOGW(TAG, "Invalid AF gain value: %d", gain);
             return false;
@@ -105,8 +106,7 @@ bool GainLevelCommandHandler::handleAG(const RadioCommand& command,
 
         // Forward to radio if from local source
         if (shouldSendToRadio(command)) {
-            // AG read format (AG0;) has P1 param, so parser classifies it as Set.
-            // Record query so the response gets forwarded in AI0 mode.
+            // Record a query so the confirming AG answer reaches this client in AI0 mode.
             if (command.isCatClient()) {
                 radioManager.getState().queryTracker.recordQuery("AG", esp_timer_get_time());
             }
@@ -151,7 +151,7 @@ bool GainLevelCommandHandler::handleAG(const RadioCommand& command,
             state.isAdjustingAfGain.store(false);
         }
         
-        const int gain = parseGainValue(command);
+        const int gain = parseAfGain(command);
         if (isValidGainValue(gain)) {
             state.afGain.store(gain);
             state.commandCache.update("AG", esp_timer_get_time());
@@ -259,22 +259,15 @@ bool GainLevelCommandHandler::handleMG(const RadioCommand& command,
         return handleLocalQueryStandard(
             command, radioSerial, usbSerial, radioManager,
             "MG", TTL_STATUS,
-            [this](const RadioState& st) {
-                int gain = st.microphoneGain;
-                if (gain < 0) {
-                    gain = 0;
-                }
-                if (gain > 999) {
-                    gain = 999;
-                }
-                return formatResponse3D("MG", gain);
+            [](const RadioState& st) {
+                return formatResponse3D("MG", std::clamp(st.microphoneGain.load(), MIN_MIC_GAIN, MAX_MIC_GAIN));
             }
         );
     }
 
     if (isSet(command)) {
         const int gain = parseGainValue(command);
-        if (!isValidGainValue(gain)) {
+        if (!isInRange(gain, MIN_MIC_GAIN, MAX_MIC_GAIN)) {
             ESP_LOGW(TAG, "Invalid microphone gain value: %d", gain);
             return false;
         }
@@ -297,7 +290,7 @@ bool GainLevelCommandHandler::handleMG(const RadioCommand& command,
 
     if (command.type == CommandType::Answer) {
         const int gain = parseGainValue(command);
-        if (isValidGainValue(gain)) {
+        if (isInRange(gain, MIN_MIC_GAIN, MAX_MIC_GAIN)) {
             // Update state from radio response
             radioManager.getState().microphoneGain = gain;
 
@@ -391,7 +384,7 @@ bool GainLevelCommandHandler::handleML(const RadioCommand& command,
             } else {
                 // Cache is stale - check if we have valid cached data
                 const int level = radioManager.getState().txMonitorLevel;
-                if (level >= 0 && level <= 100) {
+                if (isInRange(level, MIN_MONITOR_LEVEL, MAX_MONITOR_LEVEL)) {
                     // Have valid cached data - return immediately + background refresh
                     const auto response = formatResponse3D("ML", level);
                     respondToSource(command, response, usbSerial, radioManager);
@@ -414,7 +407,7 @@ bool GainLevelCommandHandler::handleML(const RadioCommand& command,
 
     if (isSet(command)) {
         const int level = parseGainValue(command);
-        if (!isValidGainValue(level)) {
+        if (!isInRange(level, MIN_MONITOR_LEVEL, MAX_MONITOR_LEVEL)) {
             ESP_LOGW(TAG, "Invalid monitor level value: %d", level);
             return false;
         }
@@ -437,7 +430,7 @@ bool GainLevelCommandHandler::handleML(const RadioCommand& command,
 
     if (command.type == CommandType::Answer) {
         const int level = parseGainValue(command);
-        if (isValidGainValue(level)) {
+        if (isInRange(level, MIN_MONITOR_LEVEL, MAX_MONITOR_LEVEL)) {
             // Update state from radio response
             radioManager.getState().txMonitorLevel = level;
 
@@ -476,19 +469,18 @@ bool GainLevelCommandHandler::handleML(const RadioCommand& command,
             return true;
         }
 
+        // VGP1P1P1; - single 3-digit field, 000-009 on the TS-590SG.
         if (isSet(command)) {
-            const int gain = getIntParam(command, 2, 5);
+            const int gain = getIntParam(command, 0, -1);
             if (!isValidVoxLevel(gain)) {
                 ESP_LOGW(TAG, "Invalid VG VOX gain: %d", gain);
                 return false;
             }
 
-            // Update cache timestamp
             radioManager.getState().commandCache.update("VG", esp_timer_get_time());
 
             if (shouldSendToRadio(command)) {
-                const std::string cmdStr = buildCommand("VG", std::to_string(gain));
-                sendToRadio(radioSerial, cmdStr);
+                sendToRadio(radioSerial, formatResponse3D("VG", gain));
             }
 
             ESP_LOGD(TAG, "Set VOX gain to %d", gain);
@@ -496,13 +488,13 @@ bool GainLevelCommandHandler::handleML(const RadioCommand& command,
         }
 
         if (command.type == CommandType::Answer) {
-        {
-            const int gain = getIntParam(command, 2, 5);
-            const std::string response = buildCommand("VG", std::to_string(gain));
-            routeAnswerResponse(command, response, usbSerial, radioManager);
+            if (const int gain = getIntParam(command, 0, -1); isValidVoxLevel(gain)) {
+                routeAnswerResponse(command, formatResponse3D("VG", gain), usbSerial, radioManager);
+            } else {
+                routeAnswerResponse(command, command.originalMessage, usbSerial, radioManager);
+            }
+            return true;
         }
-        return true;
-    }
 
         return false;
     }
@@ -515,6 +507,15 @@ int GainLevelCommandHandler::parseGainValue(const RadioCommand& command) const {
     return getIntParam(command, 0, -1);
 }
 
+int GainLevelCommandHandler::parseAfGain(const RadioCommand& command) {
+    // AGP1P2P2P2: P1 is always 0, P2 the 3-digit level. -1 for any other shape.
+    const std::string_view params = cat::ParserUtils::getParameters(command.originalMessage);
+    if (params.size() != 4 || params.front() != '0') {
+        return -1;
+    }
+    return cat::ParserUtils::parseNumber<int>(params.substr(1)).value_or(-1);
+}
+
 
 bool GainLevelCommandHandler::isValidGainValue(int value) const {
     return value >= MIN_GAIN && value <= MAX_GAIN;
@@ -522,70 +523,8 @@ bool GainLevelCommandHandler::isValidGainValue(int value) const {
 
 
 
-bool GainLevelCommandHandler::handlePC(const RadioCommand& command,
-                                      ISerialChannel& radioSerial,
-                                      ISerialChannel& usbSerial,
-                                      RadioManager& radioManager) {
-    // PC: Output power control
-    auto& state = radioManager.getState();
-
-    if (isQuery(command)) {
-        if (shouldSendToRadio(command)) {
-            if (command.isCatClient()) {
-                radioManager.getState().queryTracker.recordQuery("PC", esp_timer_get_time());
-            }
-            sendToRadio(radioSerial, buildCommand("PC"));
-        } else {
-            // Return current power level from state
-            const int power = state.transmitPower;
-            const auto response = formatResponse3D("PC", power);
-            respondToSource(command, response, usbSerial, radioManager);
-        }
-        return true;
-    }
-
-    if (isSet(command)) {
-        const int power = parseGainValue(command);
-        if (!isValidPowerLevel(power)) {
-            ESP_LOGW(TAG, "Invalid PC power level: %d", power);
-            return false;
-        }
-
-        // Update local state
-        state.transmitPower = power;
-        state.commandCache.update("PC", esp_timer_get_time());
-
-        if (shouldSendToRadio(command)) {
-            const auto cmdStr = formatResponse3D("PC", power);
-            sendToRadio(radioSerial, cmdStr);
-        }
-
-        ESP_LOGD(TAG, "Set output power to %d watts", power);
-        return true;
-    }
-
-    if (command.type == CommandType::Answer) {
-        const int power = parseGainValue(command);
-        if (isValidPowerLevel(power)) {
-            state.transmitPower = power;
-            ESP_LOGD(TAG, "Updated power level from radio: %d", power);
-        }
-
-        {
-            const auto response = formatResponse3D("PC", power);
-            routeAnswerResponse(command, response, usbSerial, radioManager);
-        }
-        return true;
-    }
-    
-    return false;
-}
-    bool GainLevelCommandHandler::isValidVoxLevel(const int level) const {
+bool GainLevelCommandHandler::isValidVoxLevel(const int level) const {
     return level >= MIN_VOX_LEVEL && level <= MAX_VOX_LEVEL;
-}
-
-bool GainLevelCommandHandler::isValidPowerLevel(int power) const {
-    return power >= 0 && power <= 100; // 0-100 watts for TS-590SG
 }
 
 }// namespace radio

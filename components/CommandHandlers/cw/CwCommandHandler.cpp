@@ -1,7 +1,6 @@
 #include "CwCommandHandler.h"
 #include "RadioManager.h"
 #include "esp_log.h"
-#include <algorithm>
 #include <cctype>
 
 namespace radio {
@@ -155,64 +154,48 @@ bool CwCommandHandler::handleKY(const RadioCommand& command,
                                ISerialChannel& radioSerial,
                                ISerialChannel& usbSerial,
                                RadioManager& radioManager) {
-    // KY: Morse keyer (send text)
-    // Format: KYP1P2P2P2...P2; where P1 is control, P2 is 24-character text field
+    // KY: Morse keyer. Spec set forms:
+    //   Set 1: KY + P1 (literal space) + P2 (24-char text, space-padded) + ';'
+    //   Set 2: KY0;  stop sending (P1 = '0')
+    // The text is read from originalMessage: a ParamValue only holds 15 characters.
     if (isSet(command)) {
-        if (shouldSendToRadio(command)) {
-            if (command.paramsEmpty()) {
-                // Edge case: just "KY;" - not valid
-                ESP_LOGW(TAG, "KY set command missing parameters");
-                return false;
-            }
+        const std::string_view payload = cat::ParserUtils::getParameters(command.originalMessage);
 
-            // Check if this is a control command (single digit parameter)
-            std::string firstParam = getStringParam(command, 0, "");
-            if (command.paramSize() == 1 && firstParam.length() == 1 && std::isdigit(firstParam[0])) {
-                // Set 2: KYP1; (control command, like stop)
-                std::string cmdStr = buildCommand("KY ", firstParam);
-                sendToRadio(radioSerial, cmdStr);
-                ESP_LOGD(TAG, "Sending KY control: %s", firstParam.c_str());
-            } else {
-                // Set 1: KY<P1=space><P2...>; (text transmission)
-                // Combine all parameters as the text (P2)
-                std::string text;
-                for (size_t i = 0; i < command.paramSize(); ++i) {
-                    if (i > 0) text += " "; // Add space between parameters
-                    text += getStringParam(command, i, "");
-                }
-                
-                // Trim leading and trailing spaces from text
-                text.erase(0, text.find_first_not_of(' '));
-                text.erase(text.find_last_not_of(' ') + 1);
-                
-                if (!isValidMorseText(text)) {
-                    ESP_LOGW(TAG, "Invalid KY morse text: %s", text.c_str());
-                    return false;
-                }
-                
-                // Check length before processing
-                if (text.length() > MAX_MORSE_TEXT_LENGTH) {
-                    // Text too long - don't send (as per test expectation)
-                    ESP_LOGD(TAG, "KY text too long: %zu chars (max %zu)", text.length(), MAX_MORSE_TEXT_LENGTH);
-                    return true; // Return true but don't send (test expects this behavior)
-                }
-                
-                // Convert text to uppercase for consistency
-                std::transform(text.begin(), text.end(), text.begin(), ::toupper);
-                
-                // Format KY command per TS-590SG specification:
-                // - P1 is literal space for text transmission 
-                // - P2 parameter has fixed length of 24 characters
-                // - Left blank characters filled with spaces (not converted to morse)
-                std::string paddedText = text;
-                paddedText.resize(MAX_MORSE_TEXT_LENGTH, ' '); // Pad text to exactly 24 characters
-                
-                std::string cmdStr = buildCommand("KY ", paddedText);
-                sendToRadio(radioSerial, cmdStr);
-                ESP_LOGD(TAG, "Sending KY text: %s", text.c_str());
+        if (payload == "0") {
+            if (shouldSendToRadio(command)) {
+                sendToRadio(radioSerial, "KY0;");
             }
+            ESP_LOGD(TAG, "Sending KY stop");
+            return true;
         }
-        
+
+        if (payload.empty() || payload.front() != ' ') {
+            ESP_LOGW(TAG, "Invalid KY set: %s", command.originalMessage.c_str());
+            return false;
+        }
+
+        std::string_view text = payload.substr(1);
+        const size_t first = text.find_first_not_of(' ');
+        text = first == std::string_view::npos
+                   ? std::string_view{}
+                   : text.substr(first, text.find_last_not_of(' ') - first + 1);
+        if (!isValidMorseText(text)) {
+            ESP_LOGW(TAG, "Invalid KY morse text: '%.*s'", static_cast<int>(text.size()), text.data());
+            return false;
+        }
+
+        if (shouldSendToRadio(command)) {
+            std::string cmdStr;
+            cmdStr.reserve(3 + MAX_MORSE_TEXT_LENGTH + 1);
+            cmdStr.append("KY ");
+            for (const char c : text) {
+                cmdStr.push_back(static_cast<char>(std::toupper(static_cast<unsigned char>(c))));
+            }
+            cmdStr.append(MAX_MORSE_TEXT_LENGTH - text.size(), ' ');
+            cmdStr.push_back(';');
+            sendToRadio(radioSerial, cmdStr);
+        }
+        ESP_LOGD(TAG, "Sending KY text: %.*s", static_cast<int>(text.size()), text.data());
         return true;
     }
     
@@ -499,10 +482,6 @@ int CwCommandHandler::parseThreshold(const RadioCommand& command) const {
     return getIntParam(command, 0, DEFAULT_DECODER_THRESHOLD);
 }
 
-std::string CwCommandHandler::parseText(const RadioCommand& command) const {
-    return getStringParam(command, 0, "");
-}
-
 bool CwCommandHandler::isValidSpeed(int speed) const {
     return speed >= MIN_CW_SPEED && speed <= MAX_CW_SPEED;
 }
@@ -516,22 +495,19 @@ bool CwCommandHandler::isValidThreshold(int threshold) const {
 }
 
 bool CwCommandHandler::isValidMorseText(std::string_view text) const {
-    // Check length
     if (text.empty() || text.size() > MAX_MORSE_TEXT_LENGTH) {
         return false;
     }
-    
-    // Check for valid morse characters (letters, numbers, basic punctuation, space)
-    for (char c : text) {
-        if (!std::isalnum(c) && c != ' ' && c != '.' && c != ',' && 
-            c != '?' && c != '\'' && c != '!' && c != '/' && 
-            c != '(' && c != ')' && c != '&' && c != ':' && 
-            c != ';' && c != '=' && c != '+' && c != '-' && 
-            c != '_' && c != '"' && c != '$' && c != '@') {
+
+    // Spec KY P2 character set: A-Z, 0-9, space and ' " ( ) * + , - . / : = ? @
+    // (';' is also listed but cannot occur inside a frame). Lowercase letters are
+    // accepted and sent upper-cased.
+    constexpr std::string_view symbols = " '\"()*+,-./:=?@";
+    for (const char c : text) {
+        if (!std::isalnum(static_cast<unsigned char>(c)) && symbols.find(c) == std::string_view::npos) {
             return false;
         }
     }
-    
     return true;
 }
 

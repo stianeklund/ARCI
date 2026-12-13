@@ -168,87 +168,29 @@ bool MemoryCommandHandler::handleMR(const RadioCommand& command,
                                     ISerialChannel& radioSerial,
                                     ISerialChannel& usbSerial,
                                     RadioManager& radioManager) {
-    // MR - Memory Read: Recall settings from specified memory channel
-    
-    // Handle query (MR;)
+    // MR - Memory read. Spec has no set form: read MRP1P2P2P2; (P1 = simplex/split,
+    // P2 = space-padded channel), answer is the full channel record.
     if (isQuery(command)) {
+        // ARCI keeps no memory-channel records, so the read always goes to the radio.
+        // The query origin routes the answer back to the interface that asked.
         if (shouldSendToRadio(command)) {
-            radioManager.getState().queryTracker.recordQuery("MR", esp_timer_get_time());
-            sendToRadio(radioSerial, command.originalMessage);
-        } else {
-            // Return memory data for the queried channel
-            auto memChannel = parseMemoryChannel(command);
-            if (memChannel.valid) {
-                std::string response = formatMRResponse(radioManager.getState(), memChannel.channel);
-                respondToSource(command, response, usbSerial, radioManager);
+            const uint64_t nowUs = esp_timer_get_time();
+            if (command.source != CommandSource::Macro) {
+                radioManager.getState().queryTracker.recordQuery("MR", nowUs);
+                radioManager.noteQueryOrigin("MR", command.source, nowUs);
             }
+            sendToRadio(radioSerial, command.originalMessage);
         }
         return true;
     }
-    
-    switch (command.type) {
-        case CommandType::Set: {
-            // MR with params from a local source is really a parameterized-read query.
-            // The TS-590SG doesn't reliably respond to MR queries on its COM port while
-            // in AI2 mode (busy generating unsolicited traffic).  Synthesize the response
-            // locally so programmer tools (TS-590G Programmer) get an immediate answer.
-            //
-            // Parse P1 (simplex/split selector) and P2 (channel) from the original command.
-            // Format: MRP1P2P2P2; — P1=1 char, P2=3-char space-padded channel number
-            const auto& orig = command.originalMessage;
-            if (orig.length() >= 7 && orig[0] == 'M' && orig[1] == 'R') {
-                const char splitSelector = orig[2]; // '0'=simplex, '1'=split
-                // Parse channel number from positions 3-5.  The channel is a
-                // right-justified 3-character field that may be space-padded
-                // (e.g. "MR0 00;" for channel 0, "MR0 05;" for channel 5).
-                std::string_view chStr(orig.data() + 3, 3);
-                int channel = 0;
-                // Skip leading spaces then parse digits
-                size_t start = chStr.find_first_not_of(' ');
-                if (start != std::string_view::npos) {
-                    auto [ptr, ec] = std::from_chars(chStr.data() + start, chStr.data() + 3, channel);
-                    if (ec != std::errc{}) channel = -1;
-                }
 
-                if (channel >= MIN_MEMORY_CHANNEL && channel <= MAX_MEMORY_CHANNEL) {
-                    radioManager.getState().memoryChannel.store(static_cast<uint16_t>(channel));
-                    std::string response = formatMRResponse(radioManager.getState(), channel, splitSelector);
-                    ESP_LOGI(MemoryCommandHandler::TAG, "MR query ch=%d sel=%c - synthesized locally", channel, splitSelector);
-                    respondToSource(command, response, usbSerial, radioManager);
-                    return true;
-                }
-            }
-
-            // Fallback: unrecognized format, try parseMemoryChannel
-            auto memChannel = parseMemoryChannel(command);
-            if (memChannel.valid && memChannel.channel >= MIN_MEMORY_CHANNEL && memChannel.channel <= MAX_MEMORY_CHANNEL) {
-                radioManager.getState().memoryChannel.store(static_cast<uint16_t>(memChannel.channel));
-                std::string response = formatMRResponse(radioManager.getState(), memChannel.channel);
-                ESP_LOGI(MemoryCommandHandler::TAG, "MR query ch=%d - synthesized (fallback)", memChannel.channel);
-                respondToSource(command, response, usbSerial, radioManager);
-                return true;
-            }
-
-            ESP_LOGW(MemoryCommandHandler::TAG, "MR: unparseable channel, returning ?;");
-            respondToSource(command, "?;", usbSerial, radioManager);
-            return true;
-        }
-        
-        case CommandType::Read:
-            // This case should not be reached with the new query pattern
-            ESP_LOGW(MemoryCommandHandler::TAG, "Unexpected CommandType::Read for MR");
-            return false;
-        
-        case CommandType::Answer: {
-            // MR answer - just forward to USB if needed
-            // Use unified routing for MR answers
-            routeAnswerResponse(command, command.originalMessage, usbSerial, radioManager);
-            ESP_LOGV(MemoryCommandHandler::TAG, "Routing MR answer: %s", command.originalMessage.c_str());
-            return true;
-        }
-        default: return false;
+    if (command.type == CommandType::Answer) {
+        routeAnswerResponse(command, command.originalMessage, usbSerial, radioManager);
+        ESP_LOGV(MemoryCommandHandler::TAG, "Routing MR answer: %s", command.originalMessage.c_str());
+        return true;
     }
-    
+
+    ESP_LOGW(MemoryCommandHandler::TAG, "MR has no set form: %s", command.originalMessage.c_str());
     return false;
 }
 
@@ -317,15 +259,13 @@ MemoryCommandHandler::MemoryChannel MemoryCommandHandler::parseMemoryChannel(con
     //   MC  -> "MCP1P2P2;"     : channel is the 3-char field at offset 2 (no selector)
     //   MW  -> "MWP1P2P3P3...;" : P1 is a 1-char simplex/split selector, channel is
     //                             the 3-char field at offset 3
-    //   MR  -> "MRP1P2P2P2;"    : P1 is a 1-char simplex/split selector, channel is
-    //                             the 3-char field at offset 3
     //
     // The channel field is a right-justified, space-padded number (000-299); parse
     // only its digits so trailing memory data / the ';' terminator are ignored.
     const std::string& msg = command.originalMessage;
 
     size_t channelOffset = 2; // default: field immediately after the 2-char command
-    if (command.command == "MW" || command.command == "MR") {
+    if (command.command == "MW") {
         channelOffset = 3; // skip the 1-char P1 simplex/split selector
     }
 
@@ -364,64 +304,6 @@ std::string MemoryCommandHandler::formatMCResponse(int channel) const {
     result.push_back('0' + (channel / 100) % 10);
     result.push_back('0' + (channel / 10) % 10);
     result.push_back('0' + channel % 10);
-    result.push_back(';');
-    return result;
-}
-
-std::string MemoryCommandHandler::formatMRResponse(const RadioState& /*state*/, int channel, char splitSelector) const {
-    // MR answer per TS-590SG spec: MRP1P2P3P3P4(11)P5P6P7P8(2)P9(2)P10(3)P11P12P13(9)P14(2)P15P16(0-8);
-    // For empty/uncached channels: all zeros, no name.
-    std::string result;
-    result.reserve(44); // 42 chars typical for empty channel + margin
-
-    // P1: simplex/split selector (from original query)
-    result.append("MR");
-    result.push_back(splitSelector);
-
-    // P2+P3: 3-digit channel number
-    result.push_back('0' + (channel / 100) % 10);
-    result.push_back('0' + (channel / 10) % 10);
-    result.push_back('0' + channel % 10);
-
-    // P4: 11-digit frequency (all zeros for empty channel)
-    result.append("00000000000");
-
-    // P5: mode (0)
-    result.push_back('0');
-
-    // P6: data mode (0)
-    result.push_back('0');
-
-    // P7: tone system (0 = OFF)
-    result.push_back('0');
-
-    // P8: tone frequency index (2 digits)
-    result.append("00");
-
-    // P9: CTCSS frequency index (2 digits)
-    result.append("00");
-
-    // P10: always 000
-    result.append("000");
-
-    // P11: filter (0 = Filter A)
-    result.push_back('0');
-
-    // P12: always 0
-    result.push_back('0');
-
-    // P13: always 000000000
-    result.append("000000000");
-
-    // P14: FM width (00 = Normal)
-    result.append("00");
-
-    // P15: channel lockout (0 = OFF)
-    result.push_back('0');
-
-    // P16: memory name (empty for uncached channels)
-    // Omitted — spec says "name blank" for empty memories
-
     result.push_back(';');
     return result;
 }

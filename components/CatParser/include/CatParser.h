@@ -87,7 +87,6 @@ private:
      */
     std::optional<RadioCommand> parseFrame(std::string_view frame, CommandSource source);
 
-    static CommandType determineSetCommandType(CommandSource source, std::string_view prefix, std::string_view params);
     static CommandType setOnlyCommandPrefixes(std::string_view prefix);
 
     /**
