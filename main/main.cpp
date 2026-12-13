@@ -559,17 +559,9 @@ constexpr uint32_t INGRESS_DRAIN_BATCH = 32; // frames per pass before yielding 
 
                         if (!isBareQuery)
                         {
-                            const esp_err_t sendResult = displaySerial.sendMessage(messageResult.second);
-                            if (sendResult != ESP_OK)
-                            {
-                                ESP_LOGW(TAG, "Display forward failed (%s)", esp_err_to_name(sendResult));
-                                // This path writes displaySerial directly (bypassing
-                                // RadioManager::sendToDisplay), so the dedup commit made by
-                                // shouldForwardToDisplay() above must be undone here too --
-                                // otherwise a delivery failure permanently suppresses the
-                                // next identical value (see ForwardingPolicy::invalidateDedup).
-                                radioManager.onDisplayForwardFailed(messageResult.second);
-                            }
+                            // The display sink honours UIDE0 and undoes the dedup commit
+                            // made by shouldForwardToDisplay() when the frame does not arrive.
+                            radioManager.sendToDisplay(messageResult.second);
                         }
                     }
                 }
@@ -1119,7 +1111,7 @@ void setup()
     {
         displayCatHandler =
             std::make_unique<radio::CATHandler>(radioManager.getCommandDispatcher(), radioManager, pacedRadioSerial,
-                                                displaySerial, radio::CommandSource::Display);
+                                                radioManager.displayChannel(), radio::CommandSource::Display);
         ESP_LOGD(TAG, "Display CAT handler initialized");
     }
 
@@ -1132,11 +1124,13 @@ void setup()
         ESP_LOGD(TAG, "USB2 CDC CAT handler initialized");
     }
 
+    // Every display write goes through RadioManager's display sink (UIDE0 gate). The
+    // display CATHandler above replies through the same sink (displayChannel()).
     radioManager.setDisplaySerial(&displaySerial);
 
     // Query display state on startup (responses handled in display_task)
-    displaySerial.sendMessage("UIPS;");  // Query awake/asleep state
-    displaySerial.sendMessage("UIPT;");  // Query screensaver timeout
+    radioManager.sendToDisplay("UIPS;");  // Query awake/asleep state
+    radioManager.sendToDisplay("UIPT;");  // Query screensaver timeout
 
     // Register CDC1 with RadioManager so answers can be targeted to CDC1
     radioManager.setUsbCdc1Serial(&usb2Serial);

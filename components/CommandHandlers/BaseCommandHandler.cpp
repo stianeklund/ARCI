@@ -335,11 +335,9 @@ namespace radio {
 
         // Always send to display for UI updates (unless display is the origin)
         if (originCommand.source != CommandSource::Display) {
-            if (auto* disp = radioManager.getDisplaySerial(); disp) {
-                ESP_LOGD(BaseCommandHandler::TAG, "Routing SET to Display: %.*s",
-                         static_cast<int>(response.size()), response.data());
-                disp->sendMessage(response);
-            }
+            ESP_LOGD(BaseCommandHandler::TAG, "Routing SET to Display: %.*s",
+                     static_cast<int>(response.size()), response.data());
+            radioManager.sendToDisplay(response);
         }
     }
 

@@ -1502,7 +1502,7 @@ namespace {
     //
     // shouldForwardToDisplay() commits the dedup slot (FA/FB/IF/SM/RM) before the
     // caller writes the frame to the display. If that write fails, the slot must be
-    // rolled back (ForwardingPolicy::invalidateDedup via RadioManager::onDisplayForwardFailed)
+    // rolled back (ForwardingPolicy::invalidateDedup inside DisplaySink)
     // so an identical follow-up value is not wrongly suppressed forever.
 
     void test_display_dedup_invalidated_on_FA_forward_failure() {

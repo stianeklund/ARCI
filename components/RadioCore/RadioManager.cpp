@@ -2,7 +2,6 @@
 #include <algorithm>
 #include <cinttypes>
 #include <cstdint>
-#include <cstdlib>
 #include <memory>
 #include <string>
 #include "NvsManager.h"
@@ -48,57 +47,6 @@ namespace radio
         constexpr uint64_t MIN_FREQUENCY = 30000; // 30 kHz minimum valid frequency
     } // namespace
 
-    // Fast, stack-based frequency formatter for high-frequency VFO updates
-    // Eliminates std::to_string heap allocations and string concatenations
-    class FastFreqFormatter
-    {
-        static constexpr size_t BUFFER_SIZE = 16; // "FA" + 11 digits + ";" + null
-        char buffer_[BUFFER_SIZE] = {};
-
-    public:
-        // Format VFO A frequency command: "FA<frequency>;"
-        const char *formatFA(const uint64_t freq)
-        {
-            char *p = buffer_ + BUFFER_SIZE - 1;
-            *p = '\0';
-            *--p = ';';
-
-            // Fast reverse decimal conversion
-            uint64_t n = freq;
-            do
-            {
-                *--p = '0' + n % 10;
-                n /= 10;
-            }
-            while (n > 0);
-
-            *--p = 'A';
-            *--p = 'F';
-            return p;
-        }
-
-        // Format VFO B frequency command: "FB<frequency>;"
-        const char *formatFB(const uint64_t freq)
-        {
-            char *p = buffer_ + BUFFER_SIZE - 1;
-            *p = '\0';
-            *--p = ';';
-
-            // Fast reverse decimal conversion
-            uint64_t n = freq;
-            do
-            {
-                *--p = '0' + n % 10;
-                n /= 10;
-            }
-            while (n > 0);
-
-            *--p = 'B';
-            *--p = 'F';
-            return p;
-        }
-    };
-
     namespace
     {
         constexpr int controlPriority(const CommandSource source)
@@ -127,7 +75,8 @@ namespace radio
 
     RadioManager::RadioManager(ISerialChannel &radioSerial, ISerialChannel &usbSerial) :
         usbSerial_(usbSerial), pacedRadioSerial_(*this, radioSerial), radioTx_(radioSerial, state_),
-        bandTuner_(state_, radioTx_), powerSession_(state_, radioTx_, bandTuner_), txSafety_(*this, radioTx_)
+        bandTuner_(state_, radioTx_), powerSession_(state_, radioTx_, bandTuner_), txSafety_(*this, radioTx_),
+        displaySink_(state_), panelUi_(*this, state_, displaySink_)
     {
         commandDispatcher_ = std::make_unique<CommandDispatcher>();
 
@@ -191,21 +140,6 @@ namespace radio
         txSafety_.stop();
     }
 
-    void RadioManager::setDisplaySerial(ISerialChannel *display)
-    {
-        displaySerial_ = display;
-        if (displaySerial_)
-        {
-            ESP_LOGD(RadioManager::TAG, "Display serial registered for mirroring SET commands");
-        }
-        else
-        {
-            ESP_LOGW(RadioManager::TAG, "Display serial cleared; no mirroring will occur");
-        }
-    }
-
-    ISerialChannel *RadioManager::getDisplaySerial() const { return displaySerial_; }
-
     void RadioManager::setTcp0Bridge(tcp_cat_bridge::TcpCatBridge *bridge)
     {
         tcp0Bridge_ = bridge;
@@ -230,100 +164,6 @@ namespace radio
         {
             ESP_LOGW(RadioManager::TAG, "TCP1 bridge cleared");
         }
-    }
-
-    void RadioManager::sendToDisplay(std::string_view frames) const
-    {
-        if (!displaySerial_)
-            return;
-        if (frames.empty())
-            return;
-
-        // Check if display communication is enabled (UIDE command state)
-        // UI commands bypass this check via sendToDisplayOnly
-        if (!state_.displayCommunicationEnabled.load(std::memory_order_relaxed))
-        {
-            ESP_LOGV(TAG, "Display communication disabled, blocking frame: %.*s",
-                     static_cast<int>(frames.size()), frames.data());
-            return;
-        }
-
-        if (const esp_err_t err = displaySerial_->sendMessage(frames); err != ESP_OK)
-        {
-            // The dedup slot for this frame's prefix was already committed by
-            // ForwardingPolicy::shouldForwardToDisplay() before this write was attempted
-            // (commit-before-delivery). Since the write failed, undo that commit so an
-            // identical follow-up value isn't wrongly deduped away forever.
-            onDisplayForwardFailed(frames);
-
-            static uint64_t lastWarnUs = 0;
-            const uint64_t nowUs = esp_timer_get_time();
-            if (nowUs - lastWarnUs > 1'000'000) // at most once per second
-            {
-                lastWarnUs = nowUs;
-                ESP_LOGW(TAG, "Display forward failed: %s (frame='%.*s')", esp_err_to_name(err),
-                         static_cast<int>(frames.size()), frames.data());
-            }
-        }
-    }
-
-    void RadioManager::onDisplayForwardFailed(std::string_view frames) const
-    {
-        ForwardingPolicy::invalidateDedup(frames, state_.accessForwardState(CommandSource::Display));
-    }
-
-    void RadioManager::signalUserActivity()
-    {
-        if (!displaySerial_)
-            return;
-
-        const uint64_t now = esp_timer_get_time();
-        const bool displayAwake = state_.displayAwake.load(std::memory_order_relaxed);
-        const uint64_t lastUips = state_.lastUipsSendTime.load(std::memory_order_relaxed);
-
-        // If display is asleep, send UIPS1 to wake it, then query its real state.
-        // Without the query, a stuck-false displayAwake flag has no recovery path:
-        // the awake branch below is the only place that ever re-syncs from a real
-        // UIPS; answer, so if the flag desyncs (e.g. display never volunteers an
-        // unsolicited state report) this would otherwise spam UIPS1 forever even
-        // once the display is genuinely awake.
-        if (!displayAwake)
-        {
-            constexpr uint64_t WAKE_DEBOUNCE_US = 100000; // 100ms debounce for wake attempts
-            if (lastUips > 0 && (now - lastUips) < WAKE_DEBOUNCE_US)
-                return;
-
-            state_.lastUipsSendTime.store(now, std::memory_order_relaxed);
-            displaySerial_->sendMessage("UIPS1;");
-            displaySerial_->sendMessage("UIPS;");
-            ESP_LOGI(TAG, "Display asleep - sending UIPS1 to wake, querying state");
-            return;
-        }
-
-        // Display is awake - periodically query state to verify and self-correct
-        // Use moderate interval since normal CAT traffic (FA/FB) also keeps LVGL active
-        constexpr uint64_t STATE_QUERY_INTERVAL_US = 15000000; // 15 seconds
-        if (lastUips > 0 && (now - lastUips) < STATE_QUERY_INTERVAL_US)
-            return;
-
-        state_.lastUipsSendTime.store(now, std::memory_order_relaxed);
-        displaySerial_->sendMessage("UIPS;");
-        ESP_LOGD(TAG, "Display state query: sent UIPS; to verify awake status");
-    }
-
-    void RadioManager::setDisplayAwake(bool awake)
-    {
-        const bool wasAwake = state_.displayAwake.exchange(awake, std::memory_order_relaxed);
-        if (wasAwake != awake)
-        {
-            ESP_LOGI(TAG, "Display state changed: %s", awake ? "AWAKE" : "ASLEEP");
-        }
-    }
-
-    void RadioManager::setDisplayScreensaverTimeout(uint8_t minutes)
-    {
-        state_.displayScreensaverTimeoutMin.store(minutes, std::memory_order_relaxed);
-        ESP_LOGI(TAG, "Display screensaver timeout: %u minutes%s", minutes, minutes == 0 ? " (disabled)" : "");
     }
 
     void RadioManager::sendToSource(CommandSource src, std::string_view frames) const
@@ -359,10 +199,7 @@ namespace radio
             }
             break;
         case CommandSource::Display:
-            if (displaySerial_)
-            {
-                displaySerial_->sendMessage(frames);
-            }
+            sendToDisplay(frames);
             break;
         case CommandSource::Panel:
             // Panel-origin responses are forwarded to USB to keep host in sync
@@ -544,7 +381,7 @@ namespace radio
 
     void RadioManager::refreshDisplayFrequencies() const
     {
-        if (!displaySerial_)
+        if (!displaySink_.isAttached())
         {
             return;
         }
@@ -557,8 +394,8 @@ namespace radio
 
         // Format and send FA/FB commands using shared formatter
         static thread_local FrequencyFormatter formatter;
-        displaySerial_->sendMessage(formatter.formatFA(displayFreqA));
-        displaySerial_->sendMessage(formatter.formatFB(displayFreqB));
+        sendToDisplay(formatter.formatFA(displayFreqA));
+        sendToDisplay(formatter.formatFB(displayFreqB));
 
         ESP_LOGD(TAG, "Refreshed display: FA=%llu FB=%llu (base: %llu/%llu)",
                  displayFreqA, displayFreqB, baseFreqA, baseFreqB);
@@ -658,20 +495,9 @@ namespace radio
         {
             ESP_LOGI(TAG, "Power state changed: %s -> %s", oldPower ? "ON" : "OFF", powerOn ? "ON" : "OFF");
 
-            // Control display backlight based on power state
-            if (displaySerial_)
-            {
-                if (powerOn)
-                {
-                    ESP_LOGD(TAG, "Restoring display backlight (UIBL255)");
-                    displaySerial_->sendMessage("UIBL255;");
-                }
-                else
-                {
-                    ESP_LOGD(TAG, "Turning off display backlight (UIBL000)");
-                    displaySerial_->sendMessage("UIBL000;");
-                }
-            }
+            // Display backlight follows the power state.
+            ESP_LOGD(TAG, "Display backlight %s", powerOn ? "UIBL255" : "UIBL000");
+            sendToDisplay(powerOn ? "UIBL255;" : "UIBL000;");
 
             // Call registered power state change callback
             if (powerStateChangeCallback_)
@@ -785,7 +611,18 @@ namespace radio
         return result ? DispatchOutcome::Handled : DispatchOutcome::Unhandled;
     }
 
-    DispatchOutcome RadioManager::dispatchToggle(CATHandler &handler, ToggleTarget target) const
+    RtosUniqueLock<RtosRecursiveMutex> RadioManager::lockDispatch() const
+    {
+        RtosUniqueLock<RtosRecursiveMutex> lock(dispatchMutex_, std::defer_lock);
+        if (!lock.try_lock_for(pdMS_TO_TICKS(2000)))
+        {
+            ESP_LOGE(TAG, "lockDispatch timeout - dispatch lock held >2s");
+        }
+        return lock;
+    }
+
+    DispatchOutcome RadioManager::dispatchToggle(CATHandler &handler, ToggleTarget target,
+                                                 const TogglePermission permission) const
     {
         // Hold the dispatch lock across the state read AND the dispatch so no
         // concurrent CAT set can interleave (M3). Recursive mutex: dispatchMessageEx
@@ -825,6 +662,22 @@ namespace radio
             // AC<P1><TX>0; P1 is reported RX-AT state and cannot be set.
             const int v = state_.txAtIn.load() ? 0 : 1;
             std::snprintf(cmd, sizeof(cmd), "AC0%d0;", v);
+            break;
+        }
+        case ToggleTarget::Transmit:
+        {
+            // R15: TX state and owner read in the same critical section as the dispatch.
+            const bool transmitting = state_.isTx.load();
+            const bool sourceOwnsTx = state_.getTxOwner() == static_cast<int>(handler.getSource());
+            const char *frame = transmitToggleFrame(transmitting, sourceOwnsTx, permission);
+            if (frame == nullptr)
+            {
+                ESP_LOGI(TAG, "Transmit toggle: no action (%s, TX owner %d, may only end own TX)",
+                         transmitting ? "transmitting" : "receiving", state_.getTxOwner());
+                return DispatchOutcome::Unhandled;
+            }
+            ESP_LOGI(TAG, "Transmit toggle: %s", frame);
+            std::snprintf(cmd, sizeof(cmd), "%s", frame);
             break;
         }
         }
@@ -1166,228 +1019,6 @@ namespace radio
         (void)dispatchMessage(*localHandler_, daCommand);
     }
 
-    void RadioManager::setAfGain(const int gain) const
-    {
-        // Use command system for AF gain control
-        // AG command format: AGP1P2P2P2; where P1=0, P2P2P2=000-255 (3 digits)
-        const int clampedGain = std::max(0, std::min(255, gain));
-        char buffer[16];
-        snprintf(buffer, sizeof(buffer), "AG0%03d;", clampedGain);
-        const std::string agCommand = buffer;
-
-        (void)dispatchMessage(*panelHandler_, agCommand);
-    }
-
-    void RadioManager::setRfGain(const int gain) const
-    {
-        // Use command system for RF gain control
-        // RG command format: RGP1P1P1; where P1P1P1=000-255 (3 digits)
-        const int clampedGain = std::max(0, std::min(255, gain));
-        char buffer[16];
-        snprintf(buffer, sizeof(buffer), "RG%03d;", clampedGain);
-        const std::string rgCommand = buffer;
-
-        (void)dispatchMessage(*panelHandler_, rgCommand);
-    }
-
-    void RadioManager::setFilterWidth(const int delta) const
-    {
-        const int currentMode = state_.mode.load();
-
-        // Mode-aware filter width control
-        if (currentMode == 3 || currentMode == 7)
-        { // CW or CW-R
-            // FW command: CW bandwidth values in Hz (not index)
-            // Valid: 50, 80, 100, 150, 200, 250, 300, 400, 500, 600, 1000, 1500, 2000, 2500
-            static constexpr int CW_BANDWIDTHS[] = {50,  80,  100, 150,  200,  250,  300,
-                                                    400, 500, 600, 1000, 1500, 2000, 2500};
-            static constexpr int CW_BW_COUNT = sizeof(CW_BANDWIDTHS) / sizeof(CW_BANDWIDTHS[0]);
-
-            // Find current index
-            int currentBw = state_.dspFilterBandwidth;
-            int currentIndex = 0;
-            for (int i = 0; i < CW_BW_COUNT; i++)
-            {
-                if (CW_BANDWIDTHS[i] == currentBw)
-                {
-                    currentIndex = i;
-                    break;
-                }
-            }
-
-            // Adjust index
-            int newIndex = currentIndex + delta;
-            if (newIndex < 0)
-                newIndex = 0;
-            if (newIndex >= CW_BW_COUNT)
-                newIndex = CW_BW_COUNT - 1;
-
-            int newBandwidth = CW_BANDWIDTHS[newIndex];
-            char buffer[16];
-            snprintf(buffer, sizeof(buffer), "FW%04d;", newBandwidth);
-            (void)dispatchMessage(*panelHandler_, buffer);
-            // State will be updated when radio responds
-        }
-        else if (currentMode == 4)
-        { // FM
-            // Use FW command (0=Normal, 1=Narrow for FM)
-            int newMode = state_.fmNarrowMode;
-            if (delta > 0 && newMode == 1)
-                newMode = 0; // Wider: Normal
-            if (delta < 0 && newMode == 0)
-                newMode = 1; // Narrower: Narrow
-
-            char buffer[16];
-            snprintf(buffer, sizeof(buffer), "FW%04d;", newMode);
-            (void)dispatchMessage(*panelHandler_, buffer);
-            // State will be updated when radio responds
-        }
-        else if (currentMode == 6 || currentMode == 9)
-        { // FSK or FSK-R
-            // FW command: FSK bandwidth values in Hz (not index)
-            // Valid: 250, 500, 1000, 1500
-            static constexpr int FSK_BANDWIDTHS[] = {250, 500, 1000, 1500};
-            static constexpr int FSK_BW_COUNT = sizeof(FSK_BANDWIDTHS) / sizeof(FSK_BANDWIDTHS[0]);
-
-            // Find current index
-            int currentBw = state_.dspFilterBandwidth;
-            int currentIndex = 0;
-            for (int i = 0; i < FSK_BW_COUNT; i++)
-            {
-                if (FSK_BANDWIDTHS[i] == currentBw)
-                {
-                    currentIndex = i;
-                    break;
-                }
-            }
-
-            // Adjust index
-            int newIndex = currentIndex + delta;
-            if (newIndex < 0)
-                newIndex = 0;
-            if (newIndex >= FSK_BW_COUNT)
-                newIndex = FSK_BW_COUNT - 1;
-
-            int newBandwidth = FSK_BANDWIDTHS[newIndex];
-            char buffer[16];
-            snprintf(buffer, sizeof(buffer), "FW%04d;", newBandwidth);
-            (void)dispatchMessage(*panelHandler_, buffer);
-            // State will be updated when radio responds
-        }
-        // Note: LSB/USB/AM modes now use dedicated setHighCut()/setLowCut() methods
-        // called directly from encoder handlers - no longer handled here
-    }
-
-    void RadioManager::setIfShift(const int valueHz)
-    {
-        const int currentMode = state_.mode.load();
-
-        // IF Shift only available in CW/CW-R modes
-        if (currentMode == 3 || currentMode == 7)
-        { // CW or CW-R
-            // Clamp to valid range (0-9999 Hz)
-            int clampedValue = valueHz;
-            if (clampedValue < 0)
-                clampedValue = 0;
-            if (clampedValue > 9999)
-                clampedValue = 9999;
-
-            char buffer[16];
-            snprintf(buffer, sizeof(buffer), "IS %04d;", clampedValue);
-            (void)dispatchMessage(*panelHandler_, buffer);
-
-            // Show/update transient IF shift popup on display (2 second timeout)
-            auto &ui = state_.uiState;
-            if (ui.isActive() && ui.getActiveControl() == UIControl::IfShift)
-            {
-                // Already showing IF shift popup - just update value and reset timeout
-                ui.currentValue.store(static_cast<int16_t>(clampedValue));
-                ui.lastUpdateTime.store(esp_timer_get_time());
-                sendUICommand(UICommandHandler::formatUIIS(clampedValue));
-            }
-            else
-            {
-                // Show new IF shift popup with short timeout
-                enterUIMode(UIControl::IfShift, clampedValue, 0, 9999, 100, UIState::UI_TIMEOUT_SHORT_US);
-            }
-        }
-        else
-        {
-            ESP_LOGW(TAG, "IF Shift only available in CW/CW-R modes (current mode: %d)", currentMode);
-        }
-    }
-
-    void RadioManager::resetIfShift() const
-    {
-        const int currentMode = state_.mode.load();
-
-        // Reset to center (0 Hz)
-        if (currentMode == 3 || currentMode == 7)
-        { // CW or CW-R
-            (void)dispatchMessage(*panelHandler_, "IS 0000;");
-        }
-    }
-
-    void RadioManager::setHighCut(const int delta) const
-    {
-        // Query current value from radio if we've never received it
-        // (state initialized to 0, need actual radio value before first adjustment)
-        if (state_.commandCache.get("SH") == 0)
-        {
-            ESP_LOGD(RadioManager::TAG, "SH state not initialized - querying radio before adjustment");
-            (void)dispatchMessage(*panelHandler_, "SH;");
-            // Radio will respond with current value, state will be updated by handler
-            // This first encoder turn won't change anything, but subsequent turns will work correctly
-            return;
-        }
-
-        // Adjust high cut (SH) - indices 0-99 map to per-mode frequency tables
-        // Note: Not all indices are valid in all modes; radio will clamp to valid range
-        // At mode boundaries, multiple encoder turns may be needed to reach next valid index
-        int newHighCut = state_.receiveHighCut + delta;
-        if (newHighCut < 0)
-            newHighCut = 0;
-        if (newHighCut > 99)
-            newHighCut = 99;
-
-        char buffer[16];
-        snprintf(buffer, sizeof(buffer), "SH%02d;", newHighCut);
-        (void)dispatchMessage(*panelHandler_, buffer);
-
-        ESP_LOGD(RadioManager::TAG, "SH: %d + %d = %d", state_.receiveHighCut.load(), delta, newHighCut);
-        // State will be updated by radio's answer (via AI mode or explicit response)
-    }
-
-    void RadioManager::setLowCut(const int delta) const
-    {
-        // Query current value from radio if we've never received it
-        // (state initialized to 0, need actual radio value before first adjustment)
-        if (state_.commandCache.get("SL") == 0)
-        {
-            ESP_LOGD(RadioManager::TAG, "SL state not initialized - querying radio before adjustment");
-            (void)dispatchMessage(*panelHandler_, "SL;");
-            // Radio will respond with current value, state will be updated by handler
-            // This first encoder turn won't change anything, but subsequent turns will work correctly
-            return;
-        }
-
-        // Adjust low cut (SL) - indices 0-99 map to per-mode frequency tables
-        // Note: Not all indices are valid in all modes; radio will clamp to valid range
-        // At mode boundaries, multiple encoder turns may be needed to reach next valid index
-        int newLowCut = state_.receiveLowCut + delta;
-        if (newLowCut < 0)
-            newLowCut = 0;
-        if (newLowCut > 99)
-            newLowCut = 99;
-
-        char buffer[16];
-        snprintf(buffer, sizeof(buffer), "SL%02d;", newLowCut);
-        (void)dispatchMessage(*panelHandler_, buffer);
-
-        ESP_LOGD(RadioManager::TAG, "SL: %d + %d = %d", state_.receiveLowCut.load(), delta, newLowCut);
-        // State will be updated by radio's answer (via AI mode or explicit response)
-    }
-
     void RadioManager::initializeCommandHandlers()
     {
         ESP_LOGD(RadioManager::TAG, "Initializing command handlers");
@@ -1528,318 +1159,6 @@ namespace radio
                  static_cast<int>(match->source));
         sendToSource(match->source, response);
         return match->source;
-    }
-
-    // =============================================================================
-    // UI Mode Methods (Panel-Display Interaction)
-    // =============================================================================
-
-    void RadioManager::enterUIMode(UIControl control, int initialValue, int minValue, int maxValue, int stepSize,
-                                    uint64_t timeoutUs)
-    {
-        auto &ui = state_.uiState;
-        const uint64_t now = esp_timer_get_time();
-
-        ui.activeControl.store(static_cast<uint8_t>(control));
-        ui.currentValue.store(static_cast<int16_t>(initialValue));
-        ui.minValue.store(static_cast<int16_t>(minValue));
-        ui.maxValue.store(static_cast<int16_t>(maxValue));
-        ui.stepSize.store(static_cast<int16_t>(stepSize));
-        ui.activationTime.store(now);
-        ui.lastUpdateTime.store(now);
-        ui.timeoutUs.store(timeoutUs > 0 ? timeoutUs : UIState::UI_TIMEOUT_DEFAULT_US);
-
-        ESP_LOGI(TAG, "Entering UI mode: control=%d, value=%d, range=[%d-%d], step=%d, timeout=%llums",
-                 static_cast<int>(control), initialValue, minValue, maxValue, stepSize,
-                 ui.timeoutUs.load() / 1000);
-
-        // Send initial UI command to display
-        switch (control)
-        {
-        case UIControl::Power:
-            sendUICommand(UICommandHandler::formatUIPC(initialValue));
-            break;
-        case UIControl::CarrierLevel:
-            sendUICommand(UICommandHandler::formatUIML(initialValue));
-            break;
-        case UIControl::CwCarrierLevel:
-            sendUICommand(UICommandHandler::formatUICG(initialValue));
-            break;
-        case UIControl::NrLevel:
-            sendUICommand(UICommandHandler::formatUIRL(initialValue));
-            break;
-        case UIControl::Nr2Speed:
-            sendUICommand(UICommandHandler::formatUIRS(initialValue));
-            break;
-        case UIControl::NbLevel:
-            sendUICommand(UICommandHandler::formatUINL(initialValue));
-            break;
-        case UIControl::ProcInputLevel:
-            sendUICommand(UICommandHandler::formatUIPI(initialValue));
-            break;
-        case UIControl::ProcOutputLevel:
-            sendUICommand(UICommandHandler::formatUIPO(initialValue));
-            break;
-        case UIControl::DataMode:
-            sendUICommand(UICommandHandler::formatUIDA(initialValue));
-            break;
-        case UIControl::NotchFrequency:
-            sendUICommand(UICommandHandler::formatUINF(initialValue));
-            break;
-        case UIControl::IfShift:
-            sendUICommand(UICommandHandler::formatUIIS(initialValue));
-            break;
-        case UIControl::RitXitOffset:
-            sendUICommand(UICommandHandler::formatUIRI(initialValue));
-            break;
-        case UIControl::KeyingSpeed:
-            sendUICommand(UICommandHandler::formatUIKS(initialValue));
-            break;
-        default:
-            // Send generic menu active signal
-            sendUICommand(UICommandHandler::formatUIMN(true));
-            break;
-        }
-    }
-
-    void RadioManager::exitUIMode(bool applyValue)
-    {
-        auto &ui = state_.uiState;
-
-        if (!ui.isActive())
-        {
-            return;
-        }
-
-        const UIControl control = ui.getActiveControl();
-        const int value = ui.currentValue.load();
-
-        ESP_LOGI(TAG, "Exiting UI mode: control=%d, value=%d, apply=%s",
-                 static_cast<int>(control), value, applyValue ? "yes" : "no");
-
-        if (applyValue)
-        {
-            // Apply the value by sending actual CAT command to radio
-            // Note: Power, NR, NB, PROC, NOTCH, and IF Shift apply values in real-time during adjustment,
-            // so we only need to send commands for controls that defer application until confirm
-            char cmdBuf[16];
-            switch (control)
-            {
-            case UIControl::CarrierLevel:
-                snprintf(cmdBuf, sizeof(cmdBuf), "ML%03d;", value);
-                dispatchMessage(*panelHandler_, cmdBuf);
-                break;
-            case UIControl::AfGain:
-                snprintf(cmdBuf, sizeof(cmdBuf), "AG0%03d;", value);
-                dispatchMessage(*panelHandler_, cmdBuf);
-                break;
-            case UIControl::RfGain:
-                snprintf(cmdBuf, sizeof(cmdBuf), "RG%03d;", value);
-                dispatchMessage(*panelHandler_, cmdBuf);
-                break;
-            case UIControl::MicGain:
-                snprintf(cmdBuf, sizeof(cmdBuf), "MG%03d;", value);
-                dispatchMessage(*panelHandler_, cmdBuf);
-                break;
-            // Power, NrLevel, Nr2Speed, NbLevel, ProcInputLevel, ProcOutputLevel, NotchFrequency, IfShift, RitXitOffset
-            // are applied in real-time during adjustUIValue() - no action needed here
-            case UIControl::Power:
-            case UIControl::NrLevel:
-            case UIControl::Nr2Speed:
-            case UIControl::NbLevel:
-            case UIControl::ProcInputLevel:
-            case UIControl::ProcOutputLevel:
-            case UIControl::DataMode:
-            case UIControl::NotchFrequency:
-            case UIControl::IfShift:
-            case UIControl::RitXitOffset:
-            case UIControl::KeyingSpeed:
-            case UIControl::CwCarrierLevel:
-                // Already applied in real-time during adjustment
-                break;
-            default:
-                break;
-            }
-        }
-
-        // Clear UI state
-        ui.clear();
-
-        // Notify display to dismiss UI overlay
-        sendUICommand(UICommandHandler::formatUIMN(false));
-    }
-
-    int RadioManager::adjustUIValue(int delta)
-    {
-        auto &ui = state_.uiState;
-
-        if (!ui.isActive())
-        {
-            return 0;
-        }
-
-        const int16_t step = ui.stepSize.load();
-        const int16_t minVal = ui.minValue.load();
-        const int16_t maxVal = ui.maxValue.load();
-        int16_t current = ui.currentValue.load();
-
-        // Apply delta with step size
-        int16_t newValue = current + static_cast<int16_t>(delta * step);
-
-        // Clamp to valid range
-        if (newValue < minVal)
-            newValue = minVal;
-        if (newValue > maxVal)
-            newValue = maxVal;
-
-        if (newValue != current)
-        {
-            ui.currentValue.store(newValue);
-            ui.lastUpdateTime.store(esp_timer_get_time());
-
-            ESP_LOGI(TAG, "UI value adjusted: %d -> %d (delta=%d, step=%d)", current, newValue, delta, step);
-
-            // Send updated value to display (and for some controls, also to radio immediately)
-            const UIControl control = ui.getActiveControl();
-            char cmdBuf[16];
-            switch (control)
-            {
-            case UIControl::Power:
-                sendUICommand(UICommandHandler::formatUIPC(newValue));
-                // Apply immediately to radio for real-time feedback
-                state_.transmitPower = newValue;
-                snprintf(cmdBuf, sizeof(cmdBuf), "PC%03d;", newValue);
-                dispatchMessage(*panelHandler_, cmdBuf);
-                break;
-            case UIControl::CarrierLevel:
-                sendUICommand(UICommandHandler::formatUIML(newValue));
-                break;
-            case UIControl::NrLevel:
-                sendUICommand(UICommandHandler::formatUIRL(newValue));
-                // Apply immediately to radio for real-time feedback
-                state_.nr1Level = newValue;
-                snprintf(cmdBuf, sizeof(cmdBuf), "RL%02d;", newValue);
-                dispatchMessage(*panelHandler_, cmdBuf);
-                break;
-            case UIControl::Nr2Speed:
-                sendUICommand(UICommandHandler::formatUIRS(newValue));
-                // Apply immediately to radio for real-time feedback
-                state_.nr2Speed = newValue;
-                snprintf(cmdBuf, sizeof(cmdBuf), "RL%02d;", newValue);
-                dispatchMessage(*panelHandler_, cmdBuf);
-                break;
-            case UIControl::NbLevel:
-                sendUICommand(UICommandHandler::formatUINL(newValue));
-                // Apply immediately to radio for real-time feedback
-                snprintf(cmdBuf, sizeof(cmdBuf), "NL%03d;", newValue);
-                dispatchMessage(*panelHandler_, cmdBuf);
-                break;
-            case UIControl::ProcInputLevel:
-                sendUICommand(UICommandHandler::formatUIPI(newValue));
-                // Apply immediately to radio for real-time feedback
-                state_.speechProcessorInLevel = newValue;
-                snprintf(cmdBuf, sizeof(cmdBuf), "PL%03d%03d;", newValue, state_.speechProcessorOutLevel.load());
-                dispatchMessage(*panelHandler_, cmdBuf);
-                break;
-            case UIControl::ProcOutputLevel:
-                sendUICommand(UICommandHandler::formatUIPO(newValue));
-                // Apply immediately to radio for real-time feedback
-                state_.speechProcessorOutLevel = newValue;
-                snprintf(cmdBuf, sizeof(cmdBuf), "PL%03d%03d;", state_.speechProcessorInLevel.load(), newValue);
-                dispatchMessage(*panelHandler_, cmdBuf);
-                break;
-            case UIControl::DataMode:
-                {
-                    // Data mode is a toggle (0=OFF, 1=ON)
-                    // newValue is already the toggled state from encoder (0→1 or 1→0)
-
-                    // DATA and PROC are mutually exclusive.  Disable PROC before
-                    // sending DA1 so the physical radio is never commanded into both.
-                    if (newValue == 1 && state_.processor.load())
-                    {
-                        dispatchMessage(*panelHandler_, "PR0;");
-                    }
-
-                    // Send to display and apply to radio.
-                    sendUICommand(UICommandHandler::formatUIDA(newValue));
-                    snprintf(cmdBuf, sizeof(cmdBuf), "DA%d;", newValue);
-                    dispatchMessage(*panelHandler_, cmdBuf);
-
-                    ESP_LOGD(RadioManager::TAG, "DATA mode set to: %d", newValue);
-                }
-                break;
-            case UIControl::NotchFrequency:
-                sendUICommand(UICommandHandler::formatUINF(newValue));
-                // Apply immediately to radio for real-time feedback
-                state_.manualNotchFrequency = newValue;
-                snprintf(cmdBuf, sizeof(cmdBuf), "BP%03d;", newValue);
-                dispatchMessage(*panelHandler_, cmdBuf);
-                break;
-            case UIControl::IfShift:
-                sendUICommand(UICommandHandler::formatUIIS(newValue));
-                // IF shift is applied in real-time via setIfShift(), which also updates display
-                // This case handles manual UI adjustment if needed
-                state_.ifShiftValue.store(newValue);
-                snprintf(cmdBuf, sizeof(cmdBuf), "IS %04d;", newValue);
-                dispatchMessage(*panelHandler_, cmdBuf);
-                break;
-            case UIControl::RitXitOffset:
-                sendUICommand(UICommandHandler::formatUIRI(newValue));
-                {
-                    // RU/RD are relative steps (spec): the handler adds the step to
-                    // ritXitOffset and forwards it, so dispatch only the clamped change.
-                    const int appliedDelta = newValue - current;
-                    snprintf(cmdBuf, sizeof(cmdBuf), "%s%05d;", appliedDelta > 0 ? "RU" : "RD",
-                             std::abs(appliedDelta));
-                    dispatchMessage(*panelHandler_, cmdBuf);
-                }
-                break;
-            case UIControl::KeyingSpeed:
-                sendUICommand(UICommandHandler::formatUIKS(newValue));
-                // Apply immediately to radio for real-time feedback
-                state_.keyingSpeed = newValue;
-                snprintf(cmdBuf, sizeof(cmdBuf), "KS%03d;", newValue);
-                dispatchMessage(*panelHandler_, cmdBuf);
-                break;
-            case UIControl::CwCarrierLevel:
-                sendUICommand(UICommandHandler::formatUICG(newValue));
-                // Apply immediately to radio for real-time feedback
-                state_.carrierLevel = newValue;
-                snprintf(cmdBuf, sizeof(cmdBuf), "CG%03d;", newValue);
-                dispatchMessage(*panelHandler_, cmdBuf);
-                break;
-            default:
-                break;
-            }
-        }
-
-        return static_cast<int>(newValue);
-    }
-
-    void RadioManager::sendUICommand(std::string_view command) const
-    {
-        if (displaySerial_)
-        {
-            ESP_LOGD(TAG, "Sending UI command to display: %.*s", static_cast<int>(command.size()), command.data());
-            displaySerial_->sendMessage(command);
-        }
-    }
-
-    void RadioManager::checkUITimeout()
-    {
-        auto &ui = state_.uiState;
-
-        if (!ui.isActive())
-        {
-            return;
-        }
-
-        const uint64_t now = esp_timer_get_time();
-        if (ui.isTimedOut(now))
-        {
-            ESP_LOGI(TAG, "UI mode timed out - dismissing without applying");
-            exitUIMode(false); // Dismiss without applying
-        }
     }
 
 } // namespace radio

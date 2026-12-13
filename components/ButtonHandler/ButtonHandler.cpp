@@ -5,7 +5,6 @@
 #include <cstdlib>
 #include <utility>
 
-#include "ISerialChannel.h"
 #include "MacroStorage.h"
 #include "RadioMacroManager.h"
 #include "RadioManager.h"
@@ -30,32 +29,32 @@ struct ButtonHandler::KeyEvent
 // ARCI-SMT PCB; an "alt" row is a second key code wired to the same function.
 constexpr std::array<ButtonHandler::KeyBinding, ButtonHandler::kPanelKeyCount> ButtonHandler::kPanelKeys{{
     // Left PCB
-    {MatrixKey::KEY_0x01, &ButtonHandler::handleMoxButton, Trigger::LongWhileHeld, Gate::Mox},               // SEND/MOX
-    {MatrixKey::KEY_0x02, &ButtonHandler::handleVoxButton, Trigger::LongWhileHeld, Gate::Panel},             // VOX
-    {MatrixKey::KEY_0x03, &ButtonHandler::handleAntennaTunerButton, Trigger::LongWhileHeld, Gate::Panel},    // TUNE
-    {MatrixKey::KEY_0x04, &ButtonHandler::handlePreampButton, Trigger::KeyUp, Gate::Panel},                  // PRE
-    {MatrixKey::KEY_0x05, &ButtonHandler::handlePowerOutputButton, Trigger::LongWhileHeld, Gate::Panel},     // PWR
-    {MatrixKey::KEY_0x06, &ButtonHandler::handleAntennaTunerButton, Trigger::LongWhileHeld, Gate::Panel},    // TUNE alt
-    {MatrixKey::KEY_0x07, &ButtonHandler::handleTransverterButton, Trigger::KeyUp, Gate::Panel},             // XVTR
-    {MatrixKey::KEY_0x08, &ButtonHandler::handleSpeechProcessorButton, Trigger::LongWhileHeld, Gate::Panel}, // PROC
-    {MatrixKey::KEY_0x09, &ButtonHandler::handleRfAttenuatorButton, Trigger::KeyUp, Gate::Panel},            // ATT
-    {MatrixKey::KEY_0x0C, &ButtonHandler::handlePowerButton, Trigger::LongAtRelease, Gate::None},            // POWER
-    {MatrixKey::KEY_0x0D, &ButtonHandler::handleTransverterButton, Trigger::KeyUp, Gate::Panel},             // XVTR alt
-    {MatrixKey::KEY_0x0E, &ButtonHandler::handleSpeechProcessorButton, Trigger::LongWhileHeld, Gate::Panel}, // PROC alt
-    {MatrixKey::KEY_0x0F, &ButtonHandler::handleRfAttenuatorButton, Trigger::KeyUp, Gate::Panel},            // ATT alt
+    {MatrixKey::KEY_0x01, &ButtonHandler::handleMoxButton, Trigger::LongWhileHeld, Gate::Mox, Scope::Dispatch},               // SEND/MOX
+    {MatrixKey::KEY_0x02, &ButtonHandler::handleVoxButton, Trigger::LongWhileHeld, Gate::Panel, Scope::Dispatch},             // VOX
+    {MatrixKey::KEY_0x03, &ButtonHandler::handleAntennaTunerButton, Trigger::LongWhileHeld, Gate::Panel, Scope::Dispatch},    // TUNE
+    {MatrixKey::KEY_0x04, &ButtonHandler::handlePreampButton, Trigger::KeyUp, Gate::Panel, Scope::Dispatch},                  // PRE
+    {MatrixKey::KEY_0x05, &ButtonHandler::handlePowerOutputButton, Trigger::LongWhileHeld, Gate::Panel, Scope::Dispatch},     // PWR
+    {MatrixKey::KEY_0x06, &ButtonHandler::handleAntennaTunerButton, Trigger::LongWhileHeld, Gate::Panel, Scope::Dispatch},    // TUNE alt
+    {MatrixKey::KEY_0x07, &ButtonHandler::handleTransverterButton, Trigger::KeyUp, Gate::Panel, Scope::Unlocked},             // XVTR
+    {MatrixKey::KEY_0x08, &ButtonHandler::handleSpeechProcessorButton, Trigger::LongWhileHeld, Gate::Panel, Scope::Dispatch}, // PROC
+    {MatrixKey::KEY_0x09, &ButtonHandler::handleRfAttenuatorButton, Trigger::KeyUp, Gate::Panel, Scope::Dispatch},            // ATT
+    {MatrixKey::KEY_0x0C, &ButtonHandler::handlePowerButton, Trigger::LongAtRelease, Gate::None, Scope::Dispatch},            // POWER
+    {MatrixKey::KEY_0x0D, &ButtonHandler::handleTransverterButton, Trigger::KeyUp, Gate::Panel, Scope::Unlocked},             // XVTR alt
+    {MatrixKey::KEY_0x0E, &ButtonHandler::handleSpeechProcessorButton, Trigger::LongWhileHeld, Gate::Panel, Scope::Dispatch}, // PROC alt
+    {MatrixKey::KEY_0x0F, &ButtonHandler::handleRfAttenuatorButton, Trigger::KeyUp, Gate::Panel, Scope::Dispatch},            // ATT alt
     // Right PCB
-    {MatrixKey::KEY_0x1A, &ButtonHandler::handleNotchButton, Trigger::LongWhileHeld, Gate::Panel},           // NTCH
-    {MatrixKey::KEY_0x1B, &ButtonHandler::handleBandUpButton, Trigger::LongWhileHeld, Gate::Panel},          // BND+
-    {MatrixKey::KEY_0x1C, &ButtonHandler::handleBandDownButton, Trigger::LongWhileHeld, Gate::Panel},        // BND-
-    {MatrixKey::KEY_0x1D, &ButtonHandler::handleClearButton, Trigger::KeyUp, Gate::Panel},                   // CLR
-    {MatrixKey::KEY_0x24, &ButtonHandler::handleNoiseReductionButton, Trigger::LongWhileHeld, Gate::Panel},  // NR
-    {MatrixKey::KEY_0x25, &ButtonHandler::handleRitButton, Trigger::LongWhileHeld, Gate::Panel},             // RIT
-    {MatrixKey::KEY_0x26, &ButtonHandler::handleVfoButton, Trigger::LongWhileHeld, Gate::Panel},             // A/B
-    {MatrixKey::KEY_0x27, &ButtonHandler::handleModeButton, Trigger::LongWhileHeld, Gate::Panel},            // MODE
-    {MatrixKey::KEY_0x2E, &ButtonHandler::handleNoiseBlankerButton, Trigger::LongWhileHeld, Gate::Panel},    // NB
-    {MatrixKey::KEY_0x2F, &ButtonHandler::handleXitButton, Trigger::LongWhileHeld, Gate::Panel},             // XIT
-    {MatrixKey::KEY_0x30, &ButtonHandler::handleSplitButton, Trigger::KeyDown, Gate::Panel},                 // SPLIT
-    {MatrixKey::KEY_0x31, &ButtonHandler::handleLockButton, Trigger::LongWhileHeld, Gate::Panel},            // ENT/LOCK
+    {MatrixKey::KEY_0x1A, &ButtonHandler::handleNotchButton, Trigger::LongWhileHeld, Gate::Panel, Scope::Dispatch},           // NTCH
+    {MatrixKey::KEY_0x1B, &ButtonHandler::handleBandUpButton, Trigger::LongWhileHeld, Gate::Panel, Scope::Dispatch},          // BND+
+    {MatrixKey::KEY_0x1C, &ButtonHandler::handleBandDownButton, Trigger::LongWhileHeld, Gate::Panel, Scope::Dispatch},        // BND-
+    {MatrixKey::KEY_0x1D, &ButtonHandler::handleClearButton, Trigger::KeyUp, Gate::Panel, Scope::Dispatch},                   // CLR
+    {MatrixKey::KEY_0x24, &ButtonHandler::handleNoiseReductionButton, Trigger::LongWhileHeld, Gate::Panel, Scope::Dispatch},  // NR
+    {MatrixKey::KEY_0x25, &ButtonHandler::handleRitButton, Trigger::LongWhileHeld, Gate::Panel, Scope::Dispatch},             // RIT
+    {MatrixKey::KEY_0x26, &ButtonHandler::handleVfoButton, Trigger::LongWhileHeld, Gate::Panel, Scope::Dispatch},             // A/B
+    {MatrixKey::KEY_0x27, &ButtonHandler::handleModeButton, Trigger::LongWhileHeld, Gate::Panel, Scope::Dispatch},            // MODE
+    {MatrixKey::KEY_0x2E, &ButtonHandler::handleNoiseBlankerButton, Trigger::LongWhileHeld, Gate::Panel, Scope::Dispatch},    // NB
+    {MatrixKey::KEY_0x2F, &ButtonHandler::handleXitButton, Trigger::LongWhileHeld, Gate::Panel, Scope::Dispatch},             // XIT
+    {MatrixKey::KEY_0x30, &ButtonHandler::handleSplitButton, Trigger::KeyDown, Gate::Panel, Scope::Dispatch},                 // SPLIT
+    {MatrixKey::KEY_0x31, &ButtonHandler::handleLockButton, Trigger::LongWhileHeld, Gate::Panel, Scope::Dispatch},            // ENT/LOCK
 }};
 
 namespace
@@ -127,7 +126,8 @@ constexpr bool aliasesAgree(const Table &table)
         for (size_t j = i + 1; j < table.size(); ++j)
         {
             if (table[i].handler == table[j].handler &&
-                (table[i].trigger != table[j].trigger || table[i].gate != table[j].gate))
+                (table[i].trigger != table[j].trigger || table[i].gate != table[j].gate ||
+                 table[i].scope != table[j].scope))
             {
                 return false;
             }
@@ -242,7 +242,7 @@ ButtonHandler::ButtonHandler(RadioManager *radioManager, radio::RadioMacroManage
 {
     static_assert(keysAreUnique(kPanelKeys), "kPanelKeys: a key code is bound twice");
     static_assert(aliasesAgree(kPanelKeys), "kPanelKeys: every row needs a handler; key codes bound to one "
-                                            "handler must share trigger and gate");
+                                            "handler must share trigger, gate and scope");
     static_assert(kFunctionKeys.size() == kFunctionKeyCount);
 
     // Create synchronization semaphore for clean task shutdown
@@ -534,7 +534,7 @@ void ButtonHandler::applyPanelKeyEvent(const MatrixKey key, const bool keyUp, co
     {
         return;
     }
-    (this->*binding.handler)(button);
+    runBinding(binding, button);
 }
 
 void ButtonHandler::pollHeldButtons(const int64_t nowMs)
@@ -558,9 +558,22 @@ void ButtonHandler::pollHeldButtons(const int64_t nowMs)
         }
         if (binding.trigger == Trigger::LongWhileHeld)
         {
-            (this->*binding.handler)(button);
+            runBinding(binding, button);
         }
     }
+}
+
+void ButtonHandler::runBinding(const KeyBinding &binding, MatrixButton &button)
+{
+    if (binding.scope == Scope::Unlocked)
+    {
+        (this->*binding.handler)(button);
+        return;
+    }
+    // On a lock timeout (logged) the handler still runs: a MOX release must still try
+    // to send RX;, and each dispatch inside takes the lock on its own.
+    const auto dispatchScope = m_radioManager.lockDispatch();
+    (this->*binding.handler)(button);
 }
 
 bool ButtonHandler::isPanelInputAllowed(const MatrixKey key) const
@@ -605,16 +618,9 @@ void ButtonHandler::handlePowerButton(MatrixButton &button)
 
     if (button.wasShortPressed())
     {
-        // Interface is ON - toggle display backlight
-        ISerialChannel *displaySerial = m_radioManager.getDisplaySerial();
-        if (!displaySerial)
-        {
-            ESP_LOGW(TAG, "Display serial not available - cannot control backlight");
-            return;
-        }
-
+        // Interface is ON - toggle display backlight (dropped while the display has UIDE0)
         m_displayBacklightOn = !m_displayBacklightOn;
-        displaySerial->sendMessage(m_displayBacklightOn ? "UIBL255;" : "UIBL000;");
+        m_radioManager.sendToDisplay(m_displayBacklightOn ? "UIBL255;" : "UIBL000;");
         ESP_LOGI(TAG, "Power button short press - display backlight %s", m_displayBacklightOn ? "ON" : "OFF");
     }
 }
@@ -629,7 +635,6 @@ void ButtonHandler::handlePowerButton(MatrixButton &button)
 void ButtonHandler::handleMoxButton(MatrixButton &button)
 {
     const bool allowed = isPanelInputAllowed(MatrixKey::KEY_0x01);
-    auto &state = m_radioManager.getState();
 
     // isPressed(): a long press first seen at release (buttonTask was busy for the
     // whole hold) must not key a tune pulse after the key is already up.
@@ -650,20 +655,12 @@ void ButtonHandler::handleMoxButton(MatrixButton &button)
     if (button.wasShortReleased())
     {
         // Toggle from the live TX state, not a private latch: the radio can leave TX
-        // behind our back (TX watchdog, CAT RX;) or enter it (CAT TX). isTx is read
-        // outside the dispatch lock: RadioManager has no locked TX toggle target.
-        const bool transmitting = state.isTx.load();
-        const bool panelOwnsTx = state.getTxOwner() == static_cast<int>(radio::CommandSource::Panel);
-        if (transmitting && (allowed || panelOwnsTx))
-        {
-            ESP_LOGI(TAG, "MOX short press - transmitting, sending RX;");
-            sendPanelCommand("RX;");
-        }
-        else if (!transmitting && allowed)
-        {
-            ESP_LOGI(TAG, "MOX short press - sending TX0;");
-            sendPanelCommand("TX0;");
-        }
+        // behind our back (TX watchdog, CAT RX;) or enter it (CAT TX). The TX state and
+        // owner are read under the dispatch lock (R15). A locked panel (or interface
+        // off) may only end a TX the panel started.
+        ESP_LOGI(TAG, "MOX short press");
+        m_radioManager.dispatchToggle(m_radioManager.getPanelCATHandler(), radio::ToggleTarget::Transmit,
+                                      allowed ? radio::TogglePermission::Full : radio::TogglePermission::EndOwnOnly);
     }
 
     if (!allowed)

@@ -43,6 +43,8 @@ USB, TCP network, Display UART2, and Radio serial (routing based on source)
   - **BandTunerPolicy** (`BandTunerPolicy.{h,cpp}`) — band from VFO A, per-band ATU IN/THRU policy. A policy change only requests a save; NvsManager's `nvs_save` worker commits it (never on radio_task or under the dispatch lock).
   - **TxSafetyMonitor** (`TxSafetyMonitor.{h,cpp}`) — `tx_timeout` task (TX timeout recovery with urgent RX, stuck-tuning backstop, IF polling while transmitting) and the optional manual keepalive task.
   - **QueryOriginRouter** (`QueryOriginRouter.{h,cpp}`) — lock-free prefix→origin table behind `noteQueryOrigin`/`routeMatchedAnswerWithSource`.
+  - **DisplaySink** (`DisplaySink.{h,cpp}`) — the one path to the display UART; honours `UIDE0` (R9). See section 12.
+  - **PanelUiController** (`PanelUiController.{h,cpp}`) — owns `UIState` (value popups) and the panel gain/filter/IF-shift adjustments; every method runs under the dispatch lock (R6).
 - **TcpCatBridge**: `components/TcpCatBridge/TcpCatBridge.{h,cpp}` — TCP server for network-based CAT control, routes to dedicated CATHandler instances
 - **RadioMacroManager**: `components/RadioMacroManager/RadioMacroManager.{h,cpp}` — Unified macro execution (semantic + user-defined)
 - **CatParser**: `components/RadioCore/CatParser.{h,cpp}` — One parser for all sources
@@ -322,7 +324,7 @@ Non‑goals: Generalizing everything prematurely. Avoid over‑abstracting trans
 **Purpose**: External display support via dedicated UART2 interface that presents a complete virtual TS-590SG.
 
 **Architecture**:
-- **Display CAT Handler**: Dedicated `CATHandler` instance for UART2 with `CommandSource::Local`
+- **Display CAT Handler**: Dedicated `CATHandler` instance for UART2 with `CommandSource::Display`
 - **Same Command Pipeline**: Display uses identical processing as USB - CommandDispatcher → Handlers → RadioManager
 - **Bidirectional Communication**: Display can both query and control the radio through CAT commands
 - **Cache Integration**: Display queries leverage the TTL-based cache system for fast responses
@@ -344,17 +346,39 @@ Display UART2 → displayCatHandler → CommandDispatcher → Handlers
 - **State Validation**: SET commands could skip radio if state unchanged (future enhancement)
 - **Smart Filtering**: IF/FA/FB updates suppressed during encoder tuning (150ms debounce)
 
+**Display writes (DisplaySink, R9)**: every frame to UART2 goes through RadioManager's
+`DisplaySink`:
+- radio answers forwarded by `radio_task` (`sendToDisplay`), SET mirroring
+  (`CommandDispatcher`, `BaseCommandHandler`), answers to display queries (the display
+  `CATHandler` replies through `displayChannel()`, the sink as an `ISerialChannel`);
+- UI popups (`PanelUiController`), `UICommandHandler` replies, UIBL (power state, POWER
+  key), UIPS wake/query, the boot UIPS;/UIPT; queries, the transverter FA/FB refresh,
+  EncoderHandler's offset FA/FB, the TX watchdog's RX;.
+
+While the display has sent `UIDE0` every one of them is dropped. Only the UIDE answer
+(`sendDisplayCommsReply`) passes, so the display can read the state back and send
+`UIDE1`. A frame that does not reach the display (UIDE0 or a UART error) rolls back its
+display dedup slot.
+
+**Panel UI and the dispatch lock (R6)**: `UIState` (the value popup) is owned by
+`PanelUiController` and guarded by the dispatch lock. Panel key handlers (ButtonHandler
+`Scope::Dispatch` rows), multi-encoder callbacks and every `PanelUiController` method hold
+`RadioManager::lockDispatch()` across their state reads and dispatches; display UIxx frames
+change `UIState` inside a dispatch. The transverter key is `Scope::Unlocked`: its macro
+waits for radio answers, which `radio_task` processes under the lock. The MOX short press
+is `ToggleTarget::Transmit`, decided under the lock (R15).
+
 **Configuration**:
 ```cpp
 // main.cpp setup
 displayCatHandler = std::make_unique<radio::CATHandler>(
-    radioManager.getCommandDispatcher(),  // Shared dispatcher  
+    radioManager.getCommandDispatcher(),  // Shared dispatcher
     radioManager,                         // Shared state
-    radioSerial,                         // Same radio UART
-    displaySerial,                       // Display UART2 for responses
-    radio::CommandSource::Local);       // Treated as local source
-    
-radioManager.setDisplaySerial(&displaySerial); // Enable SET command mirroring
+    pacedRadioSerial,                     // Paced radio TX
+    radioManager.displayChannel(),        // Replies through the display sink (UIDE0 gate)
+    radio::CommandSource::Display);
+
+radioManager.setDisplaySerial(&displaySerial); // The UART behind the display sink
 ```
 
 **Benefits**:

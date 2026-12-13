@@ -12,6 +12,8 @@ RadioCore contains the core radio control logic:
 - **BandTunerPolicy** - Current band and the per-band ATU IN/THRU policy
 - **TxSafetyMonitor** - TX timeout recovery, stuck-tuning backstop, IF polling while transmitting
 - **QueryOriginRouter** - Routes a radio answer to the interface that sent the query
+- **DisplaySink** - The one path to the display UART; honours UIDE0
+- **PanelUiController** - Value popups (UIState) and panel gain/filter/IF-shift adjustments
 - **CATHandler** - Parses CAT frames and routes to CommandDispatcher
 - **CommandDispatcher** - Routes commands to appropriate handlers based on prefix
 - **ForwardingPolicy** - Determines which responses to forward to which interfaces
@@ -88,6 +90,19 @@ Pure decision logic is in small lock-free classes that unit tests call directly.
 - **QueryOriginRouter.** One slot per 2-char prefix with the source, exact prefix
   and a pending count; a burst of same-prefix queries from one source gets one answer
   each. RadioManager sends the matched answer (`routeMatchedAnswerWithSource`).
+- **DisplaySink.** An `ISerialChannel` in front of the display UART. Every display write
+  uses it: `sendToDisplay`, `sendToSource(Display)`, and the display `CATHandler`, which
+  replies through `displayChannel()`. **R9.** While `UIDE0` is in force every frame is
+  dropped; only the UIDE answer (`sendDisplayCommsReply`) passes. A frame that does not
+  arrive rolls back its display dedup slot. Also the UIPS wake/query policy
+  (`signalUserActivity`).
+- **PanelUiController.** Owns `UIState`: `enter`/`exit`/`adjust`/`checkTimeout`, plus
+  AF/RF gain, FW, IS, SH and SL from the panel. **R6.** Each method holds
+  `lockDispatch()` (the recursive dispatch lock) across its reads and dispatches, so a
+  detent cannot mix one popup's value with another's range and a CAT set cannot land
+  between read and dispatch. ButtonHandler and MultiEncoderHandler hold the same lock
+  around a whole key handler or detent. **R15.** `ToggleTarget::Transmit` decides the
+  MOX short press (`transmitToggleFrame`) under the lock.
 
 ## Key Features
 

@@ -993,9 +993,9 @@ namespace radio
 
         if (isQuery(cmd))
         {
+            // The one display write that passes UIDE0: the display reads the state back.
             const bool enabled = state.displayCommunicationEnabled.load(std::memory_order_relaxed);
-            const std::string response = formatUIDE(enabled);
-            sendToDisplayOnly(response, rm);
+            rm.sendDisplayCommsReply(formatUIDE(enabled));
             ESP_LOGD(TAG, "UIDE query: display communication is %s", enabled ? "enabled" : "disabled");
             return true;
         }
@@ -1023,9 +1023,8 @@ namespace radio
                 ESP_LOGD(TAG, "UIDE: display communication already %s (no change)", newValue ? "enabled" : "disabled");
             }
 
-            // Send confirmation to display (this always goes through even if disabled)
-            const std::string response = formatUIDE(newValue);
-            sendToDisplayOnly(response, rm);
+            // Confirmation to the display; passes UIDE0 (RadioManager::sendDisplayCommsReply).
+            rm.sendDisplayCommsReply(formatUIDE(newValue));
 
             return true;
         }
@@ -1221,10 +1220,7 @@ namespace radio
 
     void UICommandHandler::sendToDisplayOnly(const std::string &cmd, RadioManager &rm)
     {
-        if (auto *disp = rm.getDisplaySerial(); disp)
-        {
-            disp->sendMessage(cmd);
-        }
+        rm.sendToDisplay(cmd);
     }
 
     bool UICommandHandler::isValidPowerValue(const int value)

@@ -223,6 +223,11 @@ namespace radio
     /**
      * @brief UI state for panel-display overlay interactions
      * Tracks when a UI adjustment mode is active (e.g., power slider)
+     *
+     * Owner: radio::PanelUiController. Lock: the dispatch lock (RadioManager::lockDispatch).
+     * Every write, and every read that feeds a dispatch, runs under it; UICommandHandler
+     * writes it as a dispatch handler, which already holds the lock. The fields are atomic
+     * only so isActive() can be read without the lock as a routing hint.
      */
     struct UIState
     {

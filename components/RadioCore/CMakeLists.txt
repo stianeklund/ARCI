@@ -10,6 +10,8 @@ idf_component_register(
         "TxSafetyMonitor.cpp"
         "QueryOriginRouter.cpp"
         "BandTunerPolicy.cpp"
+        "DisplaySink.cpp"
+        "PanelUiController.cpp"
     INCLUDE_DIRS 
         "include"
     REQUIRES

@@ -402,10 +402,8 @@ namespace radio {
                         const bool isPanelFreqCmd = (command.source == CommandSource::Panel) &&
                                                     (command.command == "FA" || command.command == "FB");
                         if (!isPanelFreqCmd) {
-                            if (auto* disp = radioManager.getDisplaySerial(); disp && disp != &usbSerial) {
-                                ESP_LOGV(CommandDispatcher::TAG, "Mirroring SET to display: %s", command.originalMessage.c_str());
-                                disp->sendMessage(command.originalMessage);
-                            }
+                            ESP_LOGV(CommandDispatcher::TAG, "Mirroring SET to display: %s", command.originalMessage.c_str());
+                            radioManager.sendToDisplay(command.originalMessage);
                         }
                     }
 
@@ -449,10 +447,8 @@ namespace radio {
                         const bool isPanelFreqCmd = (command.source == CommandSource::Panel) &&
                                                     (command.command == "FA" || command.command == "FB");
                         if (!isPanelFreqCmd) {
-                            if (auto* disp = radioManager.getDisplaySerial(); disp && disp != &usbSerial) {
-                                ESP_LOGV(CommandDispatcher::TAG, "Mirroring SET to display: %s", command.originalMessage.c_str());
-                                disp->sendMessage(command.originalMessage);
-                            }
+                            ESP_LOGV(CommandDispatcher::TAG, "Mirroring SET to display: %s", command.originalMessage.c_str());
+                            radioManager.sendToDisplay(command.originalMessage);
                         }
                     }
 

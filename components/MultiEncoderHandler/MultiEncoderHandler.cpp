@@ -314,6 +314,10 @@ void MultiEncoderHandler::configureDefaultCallbacks() {
         // Signal user activity to wake display (debounced UIPS1)
         m_radioManager->signalUserActivity();
 
+        // R6: one detent is one critical section. The cached values read below (gain,
+        // IF shift, mode, the UI popup) and the frames dispatched from them cannot be
+        // split by a CAT set or by a button/display change to the popup.
+        const auto dispatchScope = m_radioManager->lockDispatch();
         auto &state = m_radioManager->getState();
 
         switch (encoderId) {
@@ -446,6 +450,8 @@ void MultiEncoderHandler::configureDefaultCallbacks() {
         // Signal user activity to wake display (debounced UIPS1)
         m_radioManager->signalUserActivity();
 
+        // R6: the switch action and the state it reads are one critical section.
+        const auto dispatchScope = m_radioManager->lockDispatch();
         auto &state = m_radioManager->getState();
 
         switch (encoderId) {
