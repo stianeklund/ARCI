@@ -9,15 +9,14 @@
 #include <cstdlib>
 #include <cstring>
 
-Diagnostics::Diagnostics(radio::RadioManager& radioManager)
-    : m_radioManager(radioManager), m_taskHandle(nullptr) {}
+Diagnostics::Diagnostics(radio::RadioManager &radioManager) : m_radioManager(radioManager), m_taskHandle(nullptr) {}
 
-void Diagnostics::setTaskHandles(TaskHandle_t usbTask, TaskHandle_t usb2Task,
-                                TaskHandle_t radioTask, TaskHandle_t displayTask,
-                                TaskHandle_t mainTask) {
+void Diagnostics::setTaskHandles(TaskHandle_t usbTask, TaskHandle_t usb2Task, TaskHandle_t radioTask,
+                                 TaskHandle_t displayTask, TaskHandle_t mainTask)
+{
     m_monitoredTasks.clear();
     m_monitoredTasks.reserve(5);
-    
+
     // Stack sizes must match the xTaskCreate() calls in main.cpp, otherwise
     // stackUsedBytes = stackSize - highWaterMark underflows (UBaseType_t is unsigned).
     if (usbTask) {
@@ -37,18 +36,18 @@ void Diagnostics::setTaskHandles(TaskHandle_t usbTask, TaskHandle_t usb2Task,
     }
 }
 
-void Diagnostics::printMemoryStatus() const {
+void Diagnostics::printMemoryStatus() const
+{
     // Internal SRAM monitoring
     const size_t internalFree = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
     const size_t internalLargest = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL);
     const size_t internalTotal = heap_caps_get_total_size(MALLOC_CAP_INTERNAL);
     const size_t internalUsed = internalTotal - internalFree;
     const float internalUsedPercent = internalTotal > 0 ? (float(internalUsed) / float(internalTotal)) * 100.0f : 0.0f;
-    
-    ESP_LOGD(TAG, "Memory: SRAM free=%zu/%zu largest=%zu min=%lu used=%.1f%%",
-             internalFree, internalTotal, internalLargest,
-             static_cast<unsigned long>(esp_get_minimum_free_heap_size()), internalUsedPercent);
-    
+
+    ESP_LOGD(TAG, "Memory: SRAM free=%zu/%zu largest=%zu min=%lu used=%.1f%%", internalFree, internalTotal,
+             internalLargest, static_cast<unsigned long>(esp_get_minimum_free_heap_size()), internalUsedPercent);
+
     // SPIRAM monitoring (if available)
     const size_t spiramFree = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
     if (spiramFree > 0) {
@@ -56,38 +55,34 @@ void Diagnostics::printMemoryStatus() const {
         const size_t spiramTotal = heap_caps_get_total_size(MALLOC_CAP_SPIRAM);
         const size_t spiramUsed = spiramTotal - spiramFree;
         const float spiramUsedPercent = spiramTotal > 0 ? (float(spiramUsed) / float(spiramTotal)) * 100.0f : 0.0f;
-        
-        ESP_LOGD(TAG, "Memory: SPIRAM free=%zu/%zu largest=%zu used=%.1f%%",
-                 spiramFree, spiramTotal, spiramLargest, spiramUsedPercent);
+
+        ESP_LOGD(TAG, "Memory: SPIRAM free=%zu/%zu largest=%zu used=%.1f%%", spiramFree, spiramTotal, spiramLargest,
+                 spiramUsedPercent);
     }
 }
 
-void Diagnostics::printStackStatus() const {
+void Diagnostics::printStackStatus() const
+{
     if (m_monitoredTasks.empty()) {
         ESP_LOGW(TAG, "No tasks configured for stack monitoring");
         return;
     }
-    
+
     ESP_LOGV(TAG, "Task stacks: name used/total usage free");
-    for (const auto& taskInfo : m_monitoredTasks) {
+    for (const auto &taskInfo : m_monitoredTasks) {
         if (taskInfo.handle) {
             // Get stack high water mark (in words, so multiply by 4 for bytes on 32-bit system)
             const UBaseType_t stackRemaining = uxTaskGetStackHighWaterMark(taskInfo.handle);
             const UBaseType_t stackRemainingBytes = stackRemaining * sizeof(StackType_t);
             const UBaseType_t stackUsedBytes = taskInfo.stackSize - stackRemainingBytes;
             const float stackUsagePercent = (float(stackUsedBytes) / float(taskInfo.stackSize)) * 100.0f;
-            
-            ESP_LOGV(TAG, "Task stack: %s %lu/%lu used=%.1f%% free=%lu",
-                     taskInfo.name, 
-                     stackUsedBytes,
-                     taskInfo.stackSize,
-                     stackUsagePercent,
-                     stackRemainingBytes);
-            
+
+            ESP_LOGV(TAG, "Task stack: %s %lu/%lu used=%.1f%% free=%lu", taskInfo.name, stackUsedBytes,
+                     taskInfo.stackSize, stackUsagePercent, stackRemainingBytes);
+
             // Warn about high stack usage
             if (stackUsagePercent > 80.0f) {
-                ESP_LOGW(TAG, "HIGH STACK USAGE for task [%s]: %.1f%% used", 
-                         taskInfo.name, stackUsagePercent);
+                ESP_LOGW(TAG, "HIGH STACK USAGE for task [%s]: %.1f%% used", taskInfo.name, stackUsagePercent);
             }
         } else {
             ESP_LOGW(TAG, "Task [%s]: Handle is null", taskInfo.name);
@@ -95,13 +90,14 @@ void Diagnostics::printStackStatus() const {
     }
 }
 
-void Diagnostics::printCpuStatus() {
+void Diagnostics::printCpuStatus()
+{
     // Collect per-task runtime data via the STRUCT API (uxTaskGetSystemState),
     // which returns a TaskStatus_t[] plus a total-runtime out-param. No text
     // table, no strtok/sscanf parsing, and no dependence on FreeRTOS column layout.
     const UBaseType_t taskCount = uxTaskGetNumberOfTasks();
-    auto taskStatusArray = static_cast<TaskStatus_t*>(
-        heap_caps_malloc(taskCount * sizeof(TaskStatus_t), MALLOC_CAP_8BIT));
+    auto taskStatusArray =
+        static_cast<TaskStatus_t *>(heap_caps_malloc(taskCount * sizeof(TaskStatus_t), MALLOC_CAP_8BIT));
     if (!taskStatusArray) {
         ESP_LOGE(TAG, "Failed to allocate buffer for CPU monitoring");
         return;
@@ -113,7 +109,7 @@ void Diagnostics::printCpuStatus() {
     // Extract idle-task runtimes directly from the struct array
     uint32_t idle0Runtime = 0, idle1Runtime = 0;
     for (UBaseType_t i = 0; i < actualTaskCount; i++) {
-        const char* taskName = taskStatusArray[i].pcTaskName;
+        const char *taskName = taskStatusArray[i].pcTaskName;
         if (strcmp(taskName, "IDLE0") == 0) {
             idle0Runtime = taskStatusArray[i].ulRunTimeCounter;
         } else if (strcmp(taskName, "IDLE1") == 0) {
@@ -134,39 +130,42 @@ void Diagnostics::printCpuStatus() {
         const float perCoreDelta = static_cast<float>(deltaTotal) / CONFIG_FREERTOS_NUMBER_OF_CORES;
 
         auto clampPercent = [](float p) { return p < 0.0f ? 0.0f : (p > 100.0f ? 100.0f : p); };
-        const float idle0Percent = clampPercent(perCoreDelta > 0.0f ? static_cast<float>(deltaIdle0) / perCoreDelta * 100.0f : 0.0f);
-        const float idle1Percent = clampPercent(perCoreDelta > 0.0f ? static_cast<float>(deltaIdle1) / perCoreDelta * 100.0f : 0.0f);
+        const float idle0Percent =
+            clampPercent(perCoreDelta > 0.0f ? static_cast<float>(deltaIdle0) / perCoreDelta * 100.0f : 0.0f);
+        const float idle1Percent =
+            clampPercent(perCoreDelta > 0.0f ? static_cast<float>(deltaIdle1) / perCoreDelta * 100.0f : 0.0f);
 
         const float core0Usage = 100.0f - idle0Percent;
         const float core1Usage = 100.0f - idle1Percent;
 
-        ESP_LOGD(TAG, "CPU: C0=%.1f%% C1=%.1f%% total=%.1f%% idle(C0=%.1f%% C1=%.1f%%)",
-                 core0Usage, core1Usage, (core0Usage + core1Usage) / 2.0f,
-                 idle0Percent, idle1Percent);
+        ESP_LOGD(TAG, "CPU: C0=%.1f%% C1=%.1f%% total=%.1f%% idle(C0=%.1f%% C1=%.1f%%)", core0Usage, core1Usage,
+                 (core0Usage + core1Usage) / 2.0f, idle0Percent, idle1Percent);
 
         // Print top active tasks
         ESP_LOGV(TAG, "CPU tasks: name core cpu priority stackFree");
 
         for (UBaseType_t i = 0; i < actualTaskCount; i++) {
-            const char* name = taskStatusArray[i].pcTaskName;
+            const char *name = taskStatusArray[i].pcTaskName;
             const uint32_t runtime = taskStatusArray[i].ulRunTimeCounter;
-            const float percentFloat = totalRuntime > 0
-                ? (static_cast<float>(runtime) * 100.0f) / static_cast<float>(totalRuntime)
-                : 0.0f;
+            const float percentFloat =
+                totalRuntime > 0 ? (static_cast<float>(runtime) * 100.0f) / static_cast<float>(totalRuntime) : 0.0f;
 
             // Skip IDLE tasks and show tasks with measurable activity
             if (strncmp(name, "IDLE", 4) != 0 && (percentFloat > 0.0f || runtime > 1000)) {
-                const char* coreStr = "?";
+                const char *coreStr = "?";
                 const BaseType_t coreAffinity = xTaskGetCoreID(taskStatusArray[i].xHandle);
-                if (coreAffinity == 0) coreStr = "0";
-                else if (coreAffinity == 1) coreStr = "1";
-                else coreStr = "B";
+                if (coreAffinity == 0)
+                    coreStr = "0";
+                else if (coreAffinity == 1)
+                    coreStr = "1";
+                else
+                    coreStr = "B";
 
                 const UBaseType_t priority = taskStatusArray[i].uxCurrentPriority;
                 const uint32_t stackFree = taskStatusArray[i].usStackHighWaterMark * sizeof(StackType_t);
 
-                ESP_LOGV(TAG, "CPU task: %-16s core=%s cpu=%.1f%% prio=%lu stackFree=%lu",
-                         name, coreStr, percentFloat, priority, stackFree);
+                ESP_LOGV(TAG, "CPU task: %-16s core=%s cpu=%.1f%% prio=%lu stackFree=%lu", name, coreStr, percentFloat,
+                         priority, stackFree);
             }
         }
     }
@@ -179,7 +178,8 @@ void Diagnostics::printCpuStatus() {
     heap_caps_free(taskStatusArray);
 }
 
-void Diagnostics::start() {
+void Diagnostics::start()
+{
     // Low priority background task. Boot-time creation failure is unrecoverable.
     if (xTaskCreate(taskWrapper, "DiagnosticsTask", 4096, this, 3, &m_taskHandle) != pdPASS) {
         ESP_LOGE(TAG, "Boot failure: DiagnosticsTask creation failed (out of heap) - aborting");
@@ -188,7 +188,8 @@ void Diagnostics::start() {
 }
 
 // ReSharper disable once CppDFAUnreachableFunctionCall
-void Diagnostics::task() {
+void Diagnostics::task()
+{
     while (true) {
         vTaskDelay(pdMS_TO_TICKS(PRINT_INTERVAL_MS));
 
@@ -202,17 +203,16 @@ void Diagnostics::task() {
         // Per-task stack high-water monitoring
         printStackStatus();
 
-        auto [totalCommandsProcessed, localCommandsProcessed, remoteCommandsProcessed] =
-            m_radioManager.getStatistics();
+        auto [totalCommandsProcessed, localCommandsProcessed, remoteCommandsProcessed] = m_radioManager.getStatistics();
         auto dispatcherStats = m_radioManager.getCommandDispatcher().getStatistics();
 
         // CAT parser statistics (summed across all per-source parsers)
         const auto sumParser = [this]() {
             radio::UnifiedCATStatistics s;
-            for (const radio::CATHandler* h : {
-                     &m_radioManager.getLocalCATHandler(), &m_radioManager.getRemoteCATHandler(),
-                     &m_radioManager.getPanelCATHandler(), &m_radioManager.getMacroCATHandler()}) {
-                const auto& p = h->getParserStatistics();
+            for (const radio::CATHandler *h :
+                 {&m_radioManager.getLocalCATHandler(), &m_radioManager.getRemoteCATHandler(),
+                  &m_radioManager.getPanelCATHandler(), &m_radioManager.getMacroCATHandler()}) {
+                const auto &p = h->getParserStatistics();
                 s.totalMessagesParsed += p.totalMessagesParsed;
                 s.setCommands += p.setCommands;
                 s.readCommands += p.readCommands;
@@ -226,12 +226,10 @@ void Diagnostics::task() {
                  "Commands: radio(total=%lu local=%lu remote=%lu) "
                  "parser(msg=%zu set=%zu read=%zu ans=%zu parseErr=%zu unknown=%zu) "
                  "dispatch(total=%lu handled=%lu unhandled=%lu handlerErr=%lu)",
-                 static_cast<unsigned long>(totalCommandsProcessed),
-                 static_cast<unsigned long>(localCommandsProcessed),
-                 static_cast<unsigned long>(remoteCommandsProcessed),
-                 sumParser.totalMessagesParsed, sumParser.setCommands, sumParser.readCommands,
-                 sumParser.answerCommands, sumParser.parseErrors, sumParser.unknownCommands,
-                 static_cast<unsigned long>(dispatcherStats.totalCommandsDispatched.load()),
+                 static_cast<unsigned long>(totalCommandsProcessed), static_cast<unsigned long>(localCommandsProcessed),
+                 static_cast<unsigned long>(remoteCommandsProcessed), sumParser.totalMessagesParsed,
+                 sumParser.setCommands, sumParser.readCommands, sumParser.answerCommands, sumParser.parseErrors,
+                 sumParser.unknownCommands, static_cast<unsigned long>(dispatcherStats.totalCommandsDispatched.load()),
                  static_cast<unsigned long>(dispatcherStats.commandsHandled.load()),
                  static_cast<unsigned long>(dispatcherStats.commandsUnhandled.load()),
                  static_cast<unsigned long>(dispatcherStats.handlerErrors.load()));
@@ -239,10 +237,12 @@ void Diagnostics::task() {
         // Error response diagnostics
         if (dispatcherStats.totalErrorResponses > 0) {
             const uint64_t currentTime = esp_timer_get_time();
-            const char* source = dispatcherStats.lastCommandSource[0] == '\0'
-                ? "unknown" : dispatcherStats.lastCommandSource;
-            const uint64_t lastErrorAgeMs = dispatcherStats.lastErrorTime > 0 && currentTime >= dispatcherStats.lastErrorTime
-                ? (currentTime - dispatcherStats.lastErrorTime) / 1000 : 0;
+            const char *source =
+                dispatcherStats.lastCommandSource[0] == '\0' ? "unknown" : dispatcherStats.lastCommandSource;
+            const uint64_t lastErrorAgeMs =
+                dispatcherStats.lastErrorTime > 0 && currentTime >= dispatcherStats.lastErrorTime
+                    ? (currentTime - dispatcherStats.lastErrorTime) / 1000
+                    : 0;
             const size_t recentErrors = dispatcherStats.recentErrorCount(currentTime);
             float lifetimeRate = 0.0f;
             if (const uint64_t runtimeMs = currentTime / 1000; runtimeMs > 0) {
@@ -252,9 +252,9 @@ void Diagnostics::task() {
             ESP_LOGD(TAG,
                      "Radio errors: total=%zu (?=%zu E=%zu O=%zu) bursts=%zu recent5s=%zu "
                      "meanInterval=%llums lifetimeRate=%.2f/min lastAge=%llums",
-                     dispatcherStats.totalErrorResponses, dispatcherStats.questionMarkErrors,
-                     dispatcherStats.eErrors, dispatcherStats.oErrors, dispatcherStats.errorBursts,
-                     recentErrors, dispatcherStats.averageErrorInterval / 1000, lifetimeRate,
+                     dispatcherStats.totalErrorResponses, dispatcherStats.questionMarkErrors, dispatcherStats.eErrors,
+                     dispatcherStats.oErrors, dispatcherStats.errorBursts, recentErrors,
+                     dispatcherStats.averageErrorInterval / 1000, lifetimeRate,
                      static_cast<unsigned long long>(lastErrorAgeMs));
 
             if (dispatcherStats.lastCommandBeforeErrorTime > 0) {
@@ -274,11 +274,13 @@ void Diagnostics::task() {
     }
 }
 
-void Diagnostics::taskWrapper(void* arg) {
-    static_cast<Diagnostics*>(arg)->task();
+void Diagnostics::taskWrapper(void *arg)
+{
+    static_cast<Diagnostics *>(arg)->task();
 }
 
-int Diagnostics::scanI2CBus(void* busHandle) {
+int Diagnostics::scanI2CBus(void *busHandle)
+{
     auto i2cBus = static_cast<i2c_master_bus_handle_t>(busHandle);
 
     ESP_LOGD(TAG, "=== I2C Bus Scan Start ===");
@@ -311,7 +313,8 @@ int Diagnostics::scanI2CBus(void* busHandle) {
     return devicesFound;
 }
 
-void Diagnostics::scanTCA9548Channels(void* busHandle, TCA9548Handler& tca9548Handler) {
+void Diagnostics::scanTCA9548Channels(void *busHandle, TCA9548Handler &tca9548Handler)
+{
     auto i2cBus = static_cast<i2c_master_bus_handle_t>(busHandle);
 
     ESP_LOGD(TAG, "=== Scanning TCA9548 Channels ===");
@@ -344,14 +347,10 @@ void Diagnostics::scanTCA9548Channels(void* busHandle, TCA9548Handler& tca9548Ha
     ESP_LOGD(TAG, "=== Channel Scan Complete ===");
 }
 
-void Diagnostics::runButtonTestMode(
-    gpio_num_t i2cSda,
-    gpio_num_t i2cScl,
-    TCA9548Handler& tca9548Handler,
-    TCA8418Handler& tca8418Handler1,
-    TCA8418Handler& tca8418Handler2,
-    uint8_t tca9548Channel1,
-    uint8_t tca9548Channel2) {
+void Diagnostics::runButtonTestMode(gpio_num_t i2cSda, gpio_num_t i2cScl, TCA9548Handler &tca9548Handler,
+                                    TCA8418Handler &tca8418Handler1, TCA8418Handler &tca8418Handler2,
+                                    uint8_t tca9548Channel1, uint8_t tca9548Channel2)
+{
 
     ESP_LOGI(TAG, "=================================================================");
     ESP_LOGI(TAG, "           BUTTON TEST MODE - KEYCODE DIAGNOSTIC                 ");
@@ -393,7 +392,9 @@ void Diagnostics::runButtonTestMode(
 
     if (!tca8418Handler1.initialize(i2c_bus_handle)) {
         ESP_LOGE(TAG, "Failed to initialize TCA8418 #1 - TEST ABORTED");
-        while (true) { vTaskDelay(pdMS_TO_TICKS(1000)); }
+        while (true) {
+            vTaskDelay(pdMS_TO_TICKS(1000));
+        }
     }
     ESP_LOGI(TAG, "TCA8418 #1 initialized successfully");
 
@@ -415,22 +416,22 @@ void Diagnostics::runButtonTestMode(
     // Lambda to log key events for TCA8418 #1
     auto logKey1 = [](TCA8418Handler::MatrixKey key, bool pressed) {
         if (pressed) {
-            ESP_LOGI("KEY_TEST_1", "TCA8418 #1: Key 0x%02X (%d) PRESSED",
-                     static_cast<uint8_t>(key), static_cast<uint8_t>(key));
+            ESP_LOGI("KEY_TEST_1", "TCA8418 #1: Key 0x%02X (%d) PRESSED", static_cast<uint8_t>(key),
+                     static_cast<uint8_t>(key));
         } else {
-            ESP_LOGD("KEY_TEST_1", "   TCA8418 #1: Key 0x%02X (%d) released",
-                     static_cast<uint8_t>(key), static_cast<uint8_t>(key));
+            ESP_LOGD("KEY_TEST_1", "   TCA8418 #1: Key 0x%02X (%d) released", static_cast<uint8_t>(key),
+                     static_cast<uint8_t>(key));
         }
     };
 
     // Lambda to log key events for TCA8418 #2
     auto logKey2 = [](TCA8418Handler::MatrixKey key, bool pressed) {
         if (pressed) {
-            ESP_LOGI("KEY_TEST_2", "TCA8418 #2: Key 0x%02X (%d) PRESSED",
-                     static_cast<uint8_t>(key), static_cast<uint8_t>(key));
+            ESP_LOGI("KEY_TEST_2", "TCA8418 #2: Key 0x%02X (%d) PRESSED", static_cast<uint8_t>(key),
+                     static_cast<uint8_t>(key));
         } else {
-            ESP_LOGD("KEY_TEST_2", "   TCA8418 #2: Key 0x%02X (%d) released",
-                     static_cast<uint8_t>(key), static_cast<uint8_t>(key));
+            ESP_LOGD("KEY_TEST_2", "   TCA8418 #2: Key 0x%02X (%d) released", static_cast<uint8_t>(key),
+                     static_cast<uint8_t>(key));
         }
     };
 

@@ -7,14 +7,14 @@
 #include <string_view>
 
 namespace storage {
-    class MacroStorage;
+class MacroStorage;
 }
 
 namespace radio {
-    // Forward declarations
-    class RadioManager;
+// Forward declarations
+class RadioManager;
 
-    /**
+/**
      * @brief Handler for user-definable macro commands (MX protocol)
      *
      * Implements the MX protocol for querying, defining, and executing
@@ -39,58 +39,47 @@ namespace radio {
      * - Pipe '|' separates commands internally (converted to ';' at execution)
      * - Standard ';' terminator throughout
      */
-    class MXCommandHandler final : public BaseCommandHandler {
-    public:
-        explicit MXCommandHandler(storage::MacroStorage &macroStorage)
-            : BaseCommandHandler({"MX"}, "User-Definable Macros"), macroStorage_(macroStorage) {}
+class MXCommandHandler final : public BaseCommandHandler {
+public:
+    explicit MXCommandHandler(storage::MacroStorage &macroStorage)
+        : BaseCommandHandler({"MX"}, "User-Definable Macros"), macroStorage_(macroStorage)
+    {}
 
-        ~MXCommandHandler() override = default;
+    ~MXCommandHandler() override = default;
 
-        bool handleCommand(const RadioCommand &command,
-                          ISerialChannel &radioSerial,
-                          ISerialChannel &usbSerial,
-                          RadioManager &radioManager) override;
+    bool handleCommand(const RadioCommand &command, ISerialChannel &radioSerial, ISerialChannel &usbSerial,
+                       RadioManager &radioManager) override;
 
-        /**
+    /**
          * @brief Parse an MXE frame strictly
          * @param raw Frame such as "MXE7;" (trailing ';' optional)
          * @return 0-based slot index (0-11), or nullopt unless the frame is
          *         "MXE" + one or two decimal digits with value 1-12
          */
-        static std::optional<uint8_t> parseExecuteSlot(std::string_view raw);
+    static std::optional<uint8_t> parseExecuteSlot(std::string_view raw);
 
-    private:
-        static constexpr const char *TAG = "MXCommandHandler";
+private:
+    static constexpr const char *TAG = "MXCommandHandler";
 
-        storage::MacroStorage &macroStorage_;
+    storage::MacroStorage &macroStorage_;
 
-        // Protocol handlers
-        bool handleMXW(const RadioCommand &command,
-                       ISerialChannel &usbSerial,
-                       RadioManager &radioManager);
+    // Protocol handlers
+    bool handleMXW(const RadioCommand &command, ISerialChannel &usbSerial, RadioManager &radioManager);
 
-        bool handleMXR(const RadioCommand &command,
-                       ISerialChannel &usbSerial,
-                       RadioManager &radioManager);
+    bool handleMXR(const RadioCommand &command, ISerialChannel &usbSerial, RadioManager &radioManager);
 
-        bool handleMXA(const RadioCommand &command,
-                       ISerialChannel &usbSerial,
-                       RadioManager &radioManager);
+    bool handleMXA(const RadioCommand &command, ISerialChannel &usbSerial, RadioManager &radioManager);
 
-        bool handleMXE(const RadioCommand &command,
-                       ISerialChannel &radioSerial,
-                       RadioManager &radioManager);
+    bool handleMXE(const RadioCommand &command, ISerialChannel &radioSerial, RadioManager &radioManager);
 
-        bool handleMXD(const RadioCommand &command,
-                       ISerialChannel &usbSerial,
-                       RadioManager &radioManager);
+    bool handleMXD(const RadioCommand &command, ISerialChannel &usbSerial, RadioManager &radioManager);
 
-        // Helper: Build MXR response for a single macro
-        // Format: MXR<ID>,<name>,<commands>;
-        std::string buildMXRResponse(uint8_t macro_id) const;
+    // Helper: Build MXR response for a single macro
+    // Format: MXR<ID>,<name>,<commands>;
+    std::string buildMXRResponse(uint8_t macro_id) const;
 
-        // Helper: Parse macro ID from command (format: 2-digit zero-padded 01-50)
-        static uint8_t parseMacroId(std::string_view param);
-    };
+    // Helper: Parse macro ID from command (format: 2-digit zero-padded 01-50)
+    static uint8_t parseMacroId(std::string_view param);
+};
 
 } // namespace radio

@@ -5,12 +5,11 @@
 #include <string_view>
 #include "RadioState.h"
 
-namespace radio
-{
-    class RadioManager;
-    class DisplaySink;
+namespace radio {
+class RadioManager;
+class DisplaySink;
 
-    /**
+/**
      * @brief Panel UI: the encoder-driven value popups (UIState) and the panel's gain,
      *        filter and IF-shift adjustments.
      *
@@ -30,70 +29,68 @@ namespace radio
      *
      * RadioManager owns it by value and forwards its public UI methods to it.
      */
-    class PanelUiController
-    {
-    public:
-        // rm: dispatch lock and panel dispatch. state: UIState and the cached values the
-        // adjustments start from. display: popup frames.
-        PanelUiController(RadioManager &rm, RadioState &state, DisplaySink &display);
+class PanelUiController {
+public:
+    // rm: dispatch lock and panel dispatch. state: UIState and the cached values the
+    // adjustments start from. display: popup frames.
+    PanelUiController(RadioManager &rm, RadioState &state, DisplaySink &display);
 
-        PanelUiController(const PanelUiController &) = delete;
-        PanelUiController &operator=(const PanelUiController &) = delete;
-        PanelUiController(PanelUiController &&) = delete;
-        PanelUiController &operator=(PanelUiController &&) = delete;
+    PanelUiController(const PanelUiController &) = delete;
+    PanelUiController &operator=(const PanelUiController &) = delete;
+    PanelUiController(PanelUiController &&) = delete;
+    PanelUiController &operator=(PanelUiController &&) = delete;
 
-        // === Popups ===
+    // === Popups ===
 
-        // Opens (or replaces) the popup for control and shows its first value.
-        // timeoutUs 0: UIState::UI_TIMEOUT_DEFAULT_US.
-        void enter(UIControl control, int initialValue, int minValue, int maxValue, int stepSize,
-                   uint64_t timeoutUs);
-        // Closes the popup; applyValue sends the value of the controls that apply on
-        // confirm (ML, AG, RG, MG). The others were applied on every detent.
-        void exit(bool applyValue);
-        // One encoder move of delta detents. Returns the new clamped value, 0 when no
-        // popup is open.
-        int adjust(int delta);
-        // Dismisses an open popup without applying once it is idle past its timeout.
-        void checkTimeout(uint64_t nowUs);
+    // Opens (or replaces) the popup for control and shows its first value.
+    // timeoutUs 0: UIState::UI_TIMEOUT_DEFAULT_US.
+    void enter(UIControl control, int initialValue, int minValue, int maxValue, int stepSize, uint64_t timeoutUs);
+    // Closes the popup; applyValue sends the value of the controls that apply on
+    // confirm (ML, AG, RG, MG). The others were applied on every detent.
+    void exit(bool applyValue);
+    // One encoder move of delta detents. Returns the new clamped value, 0 when no
+    // popup is open.
+    int adjust(int delta);
+    // Dismisses an open popup without applying once it is idle past its timeout.
+    void checkTimeout(uint64_t nowUs);
 
-        // === Panel adjustments (panel handler) ===
+    // === Panel adjustments (panel handler) ===
 
-        void setAfGain(int gain);
-        void setRfGain(int gain);
-        // CW/CW-R and FSK/FSK-R: steps the FW bandwidth table; FM: normal/narrow.
-        void setFilterWidth(int delta);
-        // CW/CW-R only: IS to valueHz (0-9999) and the IF-shift popup (2 s timeout).
-        void setIfShift(int valueHz);
-        void resetIfShift();
-        // SH/SL index (0-99) by delta. The first move only queries the radio when the
-        // value was never read (0 would be a wrong starting point).
-        void setHighCut(int delta);
-        void setLowCut(int delta);
+    void setAfGain(int gain);
+    void setRfGain(int gain);
+    // CW/CW-R and FSK/FSK-R: steps the FW bandwidth table; FM: normal/narrow.
+    void setFilterWidth(int delta);
+    // CW/CW-R only: IS to valueHz (0-9999) and the IF-shift popup (2 s timeout).
+    void setIfShift(int valueHz);
+    void resetIfShift();
+    // SH/SL index (0-99) by delta. The first move only queries the radio when the
+    // value was never read (0 would be a wrong starting point).
+    void setHighCut(int delta);
+    void setLowCut(int delta);
 
-        // === Pure helpers ===
+    // === Pure helpers ===
 
-        // current + delta * step, clamped to [minValue, maxValue].
-        static int steppedValue(int current, int delta, int step, int minValue, int maxValue);
-        // The next FW bandwidth (Hz) in the CW / FSK table, delta entries away and
-        // clamped to the table. An unknown currentHz counts as the first entry.
-        static int stepCwBandwidthHz(int currentHz, int delta);
-        static int stepFskBandwidthHz(int currentHz, int delta);
-        // The display frame that shows value in control's popup; empty for controls
-        // without one (AF/RF/MIC gain).
-        static std::string popupFrame(UIControl control, int value);
+    // current + delta * step, clamped to [minValue, maxValue].
+    static int steppedValue(int current, int delta, int step, int minValue, int maxValue);
+    // The next FW bandwidth (Hz) in the CW / FSK table, delta entries away and
+    // clamped to the table. An unknown currentHz counts as the first entry.
+    static int stepCwBandwidthHz(int currentHz, int delta);
+    static int stepFskBandwidthHz(int currentHz, int delta);
+    // The display frame that shows value in control's popup; empty for controls
+    // without one (AF/RF/MIC gain).
+    static std::string popupFrame(UIControl control, int value);
 
-    private:
-        void dispatchPanel(std::string_view frame) const;
-        void showOnDisplay(std::string_view frame) const;
-        // setHighCut / setLowCut: prefix "SH" or "SL".
-        void stepCut(const char *prefix, const std::atomic<int> &current, int delta);
+private:
+    void dispatchPanel(std::string_view frame) const;
+    void showOnDisplay(std::string_view frame) const;
+    // setHighCut / setLowCut: prefix "SH" or "SL".
+    void stepCut(const char *prefix, const std::atomic<int> &current, int delta);
 
-        RadioManager &rm_;
-        RadioState &state_;
-        DisplaySink &display_;
+    RadioManager &rm_;
+    RadioState &state_;
+    DisplaySink &display_;
 
-        static constexpr const char *TAG = "PanelUi";
-    };
+    static constexpr const char *TAG = "PanelUi";
+};
 
 } // namespace radio

@@ -8,19 +8,18 @@
 namespace radio {
 
 GainLevelCommandHandler::GainLevelCommandHandler()
-    : BaseCommandHandler({"AG", "RG", "MG", "CG", "ML", "VG"}, "Gain & Level Control Commands") {
+    : BaseCommandHandler({"AG", "RG", "MG", "CG", "ML", "VG"}, "Gain & Level Control Commands")
+{}
+
+bool GainLevelCommandHandler::canHandle(const RadioCommand &command) const
+{
+    const std::string &cmd = command.command;
+    return cmd == "AG" || cmd == "RG" || cmd == "MG" || cmd == "CG" || cmd == "ML" || cmd == "VG";
 }
 
-bool GainLevelCommandHandler::canHandle(const RadioCommand& command) const {
-    const std::string& cmd = command.command;
-    return cmd == "AG" || cmd == "RG" || cmd == "MG" || 
-           cmd == "CG" || cmd == "ML" || cmd == "VG";
-}
-
-bool GainLevelCommandHandler::handleCommand(const RadioCommand& command,
-                                          ISerialChannel& radioSerial,
-                                          ISerialChannel& usbSerial,
-                                          RadioManager& radioManager) {
+bool GainLevelCommandHandler::handleCommand(const RadioCommand &command, ISerialChannel &radioSerial,
+                                            ISerialChannel &usbSerial, RadioManager &radioManager)
+{
     ESP_LOGV(TAG, "Handling gain/level command: %s", command.command.c_str());
 
     if (command.command == "AG") {
@@ -48,50 +47,48 @@ bool GainLevelCommandHandler::handleCommand(const RadioCommand& command,
 // Existing commands from GainCommandHandler
 // =============================================================================
 
-bool GainLevelCommandHandler::handleAG(const RadioCommand& command,
-                                      ISerialChannel& radioSerial,
-                                      ISerialChannel& usbSerial,
-                                      RadioManager& radioManager) const {
-    auto& state = radioManager.getState();
-    
+bool GainLevelCommandHandler::handleAG(const RadioCommand &command, ISerialChannel &radioSerial,
+                                       ISerialChannel &usbSerial, RadioManager &radioManager) const
+{
+    auto &state = radioManager.getState();
+
     // Debug AG command patterns - log all AG commands with values
     static uint32_t agCommandCount = 0;
     static uint64_t lastAgLogTime = 0;
     const uint64_t now = esp_timer_get_time();
     agCommandCount++;
-    
+
     // Extract gain value for logging
     int gainValue = -1;
     if (command.type == CommandType::Set || command.type == CommandType::Answer) {
         gainValue = parseAfGain(command);
     }
-    
+
     if (now - lastAgLogTime > 1000000) { // Log every second
-        ESP_LOGV(TAG, "AG DEBUG: Received %u AG commands in last second, type=%s, source=%s",
-                 agCommandCount,
-                 (command.type == CommandType::Set ? "SET" :
-                  command.type == CommandType::Read ? "READ" : "ANSWER"),
+        ESP_LOGV(TAG, "AG DEBUG: Received %u AG commands in last second, type=%s, source=%s", agCommandCount,
+                 (command.type == CommandType::Set    ? "SET"
+                  : command.type == CommandType::Read ? "READ"
+                                                      : "ANSWER"),
                  command.isUsb() ? "USB" : (command.isTcp() ? "TCP" : "RADIO"));
         agCommandCount = 0;
         lastAgLogTime = now;
     }
-    
+
     // Log individual AG commands with values for detailed analysis
     if (command.type == CommandType::Set || command.type == CommandType::Answer) {
         ESP_LOGV(TAG, "AG %s: gain=%d, source=%s, originalMsg='%.*s'",
-                 (command.type == CommandType::Set ? "SET" : "ANSWER"),
-                 gainValue,
+                 (command.type == CommandType::Set ? "SET" : "ANSWER"), gainValue,
                  command.isUsb() ? "USB" : (command.isTcp() ? "TCP" : "RADIO"),
                  static_cast<int>(command.originalMessage.length()), command.originalMessage.data());
     }
-    
+
     // Also log READ commands to trace the flow
     if (command.type == CommandType::Read) {
         ESP_LOGV(TAG, "AG READ: source=%s, originalMsg='%.*s'",
                  command.isUsb() ? "USB" : (command.isTcp() ? "TCP" : "RADIO"),
                  static_cast<int>(command.originalMessage.length()), command.originalMessage.data());
     }
-    
+
     if (isSet(command)) {
         const int gain = parseAfGain(command);
         if (!isValidGainValue(gain)) {
@@ -119,20 +116,19 @@ bool GainLevelCommandHandler::handleAG(const RadioCommand& command,
         const std::string agMsg = formatResponseSub3D("AG", 0, gain);
         routeSetCommandToAIInterfaces(command, agMsg, usbSerial, radioManager);
         ESP_LOGD(TAG, "Routed AG SET to AI interfaces: %s", agMsg.c_str());
-        
+
         return true;
     }
 
     if (isQuery(command)) {
         // AG; - Query AF gain using standardized pattern
         return handleLocalQueryStandard(
-            command, radioSerial, usbSerial, radioManager,
-            "AG", TTL_STATUS,
-            [this](const RadioState& st) {
+            command, radioSerial, usbSerial, radioManager, "AG", TTL_STATUS,
+            [this](const RadioState &st) {
                 const int gain = st.afGain.load();
                 return formatResponseSub3D("AG", 0, gain);
             },
-            "0"  // AG read parameter: AG0; instead of AG;
+            "0" // AG read parameter: AG0; instead of AG;
         );
     }
 
@@ -141,7 +137,7 @@ bool GainLevelCommandHandler::handleAG(const RadioCommand& command,
         const uint64_t now = esp_timer_get_time();
         const uint64_t adjustTime = state.afGainAdjustTime.load();
         constexpr uint64_t ADJUST_TIMEOUT_US = 500000; // 500ms timeout
-        
+
         if (state.isAdjustingAfGain.load()) {
             if ((now - adjustTime) < ADJUST_TIMEOUT_US) {
                 ESP_LOGD(TAG, "Skipping AG answer update during potentiometer adjustment (prevents flicker)");
@@ -150,7 +146,7 @@ bool GainLevelCommandHandler::handleAG(const RadioCommand& command,
             // Adjustment window expired - accept radio values again
             state.isAdjustingAfGain.store(false);
         }
-        
+
         const int gain = parseAfGain(command);
         if (isValidGainValue(gain)) {
             state.afGain.store(gain);
@@ -169,11 +165,10 @@ bool GainLevelCommandHandler::handleAG(const RadioCommand& command,
     return false;
 }
 
-bool GainLevelCommandHandler::handleRG(const RadioCommand& command,
-                                      ISerialChannel& radioSerial,
-                                      ISerialChannel& usbSerial,
-                                      RadioManager& radioManager) const {
-    auto& state = radioManager.getState();
+bool GainLevelCommandHandler::handleRG(const RadioCommand &command, ISerialChannel &radioSerial,
+                                       ISerialChannel &usbSerial, RadioManager &radioManager) const
+{
+    auto &state = radioManager.getState();
 
     if (isSet(command)) {
         const int gain = parseGainValue(command);
@@ -193,25 +188,22 @@ bool GainLevelCommandHandler::handleRG(const RadioCommand& command,
             sendToRadio(radioSerial, cmdStr);
             ESP_LOGV(TAG, "Sent to radio: %s", cmdStr.c_str());
         }
-        
+
         // Route RG SET commands to AI-enabled interfaces (especially for potentiometer changes)
         const std::string rgMsg = formatResponse3D("RG", gain);
         routeSetCommandToAIInterfaces(command, rgMsg, usbSerial, radioManager);
         ESP_LOGD(TAG, "Routed RG SET to AI interfaces: %s", rgMsg.c_str());
-        
+
         return true;
     }
 
     if (isQuery(command)) {
         // RG; - Query RF gain using standardized pattern
-        return handleLocalQueryStandard(
-            command, radioSerial, usbSerial, radioManager,
-            "RG", TTL_STATUS,
-            [this](const RadioState& st) {
-                const int gain = st.rfGain.load();
-                return formatResponse3D("RG", gain);
-            }
-        );
+        return handleLocalQueryStandard(command, radioSerial, usbSerial, radioManager, "RG", TTL_STATUS,
+                                        [this](const RadioState &st) {
+                                            const int gain = st.rfGain.load();
+                                            return formatResponse3D("RG", gain);
+                                        });
     }
 
     if (command.type == CommandType::Answer) {
@@ -219,7 +211,7 @@ bool GainLevelCommandHandler::handleRG(const RadioCommand& command,
         const uint64_t now = esp_timer_get_time();
         const uint64_t adjustTime = state.rfGainAdjustTime.load();
         constexpr uint64_t ADJUST_TIMEOUT_US = 500000; // 500ms timeout
-        
+
         if (state.isAdjustingRfGain.load()) {
             if ((now - adjustTime) < ADJUST_TIMEOUT_US) {
                 ESP_LOGD(TAG, "Skipping RG answer update during potentiometer adjustment (prevents flicker)");
@@ -228,7 +220,7 @@ bool GainLevelCommandHandler::handleRG(const RadioCommand& command,
             // Adjustment window expired - accept radio values again
             state.isAdjustingRfGain.store(false);
         }
-        
+
         const int gain = parseGainValue(command);
         if (isValidGainValue(gain)) {
             state.rfGain.store(gain);
@@ -245,24 +237,19 @@ bool GainLevelCommandHandler::handleRG(const RadioCommand& command,
 }
 
 
-
 // =============================================================================
 // New commands
 // =============================================================================
 
-bool GainLevelCommandHandler::handleMG(const RadioCommand& command,
-                                      ISerialChannel& radioSerial,
-                                      ISerialChannel& usbSerial,
-                                      RadioManager& radioManager) const {
+bool GainLevelCommandHandler::handleMG(const RadioCommand &command, ISerialChannel &radioSerial,
+                                       ISerialChannel &usbSerial, RadioManager &radioManager) const
+{
     // MG: Microphone gain
     if (isQuery(command)) {
         return handleLocalQueryStandard(
-            command, radioSerial, usbSerial, radioManager,
-            "MG", TTL_STATUS,
-            [](const RadioState& st) {
+            command, radioSerial, usbSerial, radioManager, "MG", TTL_STATUS, [](const RadioState &st) {
                 return formatResponse3D("MG", std::clamp(st.microphoneGain.load(), MIN_MIC_GAIN, MAX_MIC_GAIN));
-            }
-        );
+            });
     }
 
     if (isSet(command)) {
@@ -312,10 +299,9 @@ bool GainLevelCommandHandler::handleMG(const RadioCommand& command,
     return false;
 }
 
-bool GainLevelCommandHandler::handleCG(const RadioCommand& command,
-                                      ISerialChannel& radioSerial,
-                                      ISerialChannel& usbSerial,
-                                      RadioManager& radioManager) {
+bool GainLevelCommandHandler::handleCG(const RadioCommand &command, ISerialChannel &radioSerial,
+                                       ISerialChannel &usbSerial, RadioManager &radioManager)
+{
     // CG: Carrier level (for AM/FM modes)
     if (isQuery(command)) {
         if (command.isCatClient()) {
@@ -368,10 +354,9 @@ bool GainLevelCommandHandler::handleCG(const RadioCommand& command,
     return false;
 }
 
-bool GainLevelCommandHandler::handleML(const RadioCommand& command,
-                                      ISerialChannel& radioSerial,
-                                      ISerialChannel& usbSerial,
-                                      RadioManager& radioManager) {
+bool GainLevelCommandHandler::handleML(const RadioCommand &command, ISerialChannel &radioSerial,
+                                       ISerialChannel &usbSerial, RadioManager &radioManager)
+{
     // ML: TX Monitor output level
     if (isQuery(command)) {
         if (command.isCatClient()) {
@@ -451,63 +436,64 @@ bool GainLevelCommandHandler::handleML(const RadioCommand& command,
 
     return false;
 }
-    bool GainLevelCommandHandler::handleVG(const RadioCommand& command,
-                                         ISerialChannel& radioSerial,
-                                         ISerialChannel& usbSerial,
-                                         RadioManager& radioManager) {
-        // VG: VOX gain
-        if (isQuery(command)) {
-            if (shouldSendToRadio(command)) {
-                if (command.isCatClient()) {
-                    radioManager.getState().queryTracker.recordQuery("VG", esp_timer_get_time());
-                }
-                sendToRadio(radioSerial, buildCommand("VG"));
-            } else {
-                // Return default VOX gain
-                respondToSource(command, buildCommand("VG", "005"), usbSerial, radioManager); // Mid-range default
+bool GainLevelCommandHandler::handleVG(const RadioCommand &command, ISerialChannel &radioSerial,
+                                       ISerialChannel &usbSerial, RadioManager &radioManager)
+{
+    // VG: VOX gain
+    if (isQuery(command)) {
+        if (shouldSendToRadio(command)) {
+            if (command.isCatClient()) {
+                radioManager.getState().queryTracker.recordQuery("VG", esp_timer_get_time());
             }
-            return true;
+            sendToRadio(radioSerial, buildCommand("VG"));
+        } else {
+            // Return default VOX gain
+            respondToSource(command, buildCommand("VG", "005"), usbSerial, radioManager); // Mid-range default
         }
-
-        // VGP1P1P1; - single 3-digit field, 000-009 on the TS-590SG.
-        if (isSet(command)) {
-            const int gain = getIntParam(command, 0, -1);
-            if (!isValidVoxLevel(gain)) {
-                ESP_LOGW(TAG, "Invalid VG VOX gain: %d", gain);
-                return false;
-            }
-
-            radioManager.getState().commandCache.update("VG", esp_timer_get_time());
-
-            if (shouldSendToRadio(command)) {
-                sendToRadio(radioSerial, formatResponse3D("VG", gain));
-            }
-
-            ESP_LOGD(TAG, "Set VOX gain to %d", gain);
-            return true;
-        }
-
-        if (command.type == CommandType::Answer) {
-            if (const int gain = getIntParam(command, 0, -1); isValidVoxLevel(gain)) {
-                routeAnswerResponse(command, formatResponse3D("VG", gain), usbSerial, radioManager);
-            } else {
-                routeAnswerResponse(command, command.originalMessage, usbSerial, radioManager);
-            }
-            return true;
-        }
-
-        return false;
+        return true;
     }
+
+    // VGP1P1P1; - single 3-digit field, 000-009 on the TS-590SG.
+    if (isSet(command)) {
+        const int gain = getIntParam(command, 0, -1);
+        if (!isValidVoxLevel(gain)) {
+            ESP_LOGW(TAG, "Invalid VG VOX gain: %d", gain);
+            return false;
+        }
+
+        radioManager.getState().commandCache.update("VG", esp_timer_get_time());
+
+        if (shouldSendToRadio(command)) {
+            sendToRadio(radioSerial, formatResponse3D("VG", gain));
+        }
+
+        ESP_LOGD(TAG, "Set VOX gain to %d", gain);
+        return true;
+    }
+
+    if (command.type == CommandType::Answer) {
+        if (const int gain = getIntParam(command, 0, -1); isValidVoxLevel(gain)) {
+            routeAnswerResponse(command, formatResponse3D("VG", gain), usbSerial, radioManager);
+        } else {
+            routeAnswerResponse(command, command.originalMessage, usbSerial, radioManager);
+        }
+        return true;
+    }
+
+    return false;
+}
 
 // =============================================================================
 // Helper functions
 // =============================================================================
 
-int GainLevelCommandHandler::parseGainValue(const RadioCommand& command) const {
+int GainLevelCommandHandler::parseGainValue(const RadioCommand &command) const
+{
     return getIntParam(command, 0, -1);
 }
 
-int GainLevelCommandHandler::parseAfGain(const RadioCommand& command) {
+int GainLevelCommandHandler::parseAfGain(const RadioCommand &command)
+{
     // AGP1P2P2P2: P1 is always 0, P2 the 3-digit level. -1 for any other shape.
     const std::string_view params = cat::ParserUtils::getParameters(command.originalMessage);
     if (params.size() != 4 || params.front() != '0') {
@@ -520,14 +506,15 @@ int GainLevelCommandHandler::parseAfGain(const RadioCommand& command) {
 }
 
 
-bool GainLevelCommandHandler::isValidGainValue(int value) const {
+bool GainLevelCommandHandler::isValidGainValue(int value) const
+{
     return value >= MIN_GAIN && value <= MAX_GAIN;
 }
 
 
-
-bool GainLevelCommandHandler::isValidVoxLevel(const int level) const {
+bool GainLevelCommandHandler::isValidVoxLevel(const int level) const
+{
     return level >= MIN_VOX_LEVEL && level <= MAX_VOX_LEVEL;
 }
 
-}// namespace radio
+} // namespace radio

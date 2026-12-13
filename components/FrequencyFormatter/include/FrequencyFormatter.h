@@ -45,7 +45,8 @@ public:
      * @return Frequency in Hz, or std::nullopt unless the field is exactly
      *         11 ASCII digits (no sign, spaces or partial numbers)
      */
-    [[nodiscard]] static constexpr std::optional<uint64_t> parse(const std::string_view field) {
+    [[nodiscard]] static constexpr std::optional<uint64_t> parse(const std::string_view field)
+    {
         if (field.size() != DIGITS) {
             return std::nullopt;
         }
@@ -65,8 +66,9 @@ public:
      * @return Pointer to null-terminated string (valid until next call)
      * @note Result: "00014074000" for 14.074 MHz
      */
-    [[nodiscard]] const char* format(uint64_t freq) const {
-        char* p = buffer_ + BUFFER_SIZE - 1;
+    [[nodiscard]] const char *format(uint64_t freq) const
+    {
+        char *p = buffer_ + BUFFER_SIZE - 1;
         *p = '\0';
 
         // Fast reverse decimal conversion (11 digits, zero-padded)
@@ -84,8 +86,9 @@ public:
      * @return Pointer to null-terminated CAT command (valid until next call)
      * @note Result: "FA00014074000;" for VFO A at 14.074 MHz
      */
-    [[nodiscard]] const char* formatCommand(const char* prefix, uint64_t freq) const {
-        char* p = buffer_ + BUFFER_SIZE - 1;
+    [[nodiscard]] const char *formatCommand(const char *prefix, uint64_t freq) const
+    {
+        char *p = buffer_ + BUFFER_SIZE - 1;
         *p = '\0';
         *--p = ';';
 
@@ -106,18 +109,14 @@ public:
      * @param freq Frequency in Hz
      * @return Pointer to "FA..." CAT command (valid until next call)
      */
-    [[nodiscard]] const char* formatFA(uint64_t freq) const {
-        return formatCommand("FA", freq);
-    }
+    [[nodiscard]] const char *formatFA(uint64_t freq) const { return formatCommand("FA", freq); }
 
     /**
      * @brief Format VFO B frequency command
      * @param freq Frequency in Hz
      * @return Pointer to "FB..." CAT command (valid until next call)
      */
-    [[nodiscard]] const char* formatFB(uint64_t freq) const {
-        return formatCommand("FB", freq);
-    }
+    [[nodiscard]] const char *formatFB(uint64_t freq) const { return formatCommand("FB", freq); }
 };
 
 static_assert(FrequencyFormatter::parse("00014074000").value_or(0) == 14'074'000);

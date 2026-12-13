@@ -19,23 +19,17 @@ public:
     AudioEqualizerCommandHandler();
 
     // ICommandHandler interface
-    bool handleCommand(const RadioCommand &command,
-                       ISerialChannel &radioSerial,
-                       ISerialChannel &usbSerial,
+    bool handleCommand(const RadioCommand &command, ISerialChannel &radioSerial, ISerialChannel &usbSerial,
                        RadioManager &radioManager) override;
 
 private:
-    static constexpr const char* TAG = "AudioEqualizerCommandHandler";
-    
-    static bool handleEQ(const RadioCommand& command,
-                         ISerialChannel& radioSerial,
-                         ISerialChannel& usbSerial,
-                         RadioManager& radioManager);
+    static constexpr const char *TAG = "AudioEqualizerCommandHandler";
 
-    static bool handleUserEqualizer(const RadioCommand& command,
-                                    ISerialChannel& radioSerial,
-                                    ISerialChannel& usbSerial,
-                                    RadioManager& radioManager);
+    static bool handleEQ(const RadioCommand &command, ISerialChannel &radioSerial, ISerialChannel &usbSerial,
+                         RadioManager &radioManager);
+
+    static bool handleUserEqualizer(const RadioCommand &command, ISerialChannel &radioSerial, ISerialChannel &usbSerial,
+                                    RadioManager &radioManager);
 
     static constexpr int EQ_BAND_COUNT = 18;
 };

@@ -31,7 +31,8 @@ inline constexpr std::array<std::string_view, 4> REMOTE_READ_PREFIXES{"AG", "CD"
  * @param fromRadio true for CommandSource::Remote frames
  */
 constexpr bool isParameterizedRead(const std::string_view prefix, const std::string_view params,
-                                   const bool fromRadio = false) {
+                                   const bool fromRadio = false)
+{
     if (params.empty()) {
         return false;
     }

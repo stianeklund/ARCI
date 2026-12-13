@@ -9,10 +9,9 @@
 #include "ISerialChannel.h"
 #include "RadioState.h"
 
-namespace radio
-{
+namespace radio {
 
-    /**
+/**
      * @brief The one path to the display UART (R9).
      *
      * Every frame for the display goes through sendMessage(): radio answers forwarded
@@ -31,58 +30,57 @@ namespace radio
      *
      * RadioManager owns it by value.
      */
-    class DisplaySink final : public ISerialChannel
-    {
-    public:
-        // While asleep: UIPS1; then UIPS; at most this often.
-        static constexpr uint64_t WAKE_DEBOUNCE_US = 100'000;
-        // While awake: UIPS; at most this often, so a stale awake flag self-corrects.
-        static constexpr uint64_t STATE_QUERY_INTERVAL_US = 15'000'000;
+class DisplaySink final : public ISerialChannel {
+public:
+    // While asleep: UIPS1; then UIPS; at most this often.
+    static constexpr uint64_t WAKE_DEBOUNCE_US = 100'000;
+    // While awake: UIPS; at most this often, so a stale awake flag self-corrects.
+    static constexpr uint64_t STATE_QUERY_INTERVAL_US = 15'000'000;
 
-        explicit DisplaySink(RadioState &state) : state_(state) {}
+    explicit DisplaySink(RadioState &state) : state_(state) {}
 
-        DisplaySink(const DisplaySink &) = delete;
-        DisplaySink &operator=(const DisplaySink &) = delete;
-        DisplaySink(DisplaySink &&) = delete;
-        DisplaySink &operator=(DisplaySink &&) = delete;
+    DisplaySink(const DisplaySink &) = delete;
+    DisplaySink &operator=(const DisplaySink &) = delete;
+    DisplaySink(DisplaySink &&) = delete;
+    DisplaySink &operator=(DisplaySink &&) = delete;
 
-        // The display UART; nullptr detaches.
-        void attach(ISerialChannel *uart);
-        bool isAttached() const { return uart_.load(std::memory_order_acquire) != nullptr; }
+    // The display UART; nullptr detaches.
+    void attach(ISerialChannel *uart);
+    bool isAttached() const { return uart_.load(std::memory_order_acquire) != nullptr; }
 
-        // The gated write. ESP_OK when written; ESP_ERR_INVALID_STATE when no UART is
-        // attached or UIDE0 is in force; otherwise the UART's error.
-        esp_err_t sendMessage(std::string_view frames) override;
+    // The gated write. ESP_OK when written; ESP_ERR_INVALID_STATE when no UART is
+    // attached or UIDE0 is in force; otherwise the UART's error.
+    esp_err_t sendMessage(std::string_view frames) override;
 
-        // The UIDE answer only: written whatever UIDE says.
-        esp_err_t sendCommsControl(std::string_view frame);
+    // The UIDE answer only: written whatever UIDE says.
+    esp_err_t sendCommsControl(std::string_view frame);
 
-        // Panel input at nowUs. A sleeping display gets UIPS1; then UIPS; (the query
-        // re-syncs the awake flag if it is wrong); an awake one gets UIPS; at most every
-        // STATE_QUERY_INTERVAL_US.
-        void signalUserActivity(uint64_t nowUs);
+    // Panel input at nowUs. A sleeping display gets UIPS1; then UIPS; (the query
+    // re-syncs the awake flag if it is wrong); an awake one gets UIPS; at most every
+    // STATE_QUERY_INTERVAL_US.
+    void signalUserActivity(uint64_t nowUs);
 
-        // UIPS answer from the display.
-        void setAwake(bool awake);
-        // UIPT answer from the display (0 = screensaver off).
-        void setScreensaverTimeout(uint8_t minutes);
+    // UIPS answer from the display.
+    void setAwake(bool awake);
+    // UIPT answer from the display (0 = screensaver off).
+    void setScreensaverTimeout(uint8_t minutes);
 
-        // ISerialChannel receive side and diagnostics: the attached UART's.
-        bool hasMessage() const override;
-        std::pair<esp_err_t, std::string> getMessage() override;
-        std::pair<esp_err_t, std::string_view> getMessageView() override;
-        uint32_t getSendFailureCount() const override;
-        void setOnFrameCallback(std::function<void()> callback) override;
+    // ISerialChannel receive side and diagnostics: the attached UART's.
+    bool hasMessage() const override;
+    std::pair<esp_err_t, std::string> getMessage() override;
+    std::pair<esp_err_t, std::string_view> getMessageView() override;
+    uint32_t getSendFailureCount() const override;
+    void setOnFrameCallback(std::function<void()> callback) override;
 
-    private:
-        // Writes to uart; on failure undoes the dedup commit and logs (rate-limited).
-        esp_err_t write(ISerialChannel &uart, std::string_view frames);
+private:
+    // Writes to uart; on failure undoes the dedup commit and logs (rate-limited).
+    esp_err_t write(ISerialChannel &uart, std::string_view frames);
 
-        RadioState &state_;
-        std::atomic<ISerialChannel *> uart_{nullptr};
-        std::atomic<uint64_t> lastFailureLogUs_{0};
+    RadioState &state_;
+    std::atomic<ISerialChannel *> uart_{nullptr};
+    std::atomic<uint64_t> lastFailureLogUs_{0};
 
-        static constexpr const char *TAG = "DisplaySink";
-    };
+    static constexpr const char *TAG = "DisplaySink";
+};
 
 } // namespace radio

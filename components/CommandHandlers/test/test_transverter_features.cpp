@@ -23,13 +23,14 @@ static std::unique_ptr<MockSerialHandler> radioSerial;
 static std::unique_ptr<MockSerialHandler> usbSerial;
 
 // Helper function to parse commands
-RadioCommand parseCommand(const std::string& cmd, const CommandType type, const CommandSource source) {
+RadioCommand parseCommand(const std::string &cmd, const CommandType type, const CommandSource source)
+{
     RadioCommand command;
     command.command = cmd.substr(0, 2); // Extract command prefix
     command.type = type;
     command.source = source;
     command.originalMessage = cmd;
-    
+
     // Extract parameters (everything between command prefix and semicolon)
     if (cmd.length() > 3) { // Must have at least "XX;" format
         if (const size_t semicolonPos = cmd.find(';'); semicolonPos != std::string::npos && semicolonPos > 2) {
@@ -39,15 +40,17 @@ RadioCommand parseCommand(const std::string& cmd, const CommandType type, const 
             }
         }
     }
-    
+
     return command;
 }
 
-void setUp_transverter_tests() {
+void setUp_transverter_tests()
+{
     radioSerial = std::make_unique<MockSerialHandler>();
     usbSerial = std::make_unique<MockSerialHandler>();
 
-    testRadioManager = std::make_unique<RadioManager>(static_cast<ISerialChannel&>(*radioSerial), static_cast<ISerialChannel&>(*usbSerial));
+    testRadioManager = std::make_unique<RadioManager>(static_cast<ISerialChannel &>(*radioSerial),
+                                                      static_cast<ISerialChannel &>(*usbSerial));
 
     // RadioManager constructor already registers all handlers, so we don't need to register them again
     // Create separate handler instances ONLY for tests that call handleCommand() directly
@@ -69,7 +72,8 @@ void setUp_transverter_tests() {
     testRadioManager->getState().vhfLinearAmpControl = 0;
 }
 
-void tearDown_transverter_tests() {
+void tearDown_transverter_tests()
+{
     testRadioManager.reset();
     freqHandler.reset();
     exHandler.reset();
@@ -83,18 +87,21 @@ void tearDown_transverter_tests() {
 // Test XO Command Parsing and State Updates
 // =============================================================================
 
-void test_xo_command_parsing() {
+void test_xo_command_parsing()
+{
     setUp_transverter_tests();
     // Test XO command parsing for transverter offset
     // XO000116000000; = plus direction, 116 MHz offset
     testRadioManager->getLocalCATHandler().parseMessage("XO000116000000;");
     // Check that state was updated correctly
     TEST_ASSERT_TRUE(testRadioManager->getState().transverterOffsetPlus);
-    TEST_ASSERT_EQUAL_UINT32(static_cast<uint32_t>(116000000ULL), static_cast<uint32_t>(testRadioManager->getState().transverterOffsetHz));
+    TEST_ASSERT_EQUAL_UINT32(static_cast<uint32_t>(116000000ULL),
+                             static_cast<uint32_t>(testRadioManager->getState().transverterOffsetHz));
     tearDown_transverter_tests();
 }
 
-void test_xo_command_minus_direction() {
+void test_xo_command_minus_direction()
+{
     setUp_transverter_tests();
     // Test XO with minus direction
     // XO100144000000; = minus direction, 144 MHz offset
@@ -102,16 +109,19 @@ void test_xo_command_minus_direction() {
 
     // Check that state was updated correctly
     TEST_ASSERT_FALSE(testRadioManager->getState().transverterOffsetPlus);
-    TEST_ASSERT_EQUAL_UINT32(static_cast<uint32_t>(144000000ULL), static_cast<uint32_t>(testRadioManager->getState().transverterOffsetHz));
+    TEST_ASSERT_EQUAL_UINT32(static_cast<uint32_t>(144000000ULL),
+                             static_cast<uint32_t>(testRadioManager->getState().transverterOffsetHz));
     tearDown_transverter_tests();
 }
 
-void test_xo_answer_parsing() {
+void test_xo_answer_parsing()
+{
     setUp_transverter_tests();
     // Test XO answer from radio updates state
     testRadioManager->getRemoteCATHandler().parseMessage("XO000116000000;");
     TEST_ASSERT_TRUE(testRadioManager->getState().transverterOffsetPlus);
-    TEST_ASSERT_EQUAL_UINT32(static_cast<uint32_t>(116000000ULL), static_cast<uint32_t>(testRadioManager->getState().transverterOffsetHz));
+    TEST_ASSERT_EQUAL_UINT32(static_cast<uint32_t>(116000000ULL),
+                             static_cast<uint32_t>(testRadioManager->getState().transverterOffsetHz));
     tearDown_transverter_tests();
 }
 
@@ -119,14 +129,15 @@ void test_xo_answer_parsing() {
 // Test Frequency Translation in FA/FB Commands
 // =============================================================================
 
-void test_fa_query_with_transverter_enabled() {
+void test_fa_query_with_transverter_enabled()
+{
     setUp_transverter_tests();
     // Setup: Enable transverter with 116 MHz offset
     testRadioManager->getState().transverter = true;
     testRadioManager->getState().transverterOffsetEnabled = true;
     testRadioManager->getState().transverterOffsetPlus = true;
     testRadioManager->getState().transverterOffsetHz = 116000000ULL; // 116 MHz
-    testRadioManager->updateVfoAFrequency(28360000ULL); // 28.360 MHz radio frequency
+    testRadioManager->updateVfoAFrequency(28360000ULL);              // 28.360 MHz radio frequency
 
     // Mark cache as fresh
     testRadioManager->getState().commandCache.update("FA", esp_timer_get_time());
@@ -143,7 +154,8 @@ void test_fa_query_with_transverter_enabled() {
     tearDown_transverter_tests();
 }
 
-void test_fa_query_with_transverter_disabled() {
+void test_fa_query_with_transverter_disabled()
+{
     setUp_transverter_tests();
     // Setup: Disable transverter
     testRadioManager->getState().transverter = false;
@@ -164,7 +176,8 @@ void test_fa_query_with_transverter_disabled() {
     tearDown_transverter_tests();
 }
 
-void test_fa_set_with_transverter_conversion() {
+void test_fa_set_with_transverter_conversion()
+{
     setUp_transverter_tests();
     // Setup: Enable transverter with 116 MHz offset
     testRadioManager->getState().transverter = true;
@@ -187,7 +200,8 @@ void test_fa_set_with_transverter_conversion() {
     tearDown_transverter_tests();
 }
 
-void test_fa_answer_forwarding_with_transverter() {
+void test_fa_answer_forwarding_with_transverter()
+{
     setUp_transverter_tests();
     // Setup: Enable transverter and record a query
     testRadioManager->getState().transverter = true;
@@ -210,7 +224,8 @@ void test_fa_answer_forwarding_with_transverter() {
     tearDown_transverter_tests();
 }
 
-void test_fb_transverter_functionality() {
+void test_fb_transverter_functionality()
+{
     setUp_transverter_tests();
     // Test FB command with same transverter logic as FA
     testRadioManager->getState().transverter = true;
@@ -234,14 +249,15 @@ void test_fb_transverter_functionality() {
     tearDown_transverter_tests();
 }
 
-void test_transverter_minus_offset() {
+void test_transverter_minus_offset()
+{
     setUp_transverter_tests();
     // Test with minus offset direction
     testRadioManager->getState().transverter = true;
     testRadioManager->getState().transverterOffsetEnabled = true;
-    testRadioManager->getState().transverterOffsetPlus = false; // MINUS direction
+    testRadioManager->getState().transverterOffsetPlus = false;     // MINUS direction
     testRadioManager->getState().transverterOffsetHz = 28000000ULL; // 28 MHz offset
-    testRadioManager->updateVfoAFrequency(50360000ULL); // Radio at 50.360 MHz (inside 30 kHz-60 MHz)
+    testRadioManager->updateVfoAFrequency(50360000ULL);             // Radio at 50.360 MHz (inside 30 kHz-60 MHz)
 
     // Mark cache as fresh
     testRadioManager->getState().commandCache.update("FA", esp_timer_get_time());
@@ -262,7 +278,8 @@ void test_transverter_minus_offset() {
 // Test Extended Menu Command Parsing
 // =============================================================================
 
-void test_ex085_drv_connector_parsing() {
+void test_ex085_drv_connector_parsing()
+{
     setUp_transverter_tests();
     // Test EX085 parsing for DRV connector mode - value "0" = DRO mode
     const RadioCommand cmd = parseCommand("EX08500000;", CommandType::Set, CommandSource::UsbCdc0);
@@ -275,7 +292,8 @@ void test_ex085_drv_connector_parsing() {
     tearDown_transverter_tests();
 }
 
-void test_ex085_ant_connector_parsing() {
+void test_ex085_ant_connector_parsing()
+{
     setUp_transverter_tests();
     // Test EX085 parsing for ANT mode - value "1" = ANT mode
     const RadioCommand cmd = parseCommand("EX08500001;", CommandType::Set, CommandSource::UsbCdc0);
@@ -288,7 +306,8 @@ void test_ex085_ant_connector_parsing() {
     tearDown_transverter_tests();
 }
 
-void test_ex059_hf_linear_amp_parsing() {
+void test_ex059_hf_linear_amp_parsing()
+{
     setUp_transverter_tests();
     // Test EX059 parsing for HF linear amplifier control
     const RadioCommand cmd = parseCommand("EX05900003;", CommandType::Set, CommandSource::UsbCdc0);
@@ -301,7 +320,8 @@ void test_ex059_hf_linear_amp_parsing() {
     tearDown_transverter_tests();
 }
 
-void test_ex060_vhf_linear_amp_parsing() {
+void test_ex060_vhf_linear_amp_parsing()
+{
     setUp_transverter_tests();
     // Test EX060 parsing for VHF linear amplifier control
     const RadioCommand cmd = parseCommand("EX06000003;", CommandType::Set, CommandSource::UsbCdc0);
@@ -319,12 +339,12 @@ void test_ex060_vhf_linear_amp_parsing() {
 // =============================================================================
 
 
-
 // =============================================================================
 // Test UIXD Command (Transverter Display Offset Toggle)
 // =============================================================================
 
-void test_uixd_enable_display_offset() {
+void test_uixd_enable_display_offset()
+{
     setUp_transverter_tests();
     // UIXD1; should enable transverter display offset
     testRadioManager->getState().transverterOffsetEnabled = false;
@@ -335,7 +355,8 @@ void test_uixd_enable_display_offset() {
     tearDown_transverter_tests();
 }
 
-void test_uixd_disable_display_offset() {
+void test_uixd_disable_display_offset()
+{
     setUp_transverter_tests();
     // UIXD0; should disable transverter display offset
     testRadioManager->getState().transverterOffsetEnabled = true;
@@ -346,7 +367,8 @@ void test_uixd_disable_display_offset() {
     tearDown_transverter_tests();
 }
 
-void test_uixd_toggle_cycle() {
+void test_uixd_toggle_cycle()
+{
     setUp_transverter_tests();
     // Test toggling UIXD on and off in sequence
     testRadioManager->getState().transverterOffsetEnabled = false;
@@ -370,14 +392,15 @@ void test_uixd_toggle_cycle() {
 // Test Edge Cases and Error Handling
 // =============================================================================
 
-void test_frequency_underflow_protection() {
+void test_frequency_underflow_protection()
+{
     setUp_transverter_tests();
     // Test that frequency subtraction doesn't cause underflow
     testRadioManager->getState().transverter = true;
     testRadioManager->getState().transverterOffsetEnabled = true;
-    testRadioManager->getState().transverterOffsetPlus = false; // MINUS direction
+    testRadioManager->getState().transverterOffsetPlus = false;     // MINUS direction
     testRadioManager->getState().transverterOffsetHz = 50000000ULL; // 50 MHz offset
-    testRadioManager->updateVfoAFrequency(14000000ULL); // 14 MHz (smaller than offset)
+    testRadioManager->updateVfoAFrequency(14000000ULL);             // 14 MHz (smaller than offset)
 
     // Mark cache as fresh
     testRadioManager->getState().commandCache.update("FA", esp_timer_get_time());
@@ -394,12 +417,13 @@ void test_frequency_underflow_protection() {
     tearDown_transverter_tests();
 }
 
-void test_transverter_with_zero_offset() {
+void test_transverter_with_zero_offset()
+{
     setUp_transverter_tests();
     // Test transverter with zero offset (should pass through unchanged)
     testRadioManager->getState().transverter = true;
     testRadioManager->getState().transverterOffsetHz = 0; // Zero offset
-    testRadioManager->updateVfoAFrequency(14235000ULL); // 14.235 MHz
+    testRadioManager->updateVfoAFrequency(14235000ULL);   // 14.235 MHz
 
     // Mark cache as fresh
     testRadioManager->getState().commandCache.update("FA", esp_timer_get_time());
@@ -420,14 +444,15 @@ void test_transverter_with_zero_offset() {
 // Test Runner
 // =============================================================================
 
-extern "C" void run_transverter_tests() {
+extern "C" void run_transverter_tests()
+{
     printf("Running Transverter Feature Tests...\n");
-    
+
     // XO Command Tests
     RUN_TEST(test_xo_command_parsing);
     RUN_TEST(test_xo_command_minus_direction);
     RUN_TEST(test_xo_answer_parsing);
-    
+
     // Frequency Translation Tests
     RUN_TEST(test_fa_query_with_transverter_enabled);
     RUN_TEST(test_fa_query_with_transverter_disabled);
@@ -435,7 +460,7 @@ extern "C" void run_transverter_tests() {
     RUN_TEST(test_fa_answer_forwarding_with_transverter);
     RUN_TEST(test_fb_transverter_functionality);
     RUN_TEST(test_transverter_minus_offset);
-    
+
     // Extended Menu Tests
     RUN_TEST(test_ex085_drv_connector_parsing);
     RUN_TEST(test_ex085_ant_connector_parsing);

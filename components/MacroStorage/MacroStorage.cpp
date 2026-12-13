@@ -5,9 +5,9 @@
 
 namespace storage {
 
-void encodeMacroBlob(const MacroStorageData& data, MacroBlobBuffer& out) {
-    const MacroBlobHeader header{kMacroBlobMagic, kMacroBlobVersion,
-                                 static_cast<uint16_t>(sizeof(MacroStorageData))};
+void encodeMacroBlob(const MacroStorageData &data, MacroBlobBuffer &out)
+{
+    const MacroBlobHeader header{kMacroBlobMagic, kMacroBlobVersion, static_cast<uint16_t>(sizeof(MacroStorageData))};
     std::memcpy(out.data(), &header, sizeof(header));
     std::memcpy(out.data() + sizeof(header), &data, sizeof(MacroStorageData));
 }
@@ -15,21 +15,23 @@ void encodeMacroBlob(const MacroStorageData& data, MacroBlobBuffer& out) {
 namespace {
 
 // Stored bytes are not trusted to hold terminated strings or valid macro IDs.
-void sanitize(MacroStorageData& data) {
-    for (auto& macro : data.macros) {
+void sanitize(MacroStorageData &data)
+{
+    for (auto &macro : data.macros) {
         macro.name[kMacroNameMaxLength - 1] = '\0';
         macro.command[kMacroCommandMaxLength - 1] = '\0';
     }
-    for (auto& macroId : data.slotAssignments) {
+    for (auto &macroId : data.slotAssignments) {
         if (macroId > kMacroCountMax) {
             macroId = 0;
         }
     }
 }
 
-}  // namespace
+} // namespace
 
-MacroBlobFormat decodeMacroBlob(const uint8_t* bytes, size_t size, MacroStorageData& out) {
+MacroBlobFormat decodeMacroBlob(const uint8_t *bytes, size_t size, MacroStorageData &out)
+{
     if (bytes == nullptr) {
         return MacroBlobFormat::Unrecognised;
     }
@@ -56,7 +58,8 @@ MacroBlobFormat decodeMacroBlob(const uint8_t* bytes, size_t size, MacroStorageD
     return MacroBlobFormat::Current;
 }
 
-MacroStorage::~MacroStorage() {
+MacroStorage::~MacroStorage()
+{
     if (persistTask_ != nullptr) {
         // The task finishes a write in progress, then parks. The join keeps the TCB
         // and stack, which are members, alive until the task is off the CPU.
@@ -71,7 +74,8 @@ MacroStorage::~MacroStorage() {
     }
 }
 
-esp_err_t MacroStorage::init() {
+esp_err_t MacroStorage::init()
+{
     if (isInitialized()) {
         return ESP_OK;
     }
@@ -79,8 +83,9 @@ esp_err_t MacroStorage::init() {
     const esp_err_t err = nvs_open(kNvsNamespace, NVS_READWRITE, &nvsHandle_);
     if (err != ESP_OK) {
         nvsHandle_ = 0;
-        ESP_LOGE(TAG, "Macro persistence disabled: nvs_open('%s') failed: %s. "
-                      "Using built-in defaults in RAM; changes will not survive reboot",
+        ESP_LOGE(TAG,
+                 "Macro persistence disabled: nvs_open('%s') failed: %s. "
+                 "Using built-in defaults in RAM; changes will not survive reboot",
                  kNvsNamespace, esp_err_to_name(err));
         initRamOnly();
         return ESP_OK;
@@ -95,7 +100,8 @@ esp_err_t MacroStorage::init() {
     return ESP_OK;
 }
 
-void MacroStorage::initRamOnly() {
+void MacroStorage::initRamOnly()
+{
     if (isInitialized()) {
         return;
     }
@@ -106,7 +112,8 @@ void MacroStorage::initRamOnly() {
     initialized_.store(true, std::memory_order_release);
 }
 
-void MacroStorage::loadFromNvs() {
+void MacroStorage::loadFromNvs()
+{
     size_t size = persistBuffer_.size();
     const esp_err_t err = nvs_get_blob(nvsHandle_, kNvsBlobKey, persistBuffer_.data(), &size);
 
@@ -121,9 +128,8 @@ void MacroStorage::loadFromNvs() {
     // ESP_ERR_NVS_INVALID_LENGTH: the stored blob is larger than any format
     // this firmware knows. Any other read error: contents unknown. In both
     // cases flash is left as-is so a newer firmware (or a retry) can read it.
-    const MacroBlobFormat format = (err == ESP_OK)
-                                       ? decodeMacroBlob(persistBuffer_.data(), size, cache_)
-                                       : MacroBlobFormat::Unrecognised;
+    const MacroBlobFormat format =
+        (err == ESP_OK) ? decodeMacroBlob(persistBuffer_.data(), size, cache_) : MacroBlobFormat::Unrecognised;
 
     switch (format) {
     case MacroBlobFormat::Current:
@@ -132,14 +138,16 @@ void MacroStorage::loadFromNvs() {
         break;
     case MacroBlobFormat::Legacy:
         cache_.macroCount = computeMacroCount();
-        ESP_LOGW(TAG, "Loaded %u macros from unversioned blob; it is rewritten with a "
-                      "version header on the next macro change",
+        ESP_LOGW(TAG,
+                 "Loaded %u macros from unversioned blob; it is rewritten with a "
+                 "version header on the next macro change",
                  cache_.macroCount);
         break;
     case MacroBlobFormat::Unrecognised:
-        ESP_LOGE(TAG, "Stored macro blob not recognised (read=%s, size=%zu, expected %zu). "
-                      "Using built-in defaults in RAM; the stored blob is kept until the next "
-                      "macro change (MXW/MXA/MXD) replaces it",
+        ESP_LOGE(TAG,
+                 "Stored macro blob not recognised (read=%s, size=%zu, expected %zu). "
+                 "Using built-in defaults in RAM; the stored blob is kept until the next "
+                 "macro change (MXW/MXA/MXD) replaces it",
                  esp_err_to_name(err), size, kMacroBlobSize);
         populateDefaults();
         flashHoldsUnrecognisedBlob_ = true;
@@ -147,7 +155,8 @@ void MacroStorage::loadFromNvs() {
     }
 }
 
-void MacroStorage::schedulePersist() const {
+void MacroStorage::schedulePersist() const
+{
     if (persistTask_ == nullptr) {
         ESP_LOGW(TAG, "Macro persistence unavailable - change kept in RAM only");
         return;
@@ -155,13 +164,15 @@ void MacroStorage::schedulePersist() const {
     xTaskNotifyGive(persistTask_);
 }
 
-void MacroStorage::persistTaskEntry(void* arg) {
-    auto* self = static_cast<MacroStorage*>(arg);
+void MacroStorage::persistTaskEntry(void *arg)
+{
+    auto *self = static_cast<MacroStorage *>(arg);
     self->persistLoop();
     self->persistTaskJoin_.park();
 }
 
-void MacroStorage::persistLoop() {
+void MacroStorage::persistLoop()
+{
     while (true) {
         // Notifications coalesce: several changes before we wake cost one write.
         ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
@@ -183,7 +194,8 @@ void MacroStorage::persistLoop() {
     }
 }
 
-void MacroStorage::populateDefaults() {
+void MacroStorage::populateDefaults()
+{
     cache_ = MacroStorageData{};
 
     // Macro 01: "20M FT8" -> frequency 14.074 MHz, USB mode, DATA
@@ -223,9 +235,10 @@ void MacroStorage::populateDefaults() {
     ESP_LOGI(TAG, "Loaded defaults: %d macros, F1-F5 assigned", cache_.macroCount);
 }
 
-uint8_t MacroStorage::computeMacroCount() const {
+uint8_t MacroStorage::computeMacroCount() const
+{
     uint8_t count = 0;
-    for (const auto& macro : cache_.macros) {
+    for (const auto &macro : cache_.macros) {
         if (macro.enabled) {
             count++;
         }
@@ -233,7 +246,8 @@ uint8_t MacroStorage::computeMacroCount() const {
     return count;
 }
 
-esp_err_t MacroStorage::writeBlobToNvs() {
+esp_err_t MacroStorage::writeBlobToNvs()
+{
     esp_err_t err = nvs_set_blob(nvsHandle_, kNvsBlobKey, persistBuffer_.data(), persistBuffer_.size());
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "Macro save failed: nvs_set_blob(%zu bytes): %s - changes kept in RAM only",
@@ -251,7 +265,8 @@ esp_err_t MacroStorage::writeBlobToNvs() {
     return ESP_OK;
 }
 
-esp_err_t MacroStorage::getMacro(uint8_t macroId, MacroDefinition& macro) const {
+esp_err_t MacroStorage::getMacro(uint8_t macroId, MacroDefinition &macro) const
+{
     if (!isInitialized()) {
         return ESP_ERR_INVALID_STATE;
     }
@@ -262,14 +277,15 @@ esp_err_t MacroStorage::getMacro(uint8_t macroId, MacroDefinition& macro) const 
     const uint8_t index = macroId - 1;
     RtosLockGuard<RtosMutex> lock(cacheMutex_);
     if (cache_.macros[index].enabled) {
-        macro = cache_.macros[index];  // copy out under the lock (no tearing)
+        macro = cache_.macros[index]; // copy out under the lock (no tearing)
         return ESP_OK;
     }
 
     return ESP_ERR_NOT_FOUND;
 }
 
-esp_err_t MacroStorage::setMacro(uint8_t macroId, const MacroDefinition& macro) {
+esp_err_t MacroStorage::setMacro(uint8_t macroId, const MacroDefinition &macro)
+{
     if (!isInitialized()) {
         ESP_LOGE(TAG, "setMacro: not initialized");
         return ESP_ERR_INVALID_STATE;
@@ -279,8 +295,7 @@ esp_err_t MacroStorage::setMacro(uint8_t macroId, const MacroDefinition& macro) 
         return ESP_ERR_INVALID_ARG;
     }
 
-    ESP_LOGI(TAG, "Setting macro %d: name='%s', cmd='%.40s...'",
-             macroId, macro.name, macro.command);
+    ESP_LOGI(TAG, "Setting macro %d: name='%s', cmd='%.40s...'", macroId, macro.name, macro.command);
 
     const uint8_t index = macroId - 1;
     {
@@ -294,7 +309,8 @@ esp_err_t MacroStorage::setMacro(uint8_t macroId, const MacroDefinition& macro) 
     return ESP_OK;
 }
 
-esp_err_t MacroStorage::deleteMacro(uint8_t macroId) {
+esp_err_t MacroStorage::deleteMacro(uint8_t macroId)
+{
     if (!isInitialized()) {
         return ESP_ERR_INVALID_STATE;
     }
@@ -308,7 +324,7 @@ esp_err_t MacroStorage::deleteMacro(uint8_t macroId) {
         cache_.macros[index].clear();
 
         // Remove from any slot assignments
-        for (auto& slot : cache_.slotAssignments) {
+        for (auto &slot : cache_.slotAssignments) {
             if (slot == macroId) {
                 slot = 0;
             }
@@ -320,16 +336,18 @@ esp_err_t MacroStorage::deleteMacro(uint8_t macroId) {
     return ESP_OK;
 }
 
-esp_err_t MacroStorage::getSlotAssignments(std::array<uint8_t, kMacroSlotCount>& assignments) const {
+esp_err_t MacroStorage::getSlotAssignments(std::array<uint8_t, kMacroSlotCount> &assignments) const
+{
     if (!isInitialized()) {
         return ESP_ERR_INVALID_STATE;
     }
     RtosLockGuard<RtosMutex> lock(cacheMutex_);
-    assignments = cache_.slotAssignments;  // copy out under the lock
+    assignments = cache_.slotAssignments; // copy out under the lock
     return ESP_OK;
 }
 
-esp_err_t MacroStorage::getSlotAssignments(uint8_t* assignments) const {
+esp_err_t MacroStorage::getSlotAssignments(uint8_t *assignments) const
+{
     if (!isInitialized()) {
         return ESP_ERR_INVALID_STATE;
     }
@@ -341,7 +359,8 @@ esp_err_t MacroStorage::getSlotAssignments(uint8_t* assignments) const {
     return ESP_OK;
 }
 
-esp_err_t MacroStorage::setSlotAssignment(uint8_t slot, uint8_t macroId) {
+esp_err_t MacroStorage::setSlotAssignment(uint8_t slot, uint8_t macroId)
+{
     if (!isInitialized()) {
         return ESP_ERR_INVALID_STATE;
     }
@@ -357,7 +376,8 @@ esp_err_t MacroStorage::setSlotAssignment(uint8_t slot, uint8_t macroId) {
     return ESP_OK;
 }
 
-uint8_t MacroStorage::getCount() const {
+uint8_t MacroStorage::getCount() const
+{
     if (!isInitialized()) {
         return 0;
     }
@@ -365,4 +385,4 @@ uint8_t MacroStorage::getCount() const {
     return cache_.macroCount;
 }
 
-}  // namespace storage
+} // namespace storage

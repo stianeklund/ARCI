@@ -1,6 +1,6 @@
 #include "include/MultiEncoderHandler.h"
 #include "../../include/pin_definitions.h"
-#include "QuadratureDecoder.h"  // Shared quadrature decoding logic
+#include "QuadratureDecoder.h" // Shared quadrature decoding logic
 #include "CwIfShift.h"
 #include "esp_log.h"
 #include "esp_timer.h"
@@ -8,21 +8,15 @@
 static const char *TAG = "MultiEncoderHandler";
 
 MultiEncoderHandler::MultiEncoderHandler(radio::RadioManager *radioManager)
-    : m_radioManager(radioManager)
-      , m_multiKnobEncoder(nullptr)
-      , m_pcf8575(nullptr)
-      , m_encoderCallback(nullptr)
-      , m_switchCallback(nullptr) {
-}
+    : m_radioManager(radioManager), m_multiKnobEncoder(nullptr), m_pcf8575(nullptr), m_encoderCallback(nullptr),
+      m_switchCallback(nullptr)
+{}
 
-esp_err_t MultiEncoderHandler::initializeDirectEncoders() {
+esp_err_t MultiEncoderHandler::initializeDirectEncoders()
+{
 
     // Multi-knob encoder (GPIO13/14 + switch on GPIO15)
-    m_multiKnobEncoder = std::make_unique<SimpleQuadratureEncoder>(
-        PIN_MULTIKNOB_A,
-        PIN_MULTIKNOB_B,
-        PIN_MULTIKNOB_SW
-    );
+    m_multiKnobEncoder = std::make_unique<SimpleQuadratureEncoder>(PIN_MULTIKNOB_A, PIN_MULTIKNOB_B, PIN_MULTIKNOB_SW);
 
     // CRITICAL: Set callbacks BEFORE initialize() since the task starts immediately.
     // No acceleration: the multi-knob needs precise 1:1 steps for UI popups, whose
@@ -47,7 +41,8 @@ esp_err_t MultiEncoderHandler::initializeDirectEncoders() {
     return ESP_OK;
 }
 
-esp_err_t MultiEncoderHandler::initializeI2CEncoders(PCF8575Handler *pcf8575Handler) {
+esp_err_t MultiEncoderHandler::initializeI2CEncoders(PCF8575Handler *pcf8575Handler)
+{
     if (pcf8575Handler == nullptr) {
         ESP_LOGE(TAG, "PCF8575Handler is null");
         return ESP_ERR_INVALID_ARG;
@@ -57,19 +52,19 @@ esp_err_t MultiEncoderHandler::initializeI2CEncoders(PCF8575Handler *pcf8575Hand
 
     // Configure PCF8575 pins as inputs for EC11E #2 (High Cut / Low Cut control)
     // PCB layout: A1, A2, B1, B2, D1 on P10-P14 (A1/B1=outer, A2/B2=inner)
-    esp_err_t ret = m_pcf8575->setPinMode(EC11E2_ENC1_A, true);   // P10 (A1): Outer shaft A (High Cut/IF Shift)
-    ret |= m_pcf8575->setPinMode(EC11E2_ENC1_B, true);            // P12 (B1): Outer shaft B (High Cut/IF Shift)
-    ret |= m_pcf8575->setPinMode(EC11E2_ENC2_A, true);            // P11 (A2): Inner shaft A (Low Cut/Filter Width)
-    ret |= m_pcf8575->setPinMode(EC11E2_ENC2_B, true);            // P13 (B2): Inner shaft B (Low Cut/Filter Width)
-    ret |= m_pcf8575->setPinMode(EC11E2_SW, true);                // P14 (D1): Outer shaft switch
+    esp_err_t ret = m_pcf8575->setPinMode(EC11E2_ENC1_A, true); // P10 (A1): Outer shaft A (High Cut/IF Shift)
+    ret |= m_pcf8575->setPinMode(EC11E2_ENC1_B, true);          // P12 (B1): Outer shaft B (High Cut/IF Shift)
+    ret |= m_pcf8575->setPinMode(EC11E2_ENC2_A, true);          // P11 (A2): Inner shaft A (Low Cut/Filter Width)
+    ret |= m_pcf8575->setPinMode(EC11E2_ENC2_B, true);          // P13 (B2): Inner shaft B (Low Cut/Filter Width)
+    ret |= m_pcf8575->setPinMode(EC11E2_SW, true);              // P14 (D1): Outer shaft switch
 
     // Configure PCF8575 pins as inputs for EC11E #1 (AF/RF Gain)
     // PCB layout: A1, A2, B1, B2, D1 on P0-P4 (A1/B1=outer, A2/B2=inner)
-    ret |= m_pcf8575->setPinMode(EC11E1_ENC1_A, true);            // P1 (A2): Inner shaft A (RF)
-    ret |= m_pcf8575->setPinMode(EC11E1_ENC1_B, true);            // P3 (B2): Inner shaft B (RF)
-    ret |= m_pcf8575->setPinMode(EC11E1_ENC2_A, true);            // P0 (A1): Outer shaft A (AF)
-    ret |= m_pcf8575->setPinMode(EC11E1_ENC2_B, true);            // P2 (B1): Outer shaft B (AF)
-    ret |= m_pcf8575->setPinMode(EC11E1_SW, true);                // P4 (D1): Outer shaft switch (AF mute)
+    ret |= m_pcf8575->setPinMode(EC11E1_ENC1_A, true); // P1 (A2): Inner shaft A (RF)
+    ret |= m_pcf8575->setPinMode(EC11E1_ENC1_B, true); // P3 (B2): Inner shaft B (RF)
+    ret |= m_pcf8575->setPinMode(EC11E1_ENC2_A, true); // P0 (A1): Outer shaft A (AF)
+    ret |= m_pcf8575->setPinMode(EC11E1_ENC2_B, true); // P2 (B1): Outer shaft B (AF)
+    ret |= m_pcf8575->setPinMode(EC11E1_SW, true);     // P4 (D1): Outer shaft switch (AF mute)
 
     if (ret != ESP_OK) {
         ESP_LOGE(TAG, "Failed to configure PCF8575 pins");
@@ -85,74 +80,80 @@ esp_err_t MultiEncoderHandler::initializeI2CEncoders(PCF8575Handler *pcf8575Hand
     }
 
     // Initialize EC11E #2 encoder states from current pin states
-    const bool enc2_outerA = (pins & (1 << EC11E2_ENC1_A)) != 0;  // Outer shaft A
-    const bool enc2_outerB = (pins & (1 << EC11E2_ENC1_B)) != 0;  // Outer shaft B
-    const bool enc2_innerA = (pins & (1 << EC11E2_ENC2_A)) != 0;  // Inner shaft A
-    const bool enc2_innerB = (pins & (1 << EC11E2_ENC2_B)) != 0;  // Inner shaft B
+    const bool enc2_outerA = (pins & (1 << EC11E2_ENC1_A)) != 0;    // Outer shaft A
+    const bool enc2_outerB = (pins & (1 << EC11E2_ENC1_B)) != 0;    // Outer shaft B
+    const bool enc2_innerA = (pins & (1 << EC11E2_ENC2_A)) != 0;    // Inner shaft A
+    const bool enc2_innerB = (pins & (1 << EC11E2_ENC2_B)) != 0;    // Inner shaft B
     const bool enc2_switchPressed = (pins & (1 << EC11E2_SW)) == 0; // Inner shaft switch (active low)
 
     m_ec11e2Enc1State.lastState = (enc2_outerA ? 0x02 : 0x00) | (enc2_outerB ? 0x01 : 0x00);
     m_ec11e2Enc2State.lastState = (enc2_innerA ? 0x02 : 0x00) | (enc2_innerB ? 0x01 : 0x00);
-    m_ec11e2Enc1State.switchPressed = enc2_switchPressed;  // Outer shaft has switch (non-standard PCB wiring)
-    m_ec11e2Enc2State.switchPressed = false;               // Inner shaft has no switch (non-standard PCB wiring)
+    m_ec11e2Enc1State.switchPressed = enc2_switchPressed; // Outer shaft has switch (non-standard PCB wiring)
+    m_ec11e2Enc2State.switchPressed = false;              // Inner shaft has no switch (non-standard PCB wiring)
 
     // Initialize EC11E #1 encoder states from current pin states
-    const bool enc1_innerA = (pins & (1 << EC11E1_ENC1_A)) != 0;  // Inner shaft A (RF)
-    const bool enc1_innerB = (pins & (1 << EC11E1_ENC1_B)) != 0;  // Inner shaft B (RF)
-    const bool enc1_outerA = (pins & (1 << EC11E1_ENC2_A)) != 0;  // Outer shaft A (AF)
-    const bool enc1_outerB = (pins & (1 << EC11E1_ENC2_B)) != 0;  // Outer shaft B (AF)
-    const bool enc1_sw = (pins & (1 << EC11E1_SW)) == 0;          // Inner shaft switch (active low)
+    const bool enc1_innerA = (pins & (1 << EC11E1_ENC1_A)) != 0; // Inner shaft A (RF)
+    const bool enc1_innerB = (pins & (1 << EC11E1_ENC1_B)) != 0; // Inner shaft B (RF)
+    const bool enc1_outerA = (pins & (1 << EC11E1_ENC2_A)) != 0; // Outer shaft A (AF)
+    const bool enc1_outerB = (pins & (1 << EC11E1_ENC2_B)) != 0; // Outer shaft B (AF)
+    const bool enc1_sw = (pins & (1 << EC11E1_SW)) == 0;         // Inner shaft switch (active low)
 
     m_rfGainState.lastState = (enc1_innerA ? 0x02 : 0x00) | (enc1_innerB ? 0x01 : 0x00);
     m_afGainState.lastState = (enc1_outerA ? 0x02 : 0x00) | (enc1_outerB ? 0x01 : 0x00);
-    m_rfGainState.switchPressed = false;    // Inner shaft has no switch (non-standard PCB wiring)
-    m_afGainState.switchPressed = enc1_sw;  // Outer shaft has switch (non-standard PCB wiring)
+    m_rfGainState.switchPressed = false;   // Inner shaft has no switch (non-standard PCB wiring)
+    m_afGainState.switchPressed = enc1_sw; // Outer shaft has switch (non-standard PCB wiring)
 
     // Register pin change callback
-    m_pcf8575->setChangeCallback([this](uint8_t pin, bool state) {
-        handlePCF8575Change(pin, state);
-    });
+    m_pcf8575->setChangeCallback([this](uint8_t pin, bool state) { handlePCF8575Change(pin, state); });
 
     return ESP_OK;
 }
 
-void MultiEncoderHandler::setEncoderCallback(EncoderCallback callback) {
+void MultiEncoderHandler::setEncoderCallback(EncoderCallback callback)
+{
     m_encoderCallback = callback;
 }
 
-void MultiEncoderHandler::setSwitchCallback(SwitchCallback callback) {
+void MultiEncoderHandler::setSwitchCallback(SwitchCallback callback)
+{
     m_switchCallback = callback;
 }
 
-void MultiEncoderHandler::handlePCF8575Change(uint8_t pinNumber, bool newState) {
+void MultiEncoderHandler::handlePCF8575Change(uint8_t pinNumber, bool newState)
+{
     // Read all pins to get consistent state
     const uint16_t pins = m_pcf8575->getLastPinStates();
 
     // Extract EC11E #2 (High Cut/Low Cut control) states
-    const bool enc2_outerA = (pins & (1 << EC11E2_ENC1_A)) != 0;  // Outer shaft A
-    const bool enc2_outerB = (pins & (1 << EC11E2_ENC1_B)) != 0;  // Outer shaft B
-    const bool enc2_innerA = (pins & (1 << EC11E2_ENC2_A)) != 0;  // Inner shaft A
-    const bool enc2_innerB = (pins & (1 << EC11E2_ENC2_B)) != 0;  // Inner shaft B
-    const bool enc2_sw = (pins & (1 << EC11E2_SW)) == 0;          // Inner shaft switch (active low)
+    const bool enc2_outerA = (pins & (1 << EC11E2_ENC1_A)) != 0; // Outer shaft A
+    const bool enc2_outerB = (pins & (1 << EC11E2_ENC1_B)) != 0; // Outer shaft B
+    const bool enc2_innerA = (pins & (1 << EC11E2_ENC2_A)) != 0; // Inner shaft A
+    const bool enc2_innerB = (pins & (1 << EC11E2_ENC2_B)) != 0; // Inner shaft B
+    const bool enc2_sw = (pins & (1 << EC11E2_SW)) == 0;         // Inner shaft switch (active low)
 
     // Extract EC11E #1 (AF/RF Gain) states
-    const bool enc1_innerA = (pins & (1 << EC11E1_ENC1_A)) != 0;  // Inner shaft A (RF)
-    const bool enc1_innerB = (pins & (1 << EC11E1_ENC1_B)) != 0;  // Inner shaft B (RF)
-    const bool enc1_outerA = (pins & (1 << EC11E1_ENC2_A)) != 0;  // Outer shaft A (AF)
-    const bool enc1_outerB = (pins & (1 << EC11E1_ENC2_B)) != 0;  // Outer shaft B (AF)
-    const bool enc1_sw = (pins & (1 << EC11E1_SW)) == 0;          // Inner shaft switch (active low)
+    const bool enc1_innerA = (pins & (1 << EC11E1_ENC1_A)) != 0; // Inner shaft A (RF)
+    const bool enc1_innerB = (pins & (1 << EC11E1_ENC1_B)) != 0; // Inner shaft B (RF)
+    const bool enc1_outerA = (pins & (1 << EC11E1_ENC2_A)) != 0; // Outer shaft A (AF)
+    const bool enc1_outerB = (pins & (1 << EC11E1_ENC2_B)) != 0; // Outer shaft B (AF)
+    const bool enc1_sw = (pins & (1 << EC11E1_SW)) == 0;         // Inner shaft switch (active low)
 
     // Process EC11E #2 encoders (High Cut/Low Cut control)
-    processI2CEncoder(m_ec11e2Enc1State, enc2_outerA, enc2_outerB, enc2_sw, EncoderId::EC11E2_ENC1);   // Outer shaft (with switch - non-std wiring)
-    processI2CEncoder(m_ec11e2Enc2State, enc2_innerA, enc2_innerB, false, EncoderId::EC11E2_ENC2);     // Inner shaft (no switch - non-std wiring)
+    processI2CEncoder(m_ec11e2Enc1State, enc2_outerA, enc2_outerB, enc2_sw,
+                      EncoderId::EC11E2_ENC1); // Outer shaft (with switch - non-std wiring)
+    processI2CEncoder(m_ec11e2Enc2State, enc2_innerA, enc2_innerB, false,
+                      EncoderId::EC11E2_ENC2); // Inner shaft (no switch - non-std wiring)
 
     // Process EC11E #1 encoders (AF/RF Gain)
-    processI2CEncoder(m_rfGainState, enc1_innerA, enc1_innerB, false, EncoderId::RF_GAIN);    // Inner shaft (no switch - non-std wiring)
-    processI2CEncoder(m_afGainState, enc1_outerA, enc1_outerB, enc1_sw, EncoderId::AF_GAIN);  // Outer shaft (with switch - non-std wiring)
+    processI2CEncoder(m_rfGainState, enc1_innerA, enc1_innerB, false,
+                      EncoderId::RF_GAIN); // Inner shaft (no switch - non-std wiring)
+    processI2CEncoder(m_afGainState, enc1_outerA, enc1_outerB, enc1_sw,
+                      EncoderId::AF_GAIN); // Outer shaft (with switch - non-std wiring)
 }
 
-void MultiEncoderHandler::processI2CEncoder(I2CEncoderState &state, bool pinA, bool pinB,
-                                            bool pinSw, EncoderId encoderId) {
+void MultiEncoderHandler::processI2CEncoder(I2CEncoderState &state, bool pinA, bool pinB, bool pinSw,
+                                            EncoderId encoderId)
+{
     // Build new 2-bit state
     const uint8_t newState = (pinA ? 0x02 : 0x00) | (pinB ? 0x01 : 0x00);
 
@@ -171,22 +172,22 @@ void MultiEncoderHandler::processI2CEncoder(I2CEncoderState &state, bool pinA, b
             // Accumulate transitions (2 transitions = 1 detent for EC11E encoders)
             state.accumulator += delta;
 
-            ESP_LOGD(TAG, "Encoder %d: delta=%d, accumulator=%d (threshold=%d)",
-                     static_cast<int>(encoderId), delta, state.accumulator, ACCUMULATOR_THRESHOLD);
+            ESP_LOGD(TAG, "Encoder %d: delta=%d, accumulator=%d (threshold=%d)", static_cast<int>(encoderId), delta,
+                     state.accumulator, ACCUMULATOR_THRESHOLD);
 
             // Only fire callback when accumulator reaches threshold
             if (abs(state.accumulator) >= ACCUMULATOR_THRESHOLD) {
                 const int8_t steps = state.accumulator / ACCUMULATOR_THRESHOLD;
-                state.accumulator = state.accumulator % ACCUMULATOR_THRESHOLD;  // Keep remainder
+                state.accumulator = state.accumulator % ACCUMULATOR_THRESHOLD; // Keep remainder
 
-                ESP_LOGV(TAG, "Encoder %d: FIRED steps=%d, remainder=%d",
-                         static_cast<int>(encoderId), steps, state.accumulator);
+                ESP_LOGV(TAG, "Encoder %d: FIRED steps=%d, remainder=%d", static_cast<int>(encoderId), steps,
+                         state.accumulator);
 
                 // AF/RF gain accelerate with rotation speed. EC11E #2 (filter/IF shift)
                 // stays 1:1: it steps discrete filter values that need precise control.
                 const bool isGainEncoder = encoderId == EncoderId::RF_GAIN || encoderId == EncoderId::AF_GAIN;
-                const int32_t outputSteps = isGainEncoder ? steps * getAccelMultiplier(updateAccelBand(state, now))
-                                                          : steps;
+                const int32_t outputSteps =
+                    isGainEncoder ? steps * getAccelMultiplier(updateAccelBand(state, now)) : steps;
 
                 if (m_encoderCallback) {
                     m_encoderCallback(encoderId, outputSteps);
@@ -212,17 +213,19 @@ void MultiEncoderHandler::processI2CEncoder(I2CEncoderState &state, bool pinA, b
     }
 }
 
-int8_t MultiEncoderHandler::decodeQuadrature(uint8_t oldState, uint8_t newState) {
+int8_t MultiEncoderHandler::decodeQuadrature(uint8_t oldState, uint8_t newState)
+{
     return quadrature::decode(oldState, newState);
 }
 
-uint8_t MultiEncoderHandler::updateAccelBand(I2CEncoderState& state, int64_t now) {
+uint8_t MultiEncoderHandler::updateAccelBand(I2CEncoderState &state, int64_t now)
+{
     // Calculate detents per second based on time since last detent
     float detentsPerSec = 0.0f;
     if (state.lastDetentTime > 0) {
         const int64_t timeDelta = now - state.lastDetentTime;
         if (timeDelta > 0) {
-            detentsPerSec = 1000000.0f / static_cast<float>(timeDelta);  // Convert μs to detents/sec
+            detentsPerSec = 1000000.0f / static_cast<float>(timeDelta); // Convert μs to detents/sec
         }
     }
 
@@ -244,14 +247,22 @@ uint8_t MultiEncoderHandler::updateAccelBand(I2CEncoderState& state, int64_t now
         float downThreshold = 0.0f;
 
         switch (state.accelBand) {
-            case 1: downThreshold = ACCEL_BAND1_DETENTS_PER_SEC * (1.0f - ACCEL_HYSTERESIS); break;
-            case 2: downThreshold = ACCEL_BAND2_DETENTS_PER_SEC * (1.0f - ACCEL_HYSTERESIS); break;
-            case 3: downThreshold = ACCEL_BAND3_DETENTS_PER_SEC * (1.0f - ACCEL_HYSTERESIS); break;
-            case 4: downThreshold = ACCEL_BAND4_DETENTS_PER_SEC * (1.0f - ACCEL_HYSTERESIS); break;
+        case 1:
+            downThreshold = ACCEL_BAND1_DETENTS_PER_SEC * (1.0f - ACCEL_HYSTERESIS);
+            break;
+        case 2:
+            downThreshold = ACCEL_BAND2_DETENTS_PER_SEC * (1.0f - ACCEL_HYSTERESIS);
+            break;
+        case 3:
+            downThreshold = ACCEL_BAND3_DETENTS_PER_SEC * (1.0f - ACCEL_HYSTERESIS);
+            break;
+        case 4:
+            downThreshold = ACCEL_BAND4_DETENTS_PER_SEC * (1.0f - ACCEL_HYSTERESIS);
+            break;
         }
 
         if (detentsPerSec > downThreshold) {
-            newBand = state.accelBand;  // Stay in current band (hysteresis)
+            newBand = state.accelBand; // Stay in current band (hysteresis)
         }
     }
 
@@ -260,20 +271,28 @@ uint8_t MultiEncoderHandler::updateAccelBand(I2CEncoderState& state, int64_t now
     return newBand;
 }
 
-int32_t MultiEncoderHandler::getAccelMultiplier(uint8_t band) {
+int32_t MultiEncoderHandler::getAccelMultiplier(uint8_t band)
+{
     // AF/RF gain encoders: aggressive acceleration for 0-255 range
     switch (band) {
-        case 0: return ACCEL_MULT_BAND0;
-        case 1: return ACCEL_MULT_BAND1;
-        case 2: return ACCEL_MULT_BAND2;
-        case 3: return ACCEL_MULT_BAND3;
-        case 4: return ACCEL_MULT_BAND4;
-        default: return ACCEL_MULT_BAND0;
+    case 0:
+        return ACCEL_MULT_BAND0;
+    case 1:
+        return ACCEL_MULT_BAND1;
+    case 2:
+        return ACCEL_MULT_BAND2;
+    case 3:
+        return ACCEL_MULT_BAND3;
+    case 4:
+        return ACCEL_MULT_BAND4;
+    default:
+        return ACCEL_MULT_BAND0;
     }
 }
 
 bool MultiEncoderHandler::ensureGainPrimed(const char *cacheKey, const char *readCommand,
-                                          std::atomic<uint64_t> &lastQueryTime) {
+                                           std::atomic<uint64_t> &lastQueryTime)
+{
     // Re-query at most this often while waiting for the radio to answer.
     constexpr uint64_t PRIME_QUERY_THROTTLE_US = 500000;
 
@@ -287,13 +306,13 @@ bool MultiEncoderHandler::ensureGainPrimed(const char *cacheKey, const char *rea
     if (lastQuery == 0 || (now - lastQuery) >= PRIME_QUERY_THROTTLE_US) {
         lastQueryTime.store(now);
         m_radioManager->dispatchMessage(m_radioManager->getPanelCATHandler(), readCommand);
-        ESP_LOGI(TAG, "%s not cached - querying radio (%s), ignoring this detent",
-                 cacheKey, readCommand);
+        ESP_LOGI(TAG, "%s not cached - querying radio (%s), ignoring this detent", cacheKey, readCommand);
     }
     return false;
 }
 
-void MultiEncoderHandler::configureDefaultCallbacks() {
+void MultiEncoderHandler::configureDefaultCallbacks()
+{
     // Guard window for AF gain switch press (ignore rotation within 150ms)
     static constexpr uint64_t AF_SWITCH_GUARD_US = 150000;
 
@@ -370,15 +389,12 @@ void MultiEncoderHandler::configureDefaultCallbacks() {
             // Multi-knob encoder: UI adjustment mode or normal CH command mode
             // When UI mode is active, adjust the UI value instead of sending CH commands
 
-            if (m_radioManager->isUIModeActive())
-            {
+            if (m_radioManager->isUIModeActive()) {
                 // UI mode: adjust the active control value
                 m_radioManager->adjustUIValue(static_cast<int>(delta));
                 m_radioManager->recordEncoderActivity();
                 ESP_LOGV(TAG, "MULTI_KNOB: UI value adjusted (delta=%ld)", delta);
-            }
-            else
-            {
+            } else {
                 // Normal mode: Send CH (MULTI/CH encoder) CAT commands to radio
                 // CH0; = Up one step (CW rotation), CH1; = Down one step (CCW rotation)
                 const int32_t absDelta = std::abs(delta);
@@ -403,7 +419,7 @@ void MultiEncoderHandler::configureDefaultCallbacks() {
 
                 m_radioManager->setIfShift(newShift);
                 ESP_LOGI(TAG, "EC11E2_ENC1: IF Shift %d -> %d Hz", currentShift, newShift);
-            } else if (currentMode == 1 || currentMode == 2 || currentMode == 5) {  // LSB/USB/AM
+            } else if (currentMode == 1 || currentMode == 2 || currentMode == 5) { // LSB/USB/AM
                 // High Cut: adjust by delta
                 m_radioManager->setHighCut(static_cast<int>(delta));
                 ESP_LOGV(TAG, "EC11E2_ENC1: HIGH CUT adjusted (delta=%ld)", delta);
@@ -417,7 +433,7 @@ void MultiEncoderHandler::configureDefaultCallbacks() {
             // EC11E #2 Encoder 2 (Inner shaft with switch): Low Cut (LSB/USB/AM) or Filter Width (CW/FM/FSK)
             const int currentMode = state.mode.load();
 
-            if (currentMode == 1 || currentMode == 2 || currentMode == 5) {  // LSB/USB/AM
+            if (currentMode == 1 || currentMode == 2 || currentMode == 5) { // LSB/USB/AM
                 // Low Cut: adjust by delta
                 m_radioManager->setLowCut(static_cast<int>(delta));
                 ESP_LOGV(TAG, "EC11E2_ENC2: LOW CUT adjusted (delta=%ld)", delta);
@@ -460,7 +476,7 @@ void MultiEncoderHandler::configureDefaultCallbacks() {
             // Record timestamp of switch press to guard against accidental rotation
             m_afGainSwitchPressTime.store(esp_timer_get_time());
 
-            m_afMuted = !m_afMuted;  // Toggle mute state
+            m_afMuted = !m_afMuted; // Toggle mute state
 
             if (m_afMuted) {
                 // Mute: save current gain and set to 0
@@ -482,20 +498,16 @@ void MultiEncoderHandler::configureDefaultCallbacks() {
 
         case EncoderId::MULTI_KNOB:
             // Multi-knob switch: Confirm UI mode selection or toggle VFO
-            if (m_radioManager->isUIModeActive())
-            {
+            if (m_radioManager->isUIModeActive()) {
                 // UI mode active: confirm and apply the value, then exit UI mode
                 ESP_LOGI(TAG, "MULTI_KNOB: Confirming UI selection");
-                m_radioManager->exitUIMode(true);  // Apply the value
-            }
-            else
-            {
+                m_radioManager->exitUIMode(true); // Apply the value
+            } else {
                 // Normal mode: Toggle VFO A/B (FR command)
                 const int currentVfo = state.currentRxVfo.load();
                 const char *command = (currentVfo == 0) ? "FR1;" : "FR0;";
                 m_radioManager->dispatchMessage(m_radioManager->getPanelCATHandler(), command);
-                ESP_LOGI(TAG, "MULTI_KNOB: VFO toggle %s -> %s",
-                         currentVfo == 0 ? "A" : "B",
+                ESP_LOGI(TAG, "MULTI_KNOB: VFO toggle %s -> %s", currentVfo == 0 ? "A" : "B",
                          currentVfo == 0 ? "B" : "A");
             }
             break;
@@ -508,7 +520,7 @@ void MultiEncoderHandler::configureDefaultCallbacks() {
                 // Reset IF Shift: centre the passband on the CW pitch
                 m_radioManager->resetIfShift();
                 ESP_LOGI(TAG, "EC11E2_ENC1: IF Shift reset to the CW pitch");
-            } else if (currentMode == 1 || currentMode == 2 || currentMode == 5) {  // LSB/USB/AM
+            } else if (currentMode == 1 || currentMode == 2 || currentMode == 5) { // LSB/USB/AM
                 // Reset High Cut to default
                 ESP_LOGI(TAG, "EC11E2_ENC1: High cut reset");
                 // TODO: Implement high cut reset to default value

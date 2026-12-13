@@ -18,11 +18,12 @@ public:
     StaticTaskJoin() : parked_(xSemaphoreCreateBinaryStatic(&parkedBuffer_)) {}
     ~StaticTaskJoin() { vSemaphoreDelete(parked_); }
 
-    StaticTaskJoin(const StaticTaskJoin&) = delete;
-    StaticTaskJoin& operator=(const StaticTaskJoin&) = delete;
+    StaticTaskJoin(const StaticTaskJoin &) = delete;
+    StaticTaskJoin &operator=(const StaticTaskJoin &) = delete;
 
     /// Task side, last action: signal the owner and suspend for good.
-    [[noreturn]] void park() {
+    [[noreturn]] void park()
+    {
         xSemaphoreGive(parked_);
         for (;;) {
             vTaskSuspend(nullptr);
@@ -30,7 +31,8 @@ public:
     }
 
     /// Owner side, after asking the task to stop: wait for park(), then delete.
-    void join(const TaskHandle_t task) {
+    void join(const TaskHandle_t task)
+    {
         xSemaphoreTake(parked_, portMAX_DELAY);
         // After the give the task only has vTaskSuspend() left to run; wait until
         // it is off the CPU before deleting it.

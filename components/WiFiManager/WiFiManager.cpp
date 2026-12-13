@@ -8,32 +8,32 @@
 
 namespace wifi {
 
-const char* WiFiManager::TAG = "WiFiManager";
+const char *WiFiManager::TAG = "WiFiManager";
 
 WiFiManager::WiFiManager()
-    : wifiEventGroup_(nullptr)
-    , netifSta_(nullptr)
-    , status_(WiFiStatus::DISCONNECTED)
-    , initialized_(false)
-    , retryCount_(0) {
+    : wifiEventGroup_(nullptr), netifSta_(nullptr), status_(WiFiStatus::DISCONNECTED), initialized_(false),
+      retryCount_(0)
+{
     ESP_LOGD(TAG, "WiFiManager created");
 }
 
-WiFiManager::~WiFiManager() {
+WiFiManager::~WiFiManager()
+{
     cleanup();
 }
 
-bool WiFiManager::initialize() {
+bool WiFiManager::initialize()
+{
     if (initialized_) {
         ESP_LOGW(TAG, "WiFi already initialized");
         return true;
     }
-    
+
     ESP_LOGI(TAG, "Initializing WiFi subsystem");
 
     // Every failure below is recoverable for the firmware as a whole: return
     // false so the caller runs without WiFi instead of aborting the boot.
-    const auto fail = [this](const char* step, esp_err_t err) {
+    const auto fail = [this](const char *step, esp_err_t err) {
         ESP_LOGE(TAG, "WiFi init failed at %s: %s", step, esp_err_to_name(err));
         cleanup();
         return false;
@@ -130,33 +130,34 @@ bool WiFiManager::initialize() {
     return true;
 }
 
-bool WiFiManager::connect() {
+bool WiFiManager::connect()
+{
     if (!initialized_) {
         ESP_LOGE(TAG, "WiFi not initialized");
         return false;
     }
-    
+
     // Check if SSID is configured
 #ifndef CONFIG_WIFI_SSID
     ESP_LOGE(TAG, "WiFi SSID not configured - check KConfig settings");
     return false;
 #endif
-    
+
     if (strlen(CONFIG_WIFI_SSID) == 0) {
         ESP_LOGE(TAG, "WiFi SSID is empty - configure in KConfig");
         return false;
     }
-    
+
     ESP_LOGI(TAG, "Connecting to WiFi SSID: %s", CONFIG_WIFI_SSID);
-    
+
     // Configure WiFi
     wifi_config_t wifiConfig = {};
-    strncpy((char*)wifiConfig.sta.ssid, CONFIG_WIFI_SSID, sizeof(wifiConfig.sta.ssid) - 1);
-    
+    strncpy((char *)wifiConfig.sta.ssid, CONFIG_WIFI_SSID, sizeof(wifiConfig.sta.ssid) - 1);
+
 #ifdef CONFIG_WIFI_PASSWORD
-    strncpy((char*)wifiConfig.sta.password, CONFIG_WIFI_PASSWORD, sizeof(wifiConfig.sta.password) - 1);
+    strncpy((char *)wifiConfig.sta.password, CONFIG_WIFI_PASSWORD, sizeof(wifiConfig.sta.password) - 1);
 #endif
-    
+
     // Set threshold authmode - use WPA_WPA2_PSK for broader compatibility
     // This allows connection to both WPA and WPA2 networks
     wifiConfig.sta.threshold.authmode = WIFI_AUTH_WPA_WPA2_PSK;
@@ -166,7 +167,7 @@ bool WiFiManager::connect() {
     // Enable scan for specific SSID (faster connection)
     wifiConfig.sta.scan_method = WIFI_ALL_CHANNEL_SCAN;
     wifiConfig.sta.sort_method = WIFI_CONNECT_AP_BY_SIGNAL;
-    
+
     esp_err_t err = esp_wifi_set_config(WIFI_IF_STA, &wifiConfig);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "WiFi set_config failed: %s", esp_err_to_name(err));
@@ -193,56 +194,58 @@ bool WiFiManager::connect() {
         ESP_LOGE(TAG, "WiFi connect failed: %s", esp_err_to_name(err));
         return false;
     }
-    
+
     status_.store(WiFiStatus::CONNECTING);
     return true;
 }
 
-void WiFiManager::disconnect() {
+void WiFiManager::disconnect()
+{
     if (!initialized_) {
         return;
     }
-    
+
     ESP_LOGI(TAG, "Disconnecting from WiFi");
     esp_wifi_disconnect();
     status_.store(WiFiStatus::DISCONNECTED);
     xEventGroupClearBits(wifiEventGroup_, WIFI_CONNECTED_BIT);
 }
 
-WiFiStatus WiFiManager::getStatus() const {
+WiFiStatus WiFiManager::getStatus() const
+{
     return status_.load();
 }
 
-bool WiFiManager::isConnected() const {
+bool WiFiManager::isConnected() const
+{
     return status_.load() == WiFiStatus::CONNECTED;
 }
 
-std::string WiFiManager::getIpAddress() const {
+std::string WiFiManager::getIpAddress() const
+{
     if (!netifSta_ || !isConnected()) {
         return "";
     }
-    
+
     esp_netif_ip_info_t ipInfo;
     if (esp_netif_get_ip_info(netifSta_, &ipInfo) != ESP_OK) {
         return "";
     }
-    
+
     char ipStr[16];
     snprintf(ipStr, sizeof(ipStr), IPSTR, IP2STR(&ipInfo.ip));
     return std::string(ipStr);
 }
 
-bool WiFiManager::waitForConnection(uint32_t timeoutMs) {
+bool WiFiManager::waitForConnection(uint32_t timeoutMs)
+{
     if (!wifiEventGroup_) {
         return false;
     }
 
     ESP_LOGI(TAG, "Waiting for WiFi connection (timeout: %lu ms)", timeoutMs);
 
-    EventBits_t bits = xEventGroupWaitBits(wifiEventGroup_,
-                                           WIFI_CONNECTED_BIT | WIFI_FAIL_BIT,
-                                           pdFALSE,
-                                           pdFALSE,
+    EventBits_t bits = xEventGroupWaitBits(wifiEventGroup_, WIFI_CONNECTED_BIT | WIFI_FAIL_BIT, pdFALSE, pdFALSE,
                                            pdMS_TO_TICKS(timeoutMs));
 
     if (bits & WIFI_CONNECTED_BIT) {
@@ -257,7 +260,8 @@ bool WiFiManager::waitForConnection(uint32_t timeoutMs) {
     }
 }
 
-int WiFiManager::scanNetworks() {
+int WiFiManager::scanNetworks()
+{
     if (!initialized_) {
         ESP_LOGE(TAG, "WiFi not initialized - call initialize() first");
         return -1;
@@ -274,10 +278,10 @@ int WiFiManager::scanNetworks() {
 
     // Configure scan - all channels, active scan
     wifi_scan_config_t scanConfig = {};
-    scanConfig.ssid = nullptr;        // Scan all SSIDs
-    scanConfig.bssid = nullptr;       // Scan all BSSIDs
-    scanConfig.channel = 0;           // Scan all channels
-    scanConfig.show_hidden = true;    // Include hidden networks
+    scanConfig.ssid = nullptr;     // Scan all SSIDs
+    scanConfig.bssid = nullptr;    // Scan all BSSIDs
+    scanConfig.channel = 0;        // Scan all channels
+    scanConfig.show_hidden = true; // Include hidden networks
     scanConfig.scan_type = WIFI_SCAN_TYPE_ACTIVE;
     scanConfig.scan_time.active.min = 100;
     scanConfig.scan_time.active.max = 300;
@@ -301,7 +305,7 @@ int WiFiManager::scanNetworks() {
     ESP_LOGI(TAG, "Found %d WiFi networks:", apCount);
 
     // Allocate memory for AP records
-    wifi_ap_record_t* apRecords = new (std::nothrow) wifi_ap_record_t[apCount];
+    wifi_ap_record_t *apRecords = new (std::nothrow) wifi_ap_record_t[apCount];
     if (!apRecords) {
         ESP_LOGE(TAG, "Failed to allocate memory for scan results");
         return -1;
@@ -316,7 +320,7 @@ int WiFiManager::scanNetworks() {
 
     // Log each network with signal strength interpretation
     for (uint16_t i = 0; i < apCount; i++) {
-        const char* signalQuality;
+        const char *signalQuality;
         if (apRecords[i].rssi >= -50) {
             signalQuality = "Excellent";
         } else if (apRecords[i].rssi >= -60) {
@@ -329,35 +333,45 @@ int WiFiManager::scanNetworks() {
             signalQuality = "Very Weak";
         }
 
-        const char* authMode;
+        const char *authMode;
         switch (apRecords[i].authmode) {
-            case WIFI_AUTH_OPEN:            authMode = "Open"; break;
-            case WIFI_AUTH_WEP:             authMode = "WEP"; break;
-            case WIFI_AUTH_WPA_PSK:         authMode = "WPA"; break;
-            case WIFI_AUTH_WPA2_PSK:        authMode = "WPA2"; break;
-            case WIFI_AUTH_WPA_WPA2_PSK:    authMode = "WPA/WPA2"; break;
-            case WIFI_AUTH_WPA3_PSK:        authMode = "WPA3"; break;
-            case WIFI_AUTH_WPA2_WPA3_PSK:   authMode = "WPA2/WPA3"; break;
-            default:                        authMode = "Other"; break;
+        case WIFI_AUTH_OPEN:
+            authMode = "Open";
+            break;
+        case WIFI_AUTH_WEP:
+            authMode = "WEP";
+            break;
+        case WIFI_AUTH_WPA_PSK:
+            authMode = "WPA";
+            break;
+        case WIFI_AUTH_WPA2_PSK:
+            authMode = "WPA2";
+            break;
+        case WIFI_AUTH_WPA_WPA2_PSK:
+            authMode = "WPA/WPA2";
+            break;
+        case WIFI_AUTH_WPA3_PSK:
+            authMode = "WPA3";
+            break;
+        case WIFI_AUTH_WPA2_WPA3_PSK:
+            authMode = "WPA2/WPA3";
+            break;
+        default:
+            authMode = "Other";
+            break;
         }
 
-        ESP_LOGI(TAG, "  [%2d] %-32s  CH:%2d  RSSI:%4d dBm (%s)  Auth:%s",
-                 i + 1,
-                 (const char*)apRecords[i].ssid,
-                 apRecords[i].primary,
-                 apRecords[i].rssi,
-                 signalQuality,
-                 authMode);
+        ESP_LOGI(TAG, "  [%2d] %-32s  CH:%2d  RSSI:%4d dBm (%s)  Auth:%s", i + 1, (const char *)apRecords[i].ssid,
+                 apRecords[i].primary, apRecords[i].rssi, signalQuality, authMode);
     }
 
     // Check if target SSID is in list
 #ifdef CONFIG_WIFI_SSID
     bool targetFound = false;
     for (uint16_t i = 0; i < apCount; i++) {
-        if (strcmp((const char*)apRecords[i].ssid, CONFIG_WIFI_SSID) == 0) {
+        if (strcmp((const char *)apRecords[i].ssid, CONFIG_WIFI_SSID) == 0) {
             targetFound = true;
-            ESP_LOGI(TAG, "Target SSID '%s' found with RSSI %d dBm",
-                     CONFIG_WIFI_SSID, apRecords[i].rssi);
+            ESP_LOGI(TAG, "Target SSID '%s' found with RSSI %d dBm", CONFIG_WIFI_SSID, apRecords[i].rssi);
             break;
         }
     }
@@ -371,68 +385,66 @@ int WiFiManager::scanNetworks() {
     return static_cast<int>(apCount);
 }
 
-void WiFiManager::wifiEventHandler(void* arg, esp_event_base_t eventBase,
-                                   int32_t eventId, void* eventData) {
-    WiFiManager* manager = static_cast<WiFiManager*>(arg);
+void WiFiManager::wifiEventHandler(void *arg, esp_event_base_t eventBase, int32_t eventId, void *eventData)
+{
+    WiFiManager *manager = static_cast<WiFiManager *>(arg);
     manager->handleWifiEvent(eventBase, eventId, eventData);
 }
 
-void WiFiManager::ipEventHandler(void* arg, esp_event_base_t eventBase,
-                                 int32_t eventId, void* eventData) {
-    WiFiManager* manager = static_cast<WiFiManager*>(arg);
+void WiFiManager::ipEventHandler(void *arg, esp_event_base_t eventBase, int32_t eventId, void *eventData)
+{
+    WiFiManager *manager = static_cast<WiFiManager *>(arg);
     manager->handleWifiEvent(eventBase, eventId, eventData);
 }
 
-void WiFiManager::handleWifiEvent(esp_event_base_t eventBase, int32_t eventId, void* eventData) {
+void WiFiManager::handleWifiEvent(esp_event_base_t eventBase, int32_t eventId, void *eventData)
+{
     if (eventBase == WIFI_EVENT) {
         switch (eventId) {
-            case WIFI_EVENT_STA_START:
-                ESP_LOGI(TAG, "WiFi station started");
-                break;
-                
-            case WIFI_EVENT_STA_CONNECTED:
-                ESP_LOGI(TAG, "WiFi station connected");
-                break;
-                
-            case WIFI_EVENT_STA_DISCONNECTED: {
-                wifi_event_sta_disconnected_t* disconnected =
-                    static_cast<wifi_event_sta_disconnected_t*>(eventData);
-                ESP_LOGW(TAG, "WiFi disconnected (reason: %d)", disconnected->reason);
-                status_.store(WiFiStatus::DISCONNECTED);
-                xEventGroupClearBits(wifiEventGroup_, WIFI_CONNECTED_BIT);
+        case WIFI_EVENT_STA_START:
+            ESP_LOGI(TAG, "WiFi station started");
+            break;
+
+        case WIFI_EVENT_STA_CONNECTED:
+            ESP_LOGI(TAG, "WiFi station connected");
+            break;
+
+        case WIFI_EVENT_STA_DISCONNECTED: {
+            wifi_event_sta_disconnected_t *disconnected = static_cast<wifi_event_sta_disconnected_t *>(eventData);
+            ESP_LOGW(TAG, "WiFi disconnected (reason: %d)", disconnected->reason);
+            status_.store(WiFiStatus::DISCONNECTED);
+            xEventGroupClearBits(wifiEventGroup_, WIFI_CONNECTED_BIT);
 
 #ifdef CONFIG_WIFI_MAXIMUM_RETRY
-                // Immediate retry budget: reconnect right away (no delay).
-                if (retryCount_ < CONFIG_WIFI_MAXIMUM_RETRY) {
-                    retryCount_++;
-                    ESP_LOGI(TAG, "Retrying WiFi connection (%d/%d)...",
-                             retryCount_, CONFIG_WIFI_MAXIMUM_RETRY);
-                    esp_wifi_connect();
-                } else {
+            // Immediate retry budget: reconnect right away (no delay).
+            if (retryCount_ < CONFIG_WIFI_MAXIMUM_RETRY) {
+                retryCount_++;
+                ESP_LOGI(TAG, "Retrying WiFi connection (%d/%d)...", retryCount_, CONFIG_WIFI_MAXIMUM_RETRY);
+                esp_wifi_connect();
+            } else {
 #ifdef CONFIG_WIFI_AUTO_RECONNECT
-                    // Budget spent: keep retrying with exponential backoff so a
-                    // runtime AP loss recovers without a power cycle. retryCount_
-                    // stays pinned so every future drop lands here until GOT_IP.
-                    scheduleReconnect();
+                // Budget spent: keep retrying with exponential backoff so a
+                // runtime AP loss recovers without a power cycle. retryCount_
+                // stays pinned so every future drop lands here until GOT_IP.
+                scheduleReconnect();
 #else
-                    ESP_LOGE(TAG, "Max retries (%d) exhausted - giving up",
-                             CONFIG_WIFI_MAXIMUM_RETRY);
-                    xEventGroupSetBits(wifiEventGroup_, WIFI_FAIL_BIT);
-#endif
-                }
-#else
+                ESP_LOGE(TAG, "Max retries (%d) exhausted - giving up", CONFIG_WIFI_MAXIMUM_RETRY);
                 xEventGroupSetBits(wifiEventGroup_, WIFI_FAIL_BIT);
 #endif
-                break;
             }
-                
-            default:
-                break;
+#else
+            xEventGroupSetBits(wifiEventGroup_, WIFI_FAIL_BIT);
+#endif
+            break;
+        }
+
+        default:
+            break;
         }
     } else if (eventBase == IP_EVENT && eventId == IP_EVENT_STA_GOT_IP) {
-        ip_event_got_ip_t* event = static_cast<ip_event_got_ip_t*>(eventData);
+        ip_event_got_ip_t *event = static_cast<ip_event_got_ip_t *>(eventData);
         ESP_LOGI(TAG, "Got IP address: " IPSTR, IP2STR(&event->ip_info.ip));
-        retryCount_ = 0;  // Reset retry counter on successful connection
+        retryCount_ = 0; // Reset retry counter on successful connection
 #ifdef CONFIG_WIFI_AUTO_RECONNECT
         // Cancel any pending backoff reconnect and reset the delay.
         if (reconnectTimer_) {
@@ -456,34 +468,35 @@ void WiFiManager::handleWifiEvent(esp_event_base_t eventBase, int32_t eventId, v
 }
 
 #ifdef CONFIG_WIFI_AUTO_RECONNECT
-void WiFiManager::scheduleReconnect() {
+void WiFiManager::scheduleReconnect()
+{
     if (!reconnectTimer_) {
         // No timer available - fall back to failing so callers aren't left hanging.
         xEventGroupSetBits(wifiEventGroup_, WIFI_FAIL_BIT);
         return;
     }
 
-    ESP_LOGW(TAG, "Auto-reconnect: retrying in %lu ms",
-             static_cast<unsigned long>(reconnectBackoffMs_));
+    ESP_LOGW(TAG, "Auto-reconnect: retrying in %lu ms", static_cast<unsigned long>(reconnectBackoffMs_));
 
-    esp_timer_stop(reconnectTimer_);  // ensure not already armed
-    esp_timer_start_once(reconnectTimer_,
-                         static_cast<uint64_t>(reconnectBackoffMs_) * 1000ULL);
+    esp_timer_stop(reconnectTimer_); // ensure not already armed
+    esp_timer_start_once(reconnectTimer_, static_cast<uint64_t>(reconnectBackoffMs_) * 1000ULL);
 
     // Double the delay for next time, capped.
     const uint32_t next = reconnectBackoffMs_ * 2;
     reconnectBackoffMs_ = (next > RECONNECT_BACKOFF_MAX_MS) ? RECONNECT_BACKOFF_MAX_MS : next;
 }
 
-void WiFiManager::reconnectTimerCallback(void* arg) {
-    WiFiManager* self = static_cast<WiFiManager*>(arg);
+void WiFiManager::reconnectTimerCallback(void *arg)
+{
+    WiFiManager *self = static_cast<WiFiManager *>(arg);
     ESP_LOGI(TAG, "Auto-reconnect: attempting connection");
     self->status_.store(WiFiStatus::CONNECTING);
     esp_wifi_connect();
 }
 #endif
 
-void WiFiManager::cleanup() {
+void WiFiManager::cleanup()
+{
 #ifdef CONFIG_WIFI_AUTO_RECONNECT
     if (reconnectTimer_) {
         esp_timer_stop(reconnectTimer_);
@@ -507,12 +520,12 @@ void WiFiManager::cleanup() {
         esp_netif_destroy_default_wifi(netifSta_);
         netifSta_ = nullptr;
     }
-    
+
     if (wifiEventGroup_) {
         vEventGroupDelete(wifiEventGroup_);
         wifiEventGroup_ = nullptr;
     }
-    
+
     status_.store(WiFiStatus::DISCONNECTED);
 }
 
