@@ -112,44 +112,43 @@ namespace {
 
     struct DisplayPath {
         const char *name;
-        bool writesWhenEnabled; // asserted in the UIDE1 round (paths whose output is certain)
         void (*run)(radio::RadioManager &rm, int round);
     };
 
     const DisplayPath kDisplayPaths[] = {
-        {"sendToDisplay (EncoderHandler FA/FB, ButtonHandler UIBL)", true,
+        {"sendToDisplay (EncoderHandler FA/FB, ButtonHandler UIBL)",
          [](radio::RadioManager &rm, int) { rm.sendToDisplay("FA00014150000;"); }},
-        {"sendToSource(Display) (TX watchdog RX;)", true,
+        {"sendToSource(Display) (TX watchdog RX;)",
          [](radio::RadioManager &rm, int) { rm.sendToSource(CommandSource::Display, "RX;"); }},
-        {"refreshDisplayFrequencies (UIXD)", true,
+        {"refreshDisplayFrequencies (UIXD)",
          [](radio::RadioManager &rm, int) { rm.refreshDisplayFrequencies(); }},
-        {"updatePowerState UIBL", true,
+        {"updatePowerState UIBL",
          [](radio::RadioManager &rm, int) {
              rm.updatePowerState(false);
              rm.updatePowerState(true);
          }},
-        {"signalUserActivity UIPS", true,
+        {"signalUserActivity UIPS",
          [](radio::RadioManager &rm, int) {
              rm.getState().lastUipsSendTime.store(0);
              rm.signalUserActivity();
          }},
-        {"UI popup frames", true,
+        {"UI popup frames",
          [](radio::RadioManager &rm, int) {
              rm.enterUIMode(radio::UIControl::CarrierLevel, 5, 0, 20, 1);
              rm.adjustUIValue(1);
              rm.exitUIMode(false);
          }},
-        {"display CATHandler reply channel", true,
+        {"display CATHandler reply channel",
          [](radio::RadioManager &rm, int) { rm.displayChannel().sendMessage("ID023;"); }},
-        {"UICommandHandler reply (UIXD;)", true,
+        {"UICommandHandler reply (UIXD;)",
          [](radio::RadioManager &rm, int) { rm.getLocalCATHandler().parseMessage("UIXD;"); }},
-        {"radio answer forwarded to the display", false,
+        {"radio answer forwarded to the display",
          [](radio::RadioManager &rm, int round) {
              rm.getRemoteCATHandler().parseMessage(round == 0 ? "FA00014150000;" : "FA00014160000;");
          }},
-        {"panel SET mirrored to the display", false,
+        {"panel SET mirrored to the display",
          [](radio::RadioManager &rm, int) { rm.dispatchMessage(rm.getPanelCATHandler(), "AG0100;"); }},
-        {"USB SET mirrored to the display", false,
+        {"USB SET mirrored to the display",
          [](radio::RadioManager &rm, int) { rm.getLocalCATHandler().parseMessage("MD2;"); }},
     };
 
@@ -157,13 +156,11 @@ namespace {
         ManagerFixture f;
         auto &display = *f.display;
 
-        // UIDE1: the paths reach the display.
+        // UIDE1: every path reaches the display, so the UIDE0 round below is not vacuous.
         for (const DisplayPath &path : kDisplayPaths) {
             display.clearSentMessages();
             path.run(*f.rm, 0);
-            if (path.writesWhenEnabled) {
-                TEST_ASSERT_FALSE_MESSAGE(display.sentMessages.empty(), path.name);
-            }
+            TEST_ASSERT_FALSE_MESSAGE(display.sentMessages.empty(), path.name);
         }
 
         f.rm->getLocalCATHandler().parseMessage("UIDE0;");

@@ -131,9 +131,11 @@ namespace {
 
     void test_ui_timeout_dismisses_without_applying() {
         UiFixture f;
-        f.rm->enterUIMode(UIControl::CarrierLevel, 5, 0, 20, 1, 1000);
+        f.rm->enterUIMode(UIControl::CarrierLevel, 5, 0, 20, 1, 1000);  // 1 ms timeout
         f.radioSerial->sentMessages.clear();
-        vTaskDelay(pdMS_TO_TICKS(10));
+        // A 1-tick delay can end just after the next tick boundary (microseconds
+        // later); two ticks always cover at least one full tick, well past 1 ms.
+        vTaskDelay(2);
         f.rm->checkUITimeout();
         TEST_ASSERT_FALSE(f.rm->isUIModeActive());
         TEST_ASSERT_TRUE_MESSAGE(f.radioSerial->sentMessages.empty(), "a timed-out popup applies nothing");
