@@ -22,35 +22,6 @@ namespace radio::cat {
     class ParserUtils {
     public:
         /**
-         * @brief Parse frequency value from string
-         * @param freqStr String view containing frequency digits
-         * @return Parsed frequency in Hz, or 0 on error
-         */
-        static inline uint64_t parseFrequency(std::string_view freqStr) {
-            uint64_t freq = 0;
-            auto result = std::from_chars(freqStr.data(), freqStr.data() + freqStr.size(), freq);
-            // Check that parsing succeeded AND consumed the entire string
-            return (result.ec == std::errc{} && result.ptr == freqStr.data() + freqStr.size()) ? freq : 0;
-        }
-
-        /**
-         * @brief Parse integer value from string with optional whitespace handling
-         * @param valStr String view containing integer
-         * @return Parsed integer, or -1 on error
-         */
-        static inline int parseInt(std::string_view valStr) {
-            // Trim leading whitespace as std::from_chars is strict
-            if (const size_t first_char = valStr.find_first_not_of(" \t"); first_char != std::string_view::npos) {
-                valStr = valStr.substr(first_char);
-            }
-
-            int value = 0;
-            auto result = std::from_chars(valStr.data(), valStr.data() + valStr.size(), value);
-            // Check that parsing succeeded AND consumed the entire string
-            return (result.ec == std::errc{} && result.ptr == valStr.data() + valStr.size()) ? value : -1;
-        }
-
-        /**
          * @brief Strict integer parse: whole string must be digits (leading '-' allowed for signed T).
          * @return parsed value, or std::nullopt on empty/invalid/overflow input. Never throws.
          */
@@ -60,15 +31,6 @@ namespace radio::cat {
             const auto result = std::from_chars(text.data(), text.data() + text.size(), value);
             if (result.ec != std::errc{} || result.ptr != text.data() + text.size()) return std::nullopt;
             return value;
-        }
-
-        /**
-         * @brief Parse boolean value from single character
-         * @param valStr String view containing '0' or '1'
-         * @return true if '1', false otherwise
-         */
-        static inline bool parseBool(std::string_view valStr) {
-            return valStr.length() == 1 && valStr[0] == '1';
         }
 
         /**
@@ -100,19 +62,16 @@ namespace radio::cat {
         }
 
         /**
-         * @brief Sanitize CAT frame by removing radio firmware quirks
+         * @brief Sanitize CAT frame by removing a radio firmware quirk
          *
-         * The TS-590SG sometimes emits malformed error markers like "?;COMMAND;"
-         * or "RESPONSE?;" which are protocol-level quirks that should be handled
-         * at the parser layer, not the transport layer.
-         *
-         * Leading "?;" before a valid command is stripped to recover the command.
-         * Trailing "?;" is stripped entirely (both '?' and ';'), producing an
+         * The TS-590SG sometimes emits a malformed error marker like "RESPONSE?;",
+         * a protocol-level quirk handled at the parser layer, not the transport layer.
+         * The trailing "?;" is stripped entirely (both '?' and ';'), producing an
          * unterminated frame that will fail CAT validation and be dropped.
          * This is intentional: trailing "?;" indicates a radio error condition.
+         * (A leading "?;" never reaches here: splitCATMessage ends a frame at each ';'.)
          *
          * Examples:
-         *   "?;FA14070000;" -> "FA14070000;" (leading error marker stripped)
          *   "FA14070000?;" -> "FA14070000"   (error frame, will fail validation)
          *   "FA14070000;" -> "FA14070000;"   (unchanged)
          *
@@ -120,12 +79,6 @@ namespace radio::cat {
          * @return Sanitized frame view (may point into original frame)
          */
         static inline std::string_view sanitizeFrame(std::string_view frame) {
-            // Strip leading "?;" if it appears before another command
-            // Example: "?;FA14070000;" -> "FA14070000;"
-            if (frame.length() > 3 && frame.starts_with("?;") && frame[2] != ';') {
-                frame.remove_prefix(2);
-            }
-
             // Strip trailing "?;" quirk from radio responses
             // Removes both '?' and ';', producing an unterminated frame that will
             // fail CAT validation. This effectively drops error-tagged responses.
@@ -155,32 +108,6 @@ namespace radio::cat {
                 return std::string_view{};
             }
             return cmd.substr(2, cmd.length() - 3);
-        }
-
-        /**
-         * @brief Check if command is a query (no parameters)
-         * @param cmd Command string
-         * @return true if query format (e.g., "FA;")
-         */
-        static inline bool isQuery(std::string_view cmd) {
-            if (cmd.length() < 3 || !cmd.ends_with(";")) {
-                return false;
-            }
-
-            // Most queries are 3 characters long (e.g., "FA;")
-            if (cmd.length() == 3 && cmd.ends_with(';')) {
-                return true;
-            }
-
-            // Some queries are longer (e.g., "EX006;")
-            if (cmd.starts_with("EX") && cmd.length() == 6) {
-                return true;
-            }
-            if (cmd.starts_with("CD0;") || cmd.starts_with("CD1;")) {
-                return true;
-            }
-
-            return false;
         }
 
         /**
@@ -249,68 +176,6 @@ namespace radio::cat {
             }
 
             return commandCount;
-        }
-
-        /**
-         * @brief Validate and parse a simple integer parameter command
-         * @param cmd Command string
-         * @param prefix Expected command prefix (e.g., "AG")
-         * @param minVal Minimum valid value
-         * @param maxVal Maximum valid value
-         * @param value Output parameter for parsed value
-         * @return true if valid and parsed successfully
-         */
-        static inline bool parseSimpleIntCommand(std::string_view cmd, std::string_view prefix,
-                                                 int minVal, int maxVal, int &value) {
-            if (!cmd.starts_with(prefix) || cmd.length() < prefix.length() + 1) {
-                return false;
-            }
-
-            // Handle query format (e.g., "AG;")
-            if (cmd.length() == prefix.length() + 1 && cmd.ends_with(";")) {
-                value = -1; // Indicate query
-                return true;
-            }
-
-            // Parse the parameter
-            std::string_view param = getParameters(cmd);
-            if (param.empty()) {
-                return false;
-            }
-
-            value = parseInt(param);
-            return value >= minVal && value <= maxVal;
-        }
-
-        /**
-         * @brief Parse frequency command (FA/FB format)
-         * @param cmd Command string
-         * @param isVfoA true for FA, false for FB
-         * @param frequency Output parameter for parsed frequency
-         * @return 0=invalid, 1=query, 2=set command
-         */
-        static inline int parseFrequencyCommand(std::string_view cmd, bool isVfoA, uint64_t &frequency) {
-            const std::string_view prefix = isVfoA ? "FA" : "FB";
-
-            if (!cmd.starts_with(prefix)) {
-                return 0; // Invalid
-            }
-
-            // Query format: "FA;" or "FB;" (exactly 3 chars)
-            if (cmd.length() == 3 && cmd.back() == ';') {
-                return 1; // Query
-            }
-
-            if (cmd.length() >= 14) {
-                // FAxxxxxxxxxx; format
-                std::string_view param = getParameters(cmd);
-                frequency = parseFrequency(param);
-                if (frequency > 0) {
-                    return 2; // Set command
-                }
-            }
-
-            return 0; // Invalid
         }
 
         /**

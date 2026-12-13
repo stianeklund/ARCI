@@ -3,69 +3,48 @@
 #include "esp_log.h"
 #include "esp_timer.h"
 #include <algorithm>
+#include <array>
 #include <cstring>
-#include <unordered_map>
+#include <string_view>
 
+#include "CatSpec.h"
 #include "RadioManager.h"
 #include "sdkconfig.h"
 
 namespace radio {
 
-    // Mapping of SET commands to their corresponding READ commands for auto-query
-    static const std::unordered_map<std::string, std::string> setToReadMap = {
-        // Frequency and VFO commands
-        {"FA", "FA;"},     // VFO A frequency 
-        {"FB", "FB;"},     // VFO B frequency
-        {"FR", "FR;"},     // RX VFO selection
-        {"FT", "FT;"},     // TX VFO selection
-        {"MD", "MD;"},     // Operating mode
-        {"DA", "DA;"},     // Data mode
-        {"FS", "FS;"},     // Fine step size
-        {"SP", "SP;"},     // Split operation
-        {"RT", "RT;"},     // RIT on/off
-        {"XT", "XT;"},     // XIT on/off
-        {"RO", "RO;"},     // RIT/XIT offset
-        
-        // Audio and RF settings
-        {"AG", "AG0;"},    // AF Gain (P1=0 required per TS-590SG spec)
-        {"RG", "RG;"},     // RF Gain
-        {"MG", "MG;"},     // Microphone gain
-        {"PC", "PC;"},     // Power control
-        {"GT", "GT;"},     // AGC time constant
-        {"SH", "SH;"},     // Filter high cut
-        {"SL", "SL;"},     // Filter low cut
-        
-        // Memory commands
-        {"MC", "MC;"},     // Memory channel
-        
-        // Antenna and control
-        {"AN", "AN;"},     // Antenna selection
-        {"RA", "RA;"},     // RF attenuator 
-        {"PA", "PA;"},     // Pre-amplifier
-        
-        // Band and step commands
-        {"BS", "BS;"},     // Band select
-        {"SN", "SN;"},     // Step size
-        
-        // Tone/CTCSS
-        {"TN", "TN;"},     // Tone frequency
-        {"TO", "TO;"},     // Tone on/off
-        
-        // Squelch
-        {"SQ", "SQ0;"},    // Squelch level (P1=0 per spec)
-        
-        // DSP and filters
-        {"NB", "NB;"},     // Noise blanker
-        {"NR", "NR;"},     // Noise reduction
-        {"BC", "BC;"},     // Beat cancel
-        {"NT", "NT;"}      // Notch filter
+    // SET prefixes that are confirmed by an automatic READ after a successful local SET.
+    // This list is ARCI policy; the READ frame itself comes from the spec table
+    // (cat::spec::fixedReadFrame, e.g. AG -> "AG0;", SQ -> "SQ0;").
+    constexpr std::array<std::string_view, 28> AUTO_CONFIRM_SET_PREFIXES{
+        "FA", "FB", "FR", "FT", "MD", "DA", "FS", "SP", "RT", "XT",  // frequency and VFO
+        "AG", "RG", "MG", "PC", "GT", "SH", "SL",                    // audio and RF
+        "MC",                                                        // memory
+        "AN", "RA", "PA",                                            // antenna and front end
+        "TN", "TO", "SQ",                                            // tone and squelch
+        "NB", "NR", "BC", "NT",                                      // DSP and filters
     };
+
+    // Every listed prefix must be a spec SET whose READ needs no caller-supplied value.
+    static_assert(std::ranges::all_of(AUTO_CONFIRM_SET_PREFIXES, [](const std::string_view prefix) {
+        const cat::spec::CommandSpec* command = cat::spec::findCommand(prefix);
+        return command != nullptr && cat::spec::supports(*command, cat::spec::FrameKind::Set) &&
+               !command->fixedRead.empty();
+    }));
+
+    /// The READ that confirms a SET with this prefix, or empty when it is not auto-confirmed.
+    static std::string_view confirmReadFor(const std::string_view setPrefix) {
+        if (std::ranges::find(AUTO_CONFIRM_SET_PREFIXES, setPrefix) == AUTO_CONFIRM_SET_PREFIXES.end()) {
+            return {};
+        }
+        return cat::spec::fixedReadFrame(setPrefix);
+    }
 
     /**
      * @brief Check if automatic READ query should be sent after SET command
      *
      * Always-on behavior (not gated by Kconfig). After a local SET, sends the
-     * matching READ from setToReadMap to confirm the radio applied the change.
+     * matching READ (confirmReadFor) to confirm the radio applied the change.
      * Suppressed when AI2/AI4 is active (radio broadcasts updates itself) and
      * during active encoder/button tuning to prevent race conditions.
      *
@@ -84,8 +63,7 @@ namespace radio {
             return false;
         }
 
-        // Check if we have a mapping for this command
-        if (!setToReadMap.contains(command.command)) {
+        if (confirmReadFor(command.command).empty()) {
             return false;
         }
 
@@ -439,9 +417,9 @@ namespace radio {
 
                     // Auto-query after SET commands when not in AI2/AI4 mode
                     if (shouldAutoQuery(command, radioManager)) {
-                        const auto& readCmd = setToReadMap.at(command.command);
-                        ESP_LOGV(CommandDispatcher::TAG, "Auto-querying after SET: %s -> %s",
-                                 command.command.c_str(), readCmd.c_str());
+                        const std::string_view readCmd = confirmReadFor(command.command);
+                        ESP_LOGV(CommandDispatcher::TAG, "Auto-querying after SET: %s -> %.*s",
+                                 command.command.c_str(), static_cast<int>(readCmd.size()), readCmd.data());
                         // Route through the rate-paced TX queue so machine-generated
                         // read-backs share the global wire-rate bound (avoids ?; floods).
                         radioManager.sendRawRadioCommand(readCmd);
@@ -493,9 +471,9 @@ namespace radio {
 
                     // Auto-query after SET commands when not in AI2/AI4 mode
                     if (shouldAutoQuery(command, radioManager)) {
-                        const auto& readCmd = setToReadMap.at(command.command);
-                        ESP_LOGV(CommandDispatcher::TAG, "Auto-querying after SET (fallback): %s -> %s",
-                                 command.command.c_str(), readCmd.c_str());
+                        const std::string_view readCmd = confirmReadFor(command.command);
+                        ESP_LOGV(CommandDispatcher::TAG, "Auto-querying after SET (fallback): %s -> %.*s",
+                                 command.command.c_str(), static_cast<int>(readCmd.size()), readCmd.data());
                         // Route through the rate-paced TX queue (see non-fallback path).
                         radioManager.sendRawRadioCommand(readCmd);
                     }

@@ -327,6 +327,16 @@ void test_frame_non_spec_selectors_are_not_reads() {
     TEST_ASSERT_EQUAL(CommandType::Set, parseSingle("EX0061234;", CommandSource::UsbCdc0).type);
 }
 
+// Selector ranges come from the generated spec table: AS channel 00-31, MR channel
+// 000-309 (space-padded). Out-of-range selectors are not reads.
+void test_frame_read_selector_ranges_follow_spec() {
+    TEST_ASSERT_EQUAL(CommandType::Read, parseSingle("AS031;", CommandSource::UsbCdc0).type);
+    TEST_ASSERT_EQUAL(CommandType::Set, parseSingle("AS032;", CommandSource::UsbCdc0).type);
+    TEST_ASSERT_EQUAL(CommandType::Read, parseSingle("MR0309;", CommandSource::UsbCdc0).type);
+    TEST_ASSERT_EQUAL(CommandType::Set, parseSingle("MR0310;", CommandSource::UsbCdc0).type);
+    TEST_ASSERT_EQUAL(CommandType::Read, parseSingle("MR0  5;", CommandSource::UsbCdc0).type);
+}
+
 // Fixed-width digit fields keep their width: "AC010;" is "010", not int 10, and a
 // 13-digit SU set is not collapsed to "0".
 void test_frame_fixed_width_digits_keep_width() {
@@ -383,6 +393,7 @@ extern "C" void run_cat_parser_frame_tests(void) {
     RUN_TEST(test_frame_parameterized_read_keeps_selector);
     RUN_TEST(test_frame_remote_selector_classification_unchanged);
     RUN_TEST(test_frame_non_spec_selectors_are_not_reads);
+    RUN_TEST(test_frame_read_selector_ranges_follow_spec);
     RUN_TEST(test_frame_fixed_width_digits_keep_width);
     RUN_TEST(test_frame_IS_drops_literal_space);
 }

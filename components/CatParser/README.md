@@ -42,6 +42,10 @@ ESP_LOGI(TAG, "Parsed: %zu, Errors: %zu", stats.totalMessagesParsed, stats.parse
 
 - `RadioCommand.h`: Command structure definition
 - `ParserUtils.h`: String parsing utilities
+- `CatSpec.h`: lookups and `validate(frame, kind)` over `CatSpecTable.h`, which
+  `tools/gen_cat_spec.py` generates from `spec/ts590sg_cat_commands_v3.json`
+  (do not edit it by hand; `--check` verifies it is current)
+- `CatReadForms.h`: parameterised-read classification, derived from the spec table
 
 ## Testing
 
