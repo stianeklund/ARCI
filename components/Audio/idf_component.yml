@@ -1,2 +1,2 @@
 dependencies:
-  espressif/usb: '*'
+  espressif/usb: '^1.3.0'

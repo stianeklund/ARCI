@@ -14,6 +14,7 @@ idf_component_register(
          "../EncoderHandler/test/test_encoder_handler.cpp"
          "../RadioMacroManager/test/test_radio_macro_manager.cpp"
          "../SerialHandler/test/test_serial_handler_queue.cpp"
+         "../SerialHandler/mock/MockSerialHandler.cpp"
     INCLUDE_DIRS "include"
                  "../ButtonHandler/include"
                  "../SerialHandler/mock/include"
@@ -26,8 +27,10 @@ idf_component_register(
                  "../RadioMacroManager/include"
     REQUIRES unity 
              ButtonHandler 
-             SerialHandler 
-             Button 
+             SerialHandler
+             ISerialChannel
+             esp_driver_uart
+             Button
              RadioCore 
              CatParser
              StateManager

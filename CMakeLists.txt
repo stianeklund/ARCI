@@ -3,12 +3,7 @@
 cmake_minimum_required(VERSION 3.16.0)
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 
-# Conditionally include unit test components
-if(CONFIG_RUN_UNIT_TESTS)
-    set(EXTRA_COMPONENT_DIRS ${CMAKE_CURRENT_SOURCE_DIR}/components $ENV{IDF_PATH}/tools/unit-test-app/components)
-else()
-    set(EXTRA_COMPONENT_DIRS ${CMAKE_CURRENT_SOURCE_DIR}/components)
-endif()
+set(EXTRA_COMPONENT_DIRS ${CMAKE_CURRENT_SOURCE_DIR}/components)
 
 # Ensure C++ is enabled
 set(CMAKE_CXX_STANDARD 23)

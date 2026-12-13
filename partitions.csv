@@ -1,5 +1,9 @@
-# Name,   Type, SubType, Offset,  Size, Flags
-# Note: if you have increased the bootloader size, make sure to update the offsets to avoid overlap
-nvs,      data, nvs,     0x9000,  0x6000,
-phy_init, data, phy,     0xf000,  0x1000,
-factory,  app,  factory, 0x10000, 0x1F0000,
+# ESP32-S3-WROOM-1U-N16R8: 16 MB flash, single factory app (no OTA).
+# nvs and phy_init keep their historical offsets/sizes so existing NVS data
+# (WiFi credentials, macros, EX menu cache) survives reflashing.
+# 0x450000-0xFFFFFF (11.7 MB) is intentionally unallocated.
+# Name,   Type, SubType,  Offset,   Size,     Flags
+nvs,      data, nvs,      0x9000,   0x6000,
+phy_init, data, phy,      0xf000,   0x1000,
+factory,  app,  factory,  0x10000,  0x400000,
+coredump, data, coredump, 0x410000, 0x40000,
