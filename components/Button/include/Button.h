@@ -28,7 +28,6 @@ public:
     void handleRelease(int64_t releaseMs); // Key went up at releaseMs
 
     [[nodiscard]] bool isPressed() const;
-    [[nodiscard]] bool hasStateChanged() const;
 
     bool wasLongPressed();     // Once, when the hold first reaches the long-press time
     bool wasShortPressed();    // Once, on release of a short press
@@ -43,7 +42,6 @@ private:
     const uint32_t m_longPressTime;
 
     bool m_state;               // Key currently held
-    bool m_stateChanged;        // An edge happened and was not cleared by discardEvents()
     int64_t m_pressedTime;      // Timestamp (ms) of the current/last press edge
     bool m_longPressed;         // Current/last press reached the long-press time
     bool m_longPressReported;   // wasLongPressed() already reported this press

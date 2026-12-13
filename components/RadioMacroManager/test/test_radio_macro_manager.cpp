@@ -10,8 +10,13 @@
 #include "../../CommandHandlers/include/FrequencyVfoCommandHandler.h"
 #include "../../CommandHandlers/include/MXCommandHandler.h"
 #include "MacroStorage.h"
+#include <algorithm>
 #include <cstddef>
 #include <cstring>
+#include <memory>
+#include <string>
+#include <string_view>
+#include <vector>
 
 using radio::RadioMacroManager;
 using radio::MXCommandHandler;
@@ -29,7 +34,9 @@ static std::unique_ptr<CommandDispatcher> commandDispatcher;
 static std::unique_ptr<CATHandler> catHandler;
 static std::unique_ptr<RadioMacroManager> macroManager;
 
-using radio::cat::ParserUtils;
+static bool wasSent(const std::vector<std::string> &commands, std::string_view frame) {
+    return std::ranges::find(commands, frame) != commands.end();
+}
 
 void radioMacroManagerSetUp(void) {
     // Create fresh mock serial handlers for each test
@@ -75,18 +82,18 @@ void test_transverter_macro_enable() {
     const std::vector<std::string>& commands = mockRadioSerial->sentMessages;
 
     // Should include menu queries
-    TEST_ASSERT_TRUE(ParserUtils::vectorContains(commands, "EX0850000;"));  // Read DRV connector
-    TEST_ASSERT_TRUE(ParserUtils::vectorContains(commands, "EX0590000;"));  // Read HF linear amp
-    TEST_ASSERT_TRUE(ParserUtils::vectorContains(commands, "EX0600000;"));  // Read VHF linear amp
+    TEST_ASSERT_TRUE(wasSent(commands, "EX0850000;"));  // Read DRV connector
+    TEST_ASSERT_TRUE(wasSent(commands, "EX0590000;"));  // Read HF linear amp
+    TEST_ASSERT_TRUE(wasSent(commands, "EX0600000;"));  // Read VHF linear amp
 
     // Should include configuration commands (only those that need to change)
     // Note: With read-compare-set, only commands that differ from current state are sent
     // Since we start with default state (all zeros), all enable commands should be sent
-    TEST_ASSERT_TRUE(ParserUtils::vectorContains(commands, "EX05600001;")); // Enable transverter (value 1 = ON)
-    TEST_ASSERT_TRUE(ParserUtils::vectorContains(commands, "EX08500000;")); // Set DRV to DRO
-    TEST_ASSERT_TRUE(ParserUtils::vectorContains(commands, "EX05900003;")); // Set HF amp to 3
-    TEST_ASSERT_TRUE(ParserUtils::vectorContains(commands, "EX06000003;")); // Set VHF amp to 3
-    TEST_ASSERT_TRUE(ParserUtils::vectorContains(commands, "AN911;"));       // Enable RX ANT and DRV
+    TEST_ASSERT_TRUE(wasSent(commands, "EX05600001;")); // Enable transverter (value 1 = ON)
+    TEST_ASSERT_TRUE(wasSent(commands, "EX08500000;")); // Set DRV to DRO
+    TEST_ASSERT_TRUE(wasSent(commands, "EX05900003;")); // Set HF amp to 3
+    TEST_ASSERT_TRUE(wasSent(commands, "EX06000003;")); // Set VHF amp to 3
+    TEST_ASSERT_TRUE(wasSent(commands, "AN911;"));       // Enable RX ANT and DRV
     radioMacroManagerTearDown();
 }
 
@@ -99,12 +106,12 @@ void test_transverter_macro_disable() {
 
     // Check that disable commands were sent
     const std::vector<std::string>& commands = mockRadioSerial->sentMessages;
-    TEST_ASSERT_TRUE(ParserUtils::vectorContains(commands, "EX05600000;")); // Disable transverter
-    TEST_ASSERT_TRUE(ParserUtils::vectorContains(commands, "AN900;"));       // RX ANT OFF, DRV OUT OFF (P1=9)
+    TEST_ASSERT_TRUE(wasSent(commands, "EX05600000;")); // Disable transverter
+    TEST_ASSERT_TRUE(wasSent(commands, "AN900;"));       // RX ANT OFF, DRV OUT OFF (P1=9)
     
     // Verify that HF/VHF amplifier settings are NOT changed on disable (preserved for PTT detection)
-    TEST_ASSERT_FALSE(ParserUtils::vectorContains(commands, "EX05900000;")); // Should NOT reset HF amp
-    TEST_ASSERT_FALSE(ParserUtils::vectorContains(commands, "EX06000000;")); // Should NOT reset VHF amp
+    TEST_ASSERT_FALSE(wasSent(commands, "EX05900000;")); // Should NOT reset HF amp
+    TEST_ASSERT_FALSE(wasSent(commands, "EX06000000;")); // Should NOT reset VHF amp
     radioMacroManagerTearDown();
 }
 
@@ -258,17 +265,19 @@ void test_macro_blob_decode_sanitizes_payload(void) {
 // MacroStorage runtime behaviour
 // =============================================================================
 
-void test_macro_storage_init_succeeds_and_writes_are_visible_immediately(void) {
-    auto &macroStorage = storage::MacroStorage::instance();
+void test_macro_storage_ram_only_writes_are_visible_immediately(void) {
+    // Heap: a MacroStorage (~14 KB) does not fit on the test task stack.
+    auto owned = std::make_unique<storage::MacroStorage>();
+    auto &macroStorage = *owned;
 
-    // Must succeed whether or not NVS is usable in this test image.
-    TEST_ASSERT_EQUAL(ESP_OK, macroStorage.init());
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_STATE, macroStorage.setMacro(1, storage::MacroDefinition{}));
+
+    macroStorage.initRamOnly();
     TEST_ASSERT_TRUE(macroStorage.isInitialized());
+    TEST_ASSERT_FALSE(macroStorage.isPersistent());
+    TEST_ASSERT_EQUAL_UINT8(5, macroStorage.getCount()); // built-in defaults
 
     constexpr uint8_t kProbeId = 49;
-    storage::MacroDefinition previous{};
-    const bool hadPrevious = macroStorage.getMacro(kProbeId, previous) == ESP_OK;
-
     storage::MacroDefinition probe{};
     std::strncpy(probe.name, "probe", storage::kMacroNameMaxLength - 1);
     std::strncpy(probe.command, "FA00007074000|MD2", storage::kMacroCommandMaxLength - 1);
@@ -282,10 +291,6 @@ void test_macro_storage_init_succeeds_and_writes_are_visible_immediately(void) {
 
     TEST_ASSERT_EQUAL(ESP_OK, macroStorage.deleteMacro(kProbeId));
     TEST_ASSERT_EQUAL(ESP_ERR_NOT_FOUND, macroStorage.getMacro(kProbeId, readBack));
-
-    if (hadPrevious) {
-        TEST_ASSERT_EQUAL(ESP_OK, macroStorage.setMacro(kProbeId, previous));
-    }
 }
 
 // =============================================================================
@@ -303,15 +308,11 @@ void test_macro_cannot_requeue_itself(void) {
     radioMacroManagerSetUp();
     radioManager->setMacroManager(macroManager.get());
 
-    auto &macroStorage = storage::MacroStorage::instance();
-    TEST_ASSERT_EQUAL(ESP_OK, macroStorage.init());
+    auto &macroStorage = radioManager->getMacroStorage();
+    macroStorage.initRamOnly();
 
     constexpr uint8_t kSelfMacroId = 50;
     constexpr uint8_t kSlotIndex = 11;  // MXE12
-    storage::MacroDefinition previousMacro{};
-    const bool hadPreviousMacro = macroStorage.getMacro(kSelfMacroId, previousMacro) == ESP_OK;
-    std::array<uint8_t, storage::kMacroSlotCount> previousSlots{};
-    TEST_ASSERT_EQUAL(ESP_OK, macroStorage.getSlotAssignments(previousSlots));
 
     storage::MacroDefinition selfMacro{};
     std::strncpy(selfMacro.name, "self", storage::kMacroNameMaxLength - 1);
@@ -330,13 +331,6 @@ void test_macro_cannot_requeue_itself(void) {
     TEST_ASSERT_GREATER_OR_EQUAL_UINT32(1, dispatched);
     TEST_ASSERT_LESS_OR_EQUAL_UINT32(2, dispatched);
 
-    if (hadPreviousMacro) {
-        TEST_ASSERT_EQUAL(ESP_OK, macroStorage.setMacro(kSelfMacroId, previousMacro));
-    } else {
-        TEST_ASSERT_EQUAL(ESP_OK, macroStorage.deleteMacro(kSelfMacroId));
-    }
-    TEST_ASSERT_EQUAL(ESP_OK, macroStorage.setSlotAssignment(kSlotIndex, previousSlots[kSlotIndex]));
-
     radioManager->setMacroManager(nullptr);
     radioMacroManagerTearDown();
 }
@@ -350,7 +344,7 @@ extern "C" void run_radio_macro_manager_tests(void) {
     RUN_TEST(test_macro_blob_legacy_is_migrated);
     RUN_TEST(test_macro_blob_unrecognised_is_rejected);
     RUN_TEST(test_macro_blob_decode_sanitizes_payload);
-    RUN_TEST(test_macro_storage_init_succeeds_and_writes_are_visible_immediately);
+    RUN_TEST(test_macro_storage_ram_only_writes_are_visible_immediately);
     RUN_TEST(test_execute_slot_async_rejects_invalid_slot);
     RUN_TEST(test_macro_cannot_requeue_itself);
 }

@@ -36,7 +36,8 @@ namespace radio
      * So the queue holds at most one marker per kind. FA and FB markers do not close each
      * other's slot: the two VFOs are independent, so their relative order does not matter.
      *
-     * Pure (no RTOS calls): the owner serialises access (RadioManager uses a mutex).
+     * Pure (no RTOS calls): the owner serialises access (RadioTxScheduler holds its
+     * enqueue mutex).
      */
     class RadioTxCoalescer
     {

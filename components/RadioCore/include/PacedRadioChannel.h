@@ -13,8 +13,8 @@ namespace radio
      *
      * Command handlers (via BaseCommandHandler::sendToRadio) hold an
      * ISerialChannel& for "the radio" and call sendMessage() on it directly to
-     * transmit a CAT command. Called that way, they bypass
-     * RadioManager::sendRadioCommand()'s pacing queue (RADIO_TX_MIN_GAP_US),
+     * transmit a CAT command. Called that way, they bypass the pacing queue
+     * behind RadioManager::sendRadioCommand() (RadioTxScheduler::MIN_GAP_US),
      * which exists specifically because the TS-590SG rejects (?;) commands sent
      * faster than it can process them (commits f9ab2b6, f27b01b). This adapter
      * is a drop-in ISerialChannel: sendMessage() enqueues through

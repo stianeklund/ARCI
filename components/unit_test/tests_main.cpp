@@ -1,3 +1,4 @@
+#include "sdkconfig.h"
 #include "tests_main.h"
 #ifdef CONFIG_RUN_UNIT_TESTS
 #include "../../../components/unity/unity/src/unity.h"

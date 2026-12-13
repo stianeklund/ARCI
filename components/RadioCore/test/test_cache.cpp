@@ -17,7 +17,6 @@
 #include "test_hooks.h"
 #include "../../SerialHandler/mock/include/MockSerialHandler.h"
 #include "../include/RadioManager.h"
-#include "../include/ExtendedCommandHandler.h"
 #include "../../CommandHandlers/include/BaseCommandHandler.h"
 #include "include/CATTestUtils.h"
 #include "freertos/FreeRTOS.h"
@@ -258,7 +257,7 @@ void test_ex_menu_cache_clear_forces_radio_query() {
     TEST_ASSERT_TRUE(mockRadioSerial->sentMessages.empty());
 
     // 4. Clear the EX menu cache
-    radio::ExtendedCommandHandler::clearMenuCache();
+    testRadioManager->getExtendedMenuState().clearCache();
 
     // 5. Clear mock serials again
     mockRadioSerial->sentMessages.clear();
@@ -281,7 +280,7 @@ void test_ex_menu_cache_clear_removes_values() {
     testRadioManager->getLocalCATHandler().parseMessage("EX056000001;"); // Transverter = 1
 
     // 2. Clear the EX menu cache
-    radio::ExtendedCommandHandler::clearMenuCache();
+    testRadioManager->getExtendedMenuState().clearCache();
 
     // 3. Clear mock serials
     mockRadioSerial->sentMessages.clear();

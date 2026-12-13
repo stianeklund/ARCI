@@ -3,7 +3,7 @@
 #include "../../SerialHandler/include/SerialHandler.h"
 #include "RadioManager.h"
 #include "CATHandler.h"
-#include "ParserUtils.h"
+#include "include/CATTestUtils.h"
 #include "CommandDispatcher.h"
 #include "FrequencyVfoCommandHandler.h"
 #include "ModeCommandHandler.h"
@@ -125,7 +125,7 @@ void test_radioCATHandler_parseRemoteResponse_IF() {
     setUp_RadioCATHandler();
     
     // Use the helper to create a realistic IF response with specific values
-    const std::string full_if_response = cat::ParserUtils::buildIFResponse(
+    const std::string full_if_response = test_utils::buildIFResponse(
         14074000,     // VFO A frequency
         100,          // RIT/XIT offset  
         true,         // RIT on

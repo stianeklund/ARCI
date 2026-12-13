@@ -790,10 +790,8 @@ namespace radio
         static constexpr uint64_t CONTROL_LEASE_DURATION_US = 250000ULL; // 250 ms default lease window
 
         bool tryAcquireControlLease(CommandSource source, int priority, uint64_t currentTime, uint64_t leaseDurationUs);
-        bool refreshControlLease(CommandSource source, uint64_t currentTime, uint64_t leaseDurationUs);
         void releaseControlLease(CommandSource source);
         void forceReleaseControlLease();
-        bool isControlLeaseActive(CommandSource source, uint64_t currentTime) const;
         int getControlLeaseOwner() const { return controlLeaseOwner.load(); }
     };
 

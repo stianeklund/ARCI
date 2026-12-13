@@ -100,15 +100,14 @@ bool MXCommandHandler::handleMXW(const RadioCommand &command,
     std::strncpy(macro.command, commands.c_str(), storage::kMacroCommandMaxLength - 1);
     macro.enabled = true;
 
-    auto& macroStorage = storage::MacroStorage::instance();
-    if (!macroStorage.isInitialized()) {
+    if (!macroStorage_.isInitialized()) {
         ESP_LOGE(TAG, "MacroStorage not initialized - call MacroStorage::init() first");
         return true;
     }
 
     // Updates the RAM cache now; the NVS write runs on MacroStorage's persist
     // task, off the dispatch lock. The ack confirms the cache update.
-    esp_err_t err = macroStorage.setMacro(macro_id, macro);
+    esp_err_t err = macroStorage_.setMacro(macro_id, macro);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "Failed to save macro %d: %s", macro_id, esp_err_to_name(err));
         return true;
@@ -207,13 +206,12 @@ bool MXCommandHandler::handleMXA(const RadioCommand &command,
         }
 
         // Set the slot assignment
-        auto& macroStorage = storage::MacroStorage::instance();
-        if (!macroStorage.isInitialized()) {
+        if (!macroStorage_.isInitialized()) {
             ESP_LOGE(TAG, "MacroStorage not initialized - cannot set slot assignment");
             return true;
         }
 
-        esp_err_t err = macroStorage.setSlotAssignment(slot, macro_id);
+        esp_err_t err = macroStorage_.setSlotAssignment(slot, macro_id);
         if (err != ESP_OK) {
             ESP_LOGE(TAG, "Failed to set slot %d to macro %d: %s",
                      slot + 1, macro_id, esp_err_to_name(err));
@@ -235,7 +233,7 @@ bool MXCommandHandler::handleMXA(const RadioCommand &command,
     std::string response = "MXA";
     uint8_t assignments[storage::kMacroSlotCount] = {0};
 
-    if (storage::MacroStorage::instance().getSlotAssignments(assignments) == ESP_OK) {
+    if (macroStorage_.getSlotAssignments(assignments) == ESP_OK) {
         for (size_t i = 0; i < storage::kMacroSlotCount; i++) {
             if (i > 0) response += ",";
             char slot_str[3];
@@ -330,7 +328,7 @@ bool MXCommandHandler::handleMXD(const RadioCommand &command,
     }
 
     // Same as MXW: RAM cache updated now, NVS write deferred to the persist task.
-    esp_err_t err = storage::MacroStorage::instance().deleteMacro(macro_id);
+    esp_err_t err = macroStorage_.deleteMacro(macro_id);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "Failed to delete macro %d: %s", macro_id, esp_err_to_name(err));
         return true;
@@ -347,10 +345,10 @@ bool MXCommandHandler::handleMXD(const RadioCommand &command,
     return true;
 }
 
-std::string MXCommandHandler::buildMXRResponse(uint8_t macro_id) {
+std::string MXCommandHandler::buildMXRResponse(uint8_t macro_id) const {
     storage::MacroDefinition macro{};
 
-    if (storage::MacroStorage::instance().getMacro(macro_id, macro) != ESP_OK) {
+    if (macroStorage_.getMacro(macro_id, macro) != ESP_OK) {
         // Macro not found - return empty response
         char response[16];
         std::snprintf(response, sizeof(response), "MXR%02d,,;", macro_id);

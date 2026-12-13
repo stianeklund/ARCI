@@ -60,6 +60,11 @@ keypad.setEventCallback([](uint8_t row, uint8_t col, bool pressed) {
 
 - ESP-IDF I2C driver
 - ESP-IDF GPIO (for interrupt pin)
+- ESP-IDF esp_timer
+- TCA9548Handler (optional I2C mux)
+
+Key events reach the owner only through `setKeyCallback()`; this component
+does not depend on ButtonHandler.
 
 ## Design Notes
 

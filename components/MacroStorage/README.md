@@ -4,7 +4,7 @@ Persistent storage for user-defined CAT command macros using ESP-IDF NVS.
 
 ## Overview
 
-MacroStorage is a C++ singleton providing CRUD operations for user-defined macros and F-button slot assignments. The in-memory cache is authoritative; NVS writes run on a background task.
+MacroStorage provides CRUD operations for user-defined macros and F-button slot assignments. RadioManager owns the production instance (`RadioManager::getMacroStorage()`); MXCommandHandler and RadioMacroManager receive it from there. The in-memory cache is authoritative; NVS writes run on a background task.
 
 ## Features
 
@@ -39,27 +39,32 @@ and add a migration in `decodeMacroBlob()`.
 ```cpp
 #include "MacroStorage.h"
 
-// Initialize once at startup after nvs_flash_init()
-esp_err_t err = storage::MacroStorage::instance().init();
+// main.cpp, once at startup after nvs_flash_init(). Starts the macro_persist task.
+esp_err_t err = radioManager.getMacroStorage().init();
+
+// Unit tests: built-in defaults in RAM, no NVS access and no persist task.
+storage::MacroStorage& macroStorage = radioManager.getMacroStorage();
+macroStorage.initRamOnly();
 ```
 
 ### Macro Operations
 
 ```cpp
 using namespace storage;
+MacroStorage& macroStorage = radioManager.getMacroStorage();
 
 // Get macro by ID (1-50)
 MacroDefinition macro{};
-esp_err_t err = MacroStorage::instance().getMacro(macroId, macro);
+esp_err_t err = macroStorage.getMacro(macroId, macro);
 
 // Set/update macro
 MacroDefinition newMacro{};
 std::strncpy(newMacro.name, "20M FT8", kMacroNameMaxLength - 1);
 std::strncpy(newMacro.command, "FA00014074000|MD2|DA1", kMacroCommandMaxLength - 1);
-err = MacroStorage::instance().setMacro(macroId, newMacro);
+err = macroStorage.setMacro(macroId, newMacro);
 
 // Delete macro (also removes from any slot assignments)
-err = MacroStorage::instance().deleteMacro(macroId);
+err = macroStorage.deleteMacro(macroId);
 ```
 
 Note: `setMacro()` automatically sets `enabled = true`; the NVS write happens in the background.
@@ -69,18 +74,18 @@ Note: `setMacro()` automatically sets `enabled = true`; the NVS write happens in
 ```cpp
 // Get all F-button assignments
 std::array<uint8_t, kMacroSlotCount> assignments{};
-esp_err_t err = MacroStorage::instance().getSlotAssignments(assignments);
+esp_err_t err = macroStorage.getSlotAssignments(assignments);
 
 // Assign macro to slot (slot: 0-11, macroId: 0=empty, 1-50=macro)
-err = MacroStorage::instance().setSlotAssignment(slot, macroId);
+err = macroStorage.setSlotAssignment(slot, macroId);
 ```
 
 ### Utility
 
 ```cpp
-bool ready = MacroStorage::instance().isInitialized();   // Check init status
-bool saved = MacroStorage::instance().isPersistent();    // False when running RAM-only
-uint8_t count = MacroStorage::instance().getCount();     // Number of enabled macros
+bool ready = macroStorage.isInitialized();   // Check init status
+bool saved = macroStorage.isPersistent();    // False when running RAM-only
+uint8_t count = macroStorage.getCount();     // Number of enabled macros
 uint8_t max = MacroStorage::getMaxCount();               // Always 50 (constexpr)
 ```
 

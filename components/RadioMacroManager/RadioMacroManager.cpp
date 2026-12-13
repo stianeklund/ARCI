@@ -218,7 +218,7 @@ esp_err_t RadioMacroManager::executeSlotAsync(uint8_t slot) {
 
 esp_err_t RadioMacroManager::executeUserMacro(uint8_t macroId) {
     storage::MacroDefinition macro{};
-    if (storage::MacroStorage::instance().getMacro(macroId, macro) != ESP_OK) {
+    if (radioManager_.getMacroStorage().getMacro(macroId, macro) != ESP_OK) {
         ESP_LOGW(TAG, "Macro %u not found in storage", macroId);
         return ESP_ERR_NOT_FOUND;
     }
@@ -252,7 +252,7 @@ esp_err_t RadioMacroManager::executeUserMacro(uint8_t macroId) {
 
 esp_err_t RadioMacroManager::executeSlot(uint8_t slot) {
     std::array<uint8_t, storage::kMacroSlotCount> assignments{};
-    if (const esp_err_t err = storage::MacroStorage::instance().getSlotAssignments(assignments);
+    if (const esp_err_t err = radioManager_.getMacroStorage().getSlotAssignments(assignments);
         err != ESP_OK) {
         ESP_LOGE(TAG, "Slot %u: failed to get slot assignments: %s", slot + 1, esp_err_to_name(err));
         return err;

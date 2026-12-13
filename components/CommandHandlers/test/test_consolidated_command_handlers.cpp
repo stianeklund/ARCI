@@ -843,10 +843,8 @@ void test_menu_config_handler_ex_command() {
 void test_ex_menu_snapshot_matches_state() {
     // Exercises ExtendedMenuState::snapshot() in isolation - this is the API the
     // NVS deferred-save worker uses off the dispatch task, so it must not touch
-    // getValue()/the map directly. Deliberately does NOT clearMenuCache(): this
-    // binary shares the ExtendedMenuState singleton with every other test here,
-    // so wiping the map would drop its 10 default entries for the rest of the run.
-    auto &menuState = ExtendedCommandHandler::getExtendedMenuState();
+    // getValue()/the map directly. A local instance: nothing leaks to other tests.
+    ExtendedMenuState menuState;
 
     menuState.setValue("056", "1");
     menuState.setValue("012", "1234567");  // 7 chars - fits (capacity is 8 incl. NUL)
@@ -866,10 +864,6 @@ void test_ex_menu_snapshot_matches_state() {
         if (out[i][0] != '\0') nonEmptyCount++;
     }
     TEST_ASSERT_EQUAL(nonEmptyCount, populated);
-
-    // Restore the transverter default (056="0") so later tests in this binary
-    // that rely on it see the expected state; 012/013/014 carry no such meaning.
-    menuState.setValue("056", "0");
 }
 
 // =============================================================================

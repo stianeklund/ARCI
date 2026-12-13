@@ -21,6 +21,8 @@
 #include "TxSafetyMonitor.h"
 #include "QueryOriginRouter.h"
 #include "DisplaySink.h"
+#include "ExtendedMenuState.h"
+#include "MacroStorage.h"
 #include "PanelUiController.h"
 #include "TransmitToggle.h"
 
@@ -161,11 +163,6 @@ namespace radio
         }
 
         // Business logic methods moved from Cat facade
-
-        /**
-         * @brief Static initialization method (for compatibility)
-         */
-        static esp_err_t init();
 
         /**
          * @brief Start FreeRTOS tasks (TX timeout monitor, keepalive)
@@ -311,6 +308,15 @@ namespace radio
         // Optional macro manager for user-defined macro execution
         void setMacroManager(RadioMacroManager *macroManager) { macroManager_ = macroManager; }
         RadioMacroManager *getMacroManager() const { return macroManager_; }
+
+        // User macros and F-button slots. main.cpp calls init() once at boot, after
+        // nvs_flash_init(); that starts the one macro_persist task. Unit tests call
+        // initRamOnly() instead, so they never touch flash.
+        storage::MacroStorage &getMacroStorage() { return macroStorage_; }
+
+        // EX menu values: read and written by ExtendedCommandHandler on the dispatch
+        // path, persisted by NvsManager.
+        ExtendedMenuState &getExtendedMenuState() { return extendedMenuState_; }
 
         // Send frames to a specific local interface (CDC0/CDC1/Display/Panel)
         void sendToSource(CommandSource src, std::string_view frames) const;
@@ -673,6 +679,10 @@ namespace radio
     private:
         // Core components
         RadioState state_;
+        // Declared before commandDispatcher_: MXCommandHandler holds a reference to
+        // macroStorage_, so the dispatcher must be destroyed first.
+        ExtendedMenuState extendedMenuState_;
+        storage::MacroStorage macroStorage_;
         ISerialChannel &usbSerial_;
         // ISerialChannel adapter handed to the 4 CATHandlers below in place of the
         // radio serial, so that command handlers calling sendMessage() on "the radio"

@@ -96,26 +96,25 @@ MacroBlobFormat decodeMacroBlob(const uint8_t* bytes, size_t size, MacroStorageD
 /**
  * @brief Persistent storage for user-defined CAT command macros
  *
- * Singleton class managing macro definitions and F-button slot assignments.
- * The in-memory cache is authoritative: setters update it synchronously and
- * hand the NVS write to a background task ("macro_persist"), so callers on the
- * CAT dispatch path never wait for a flash commit.
+ * Manages macro definitions and F-button slot assignments. RadioManager owns
+ * the production instance (RadioManager::getMacroStorage()). The in-memory
+ * cache is authoritative: setters update it synchronously and hand the NVS
+ * write to a background task ("macro_persist"), so callers on the CAT dispatch
+ * path never wait for a flash commit.
  *
  * Macros are a non-essential feature. If NVS cannot be opened, storage runs
  * RAM-only with built-in defaults (isPersistent() == false) instead of failing
  * boot.
  *
  * Usage:
- *   MacroStorage::instance().init();
+ *   storage.init();                 // once at boot, after nvs_flash_init()
  *   MacroDefinition macro;
- *   MacroStorage::instance().getMacro(1, macro);
+ *   storage.getMacro(1, macro);
  */
 class MacroStorage {
 public:
-    /**
-     * @brief Get singleton instance
-     */
-    static MacroStorage& instance();
+    MacroStorage() = default;
+    ~MacroStorage();
 
     // Non-copyable
     MacroStorage(const MacroStorage&) = delete;
@@ -130,6 +129,15 @@ public:
      * @return ESP_OK always (macros must not be able to block boot)
      */
     esp_err_t init();
+
+    /**
+     * @brief Initialize with built-in defaults in RAM only
+     *
+     * Never opens NVS and never starts the persist task: changes live in RAM
+     * only (isPersistent() == false). For unit tests, which must not write
+     * flash. Does nothing if already initialized.
+     */
+    void initRamOnly();
 
     /**
      * @brief Check if storage is initialized
@@ -209,9 +217,6 @@ public:
     static constexpr uint8_t getMaxCount() { return kMacroCountMax; }
 
 private:
-    MacroStorage() = default;
-    ~MacroStorage();
-
     // NOTE ON THREAD SAFETY:
     // cache_ is written from the CAT dispatch path (setMacro/deleteMacro/
     // setSlotAssignment) and read from the macro worker and dispatch path.

@@ -13,7 +13,6 @@ void handlePress(int64_t pressMs);     // Key went down at pressMs
 void handleRelease(int64_t releaseMs); // Key went up at releaseMs
 
 bool isPressed() const;
-bool hasStateChanged() const;
 
 bool wasLongPressed();    // Once, when the hold first reaches the long-press time
 bool wasShortPressed();   // Once, on release of a short press

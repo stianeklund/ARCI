@@ -2,6 +2,7 @@
 #include "nvs_flash.h"
 #include "esp_log.h"
 #include "sdkconfig.h"
+#include <cstdio>
 #include <cstring>
 
 namespace {
@@ -364,15 +365,51 @@ esp_err_t NvsManager::loadExMenuBlob(ExNvsData& data) {
 }
 
 esp_err_t NvsManager::saveExtendedMenu() {
-    // Delegate to packAndSaveExMenu() implemented in RadioCore
-    // (avoids NvsManager depending on CommandHandlers component)
-    extern esp_err_t packAndSaveExMenu(NvsManager& nvs);
-    return packAndSaveExMenu(*this);
+    static_assert(sizeof(ExNvsData::values) == sizeof(radio::ExtendedMenuState::SnapshotValues),
+                  "EX NVS blob layout must match the menu snapshot layout");
+
+    ExNvsData data{};
+    data.version = 1;
+
+    // Snapshot copies the values under ExtendedMenuState's lock; the flash write below
+    // runs after the lock is released, so it never blocks the dispatch task.
+    const size_t populated = m_radioManager.getExtendedMenuState().snapshot(data.values);
+
+    esp_err_t err = saveExMenuBlob(data);
+    if (err == ESP_OK) {
+        ESP_LOGD(TAG, "EX menu saved to NVS (%zu populated values)", populated);
+    }
+    return err;
 }
 
 esp_err_t NvsManager::loadExtendedMenu() {
-    // Delegate to loadAndUnpackExMenu() implemented in RadioCore
-    // (avoids NvsManager depending on CommandHandlers component)
-    extern esp_err_t loadAndUnpackExMenu(NvsManager& nvs);
-    return loadAndUnpackExMenu(*this);
+    ExNvsData data{};
+    esp_err_t err = loadExMenuBlob(data);
+    if (err == ESP_ERR_NOT_FOUND) {
+        ESP_LOGI(TAG, "No EX menu in NVS (first boot) - using defaults");
+        return ESP_OK;
+    }
+    if (err != ESP_OK) {
+        return err;
+    }
+
+    if (data.version != 1) {
+        ESP_LOGW(TAG, "Unknown EX menu NVS version %u - ignoring", data.version);
+        return ESP_OK;
+    }
+
+    auto& menuState = m_radioManager.getExtendedMenuState();
+    size_t loaded = 0;
+    for (size_t i = 0; i < EX_MENU_COUNT; i++) {
+        data.values[i][7] = '\0'; // ensure null-termination
+        if (data.values[i][0] != '\0') {
+            char key[4];
+            snprintf(key, sizeof(key), "%03u", static_cast<unsigned>(i));
+            menuState.setValue(key, data.values[i]);
+            loaded++;
+        }
+    }
+
+    ESP_LOGI(TAG, "Loaded %zu EX menu values from NVS", loaded);
+    return ESP_OK;
 }
