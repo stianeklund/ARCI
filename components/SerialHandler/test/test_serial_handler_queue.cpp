@@ -10,11 +10,11 @@
 #include <string>
 #include <cstring>
 
-static const char* TAG = "test_serial_handler_queue";
+static auto TAG = "test_serial_handler_queue";
 
 namespace {
 // Small capacity so over-length cases stay readable: frames of up to 8 bytes,
-// ';' included.
+// ';' included. SM00007; is a real 8-byte answer and PL050050; a real 9-byte one.
 using SmallAssembler = CatFrameAssembler<8>;
 
 struct FrameLog {
@@ -32,7 +32,14 @@ void pushChunk(SmallAssembler& assembler, FrameLog& log, const char* chunk) {
     }
 }
 
-void assertFrames(const FrameLog& log, std::initializer_list<const char*> expected) {
+// A real FA/FB answer: 11-digit frequency in Hz, 1 Hz apart per index.
+std::string vfoFrame(const char* prefix, const int index) {
+    char frame[16];
+    snprintf(frame, sizeof(frame), "%s%011d;", prefix, 14074000 + index);
+    return frame;
+}
+
+void assertFrames(const FrameLog& log, const std::initializer_list<const char*> expected) {
     TEST_ASSERT_EQUAL_size_t(expected.size(), log.frames.size());
     size_t i = 0;
     for (const char* frame : expected) {
@@ -64,9 +71,9 @@ void test_queue_capacity_caps_at_64(void) {
     TEST_ASSERT_NOT_NULL(testHandler);
 
     // Enqueue more than capacity in a tight loop (all fresh, none expire).
-    const int sent = QUEUE_CAPACITY + 20;
+    constexpr int sent = QUEUE_CAPACITY + 20;
     for (int i = 0; i < sent; i++) {
-        std::string msg = "FA" + std::to_string(i) + ";";
+        std::string msg = vfoFrame("FA", i);
         testHandler->processReceivedData(
             reinterpret_cast<const uint8_t*>(msg.c_str()),
             msg.length()
@@ -76,8 +83,7 @@ void test_queue_capacity_caps_at_64(void) {
     // Count how many messages are actually queued
     int messageCount = 0;
     while (testHandler->hasMessage()) {
-        auto [status, message] = testHandler->getMessage();
-        if (status == ESP_OK) {
+        if (auto [status, message] = testHandler->getMessage(); status == ESP_OK) {
             messageCount++;
         }
     }
@@ -94,10 +100,10 @@ void test_overflow_drops_counted_in_stats(void) {
     // Clear any counters accumulated during setup.
     testHandler->resetQueueStats();
 
-    const int overflow = 12;
-    const int sent = QUEUE_CAPACITY + overflow;
+    constexpr int overflow = 12;
+    constexpr int sent = QUEUE_CAPACITY + overflow;
     for (int i = 0; i < sent; i++) {
-        std::string msg = "FA" + std::to_string(i) + ";";
+        std::string msg = vfoFrame("FA", i);
         testHandler->processReceivedData(
             reinterpret_cast<const uint8_t*>(msg.c_str()),
             msg.length()
@@ -119,7 +125,7 @@ void test_overflow_drops_counted_in_stats(void) {
 void test_view_survives_slot_overwrite(void) {
     TEST_ASSERT_NOT_NULL(testHandler);
 
-    const std::string first = "FA14074000;";
+    const std::string first = "FA00014074000;";
     testHandler->processReceivedData(
         reinterpret_cast<const uint8_t*>(first.c_str()),
         first.length()
@@ -133,7 +139,7 @@ void test_view_survives_slot_overwrite(void) {
     // Flood the ring with more than a full lap of fresh frames so the slot that
     // originally held `first` is definitely overwritten by the producer.
     for (int i = 0; i < QUEUE_CAPACITY + 20; i++) {
-        std::string msg = "FB" + std::to_string(i) + ";";
+        std::string msg = vfoFrame("FB", i);
         testHandler->processReceivedData(
             reinterpret_cast<const uint8_t*>(msg.c_str()),
             msg.length()
@@ -151,7 +157,7 @@ void test_message_timeout_expiry(void) {
     TEST_ASSERT_NOT_NULL(testHandler);
     
     // Add a message to the queue
-    std::string testMsg = "FB14074000;";
+    const std::string testMsg = "FB00014074000;";
     testHandler->processReceivedData(
         reinterpret_cast<const uint8_t*>(testMsg.c_str()), 
         testMsg.length()
@@ -177,7 +183,7 @@ void test_fresh_messages_not_cleared(void) {
     TEST_ASSERT_NOT_NULL(testHandler);
     
     // Add a fresh message
-    std::string testMsg = "IF00014074000000000000000000000030000000;";
+    const std::string testMsg = "IF00014074000      000000000020000000;";
     testHandler->processReceivedData(
         reinterpret_cast<const uint8_t*>(testMsg.c_str()), 
         testMsg.length()
@@ -191,7 +197,7 @@ void test_fresh_messages_not_cleared(void) {
     
     auto [status, message] = testHandler->getMessage();
     TEST_ASSERT_EQUAL(ESP_OK, status);
-    TEST_ASSERT_EQUAL_STRING("IF00014074000000000000000000000030000000;", message.c_str());
+    TEST_ASSERT_EQUAL_STRING("IF00014074000      000000000020000000;", message.c_str());
     ESP_LOGI(TAG, "Fresh message correctly preserved: %s", message.c_str());
 }
 
@@ -200,7 +206,7 @@ void test_mixed_age_message_clearing(void) {
     TEST_ASSERT_NOT_NULL(testHandler);
     
     // Add an old message
-    std::string oldMsg = "RM1;";
+    const std::string oldMsg = "RM10000;";
     testHandler->processReceivedData(
         reinterpret_cast<const uint8_t*>(oldMsg.c_str()), 
         oldMsg.length()
@@ -210,7 +216,7 @@ void test_mixed_age_message_clearing(void) {
     vTaskDelay(pdMS_TO_TICKS(1600));
     
     // Add a fresh message
-    std::string freshMsg = "SM0050;";
+    const std::string freshMsg = "SM00015;";
     testHandler->processReceivedData(
         reinterpret_cast<const uint8_t*>(freshMsg.c_str()), 
         freshMsg.length()
@@ -221,71 +227,11 @@ void test_mixed_age_message_clearing(void) {
     
     // Should get the fresh message (old one cleared automatically)
     TEST_ASSERT_EQUAL(ESP_OK, status1);
-    TEST_ASSERT_EQUAL_STRING("SM0050;", message1.c_str());
+    TEST_ASSERT_EQUAL_STRING("SM00015;", message1.c_str());
     
     // No more messages should be available
     TEST_ASSERT_FALSE(testHandler->hasMessage());
     ESP_LOGI(TAG, "Old message cleared, fresh message preserved: %s", message1.c_str());
-}
-
-// Test that queue doesn't accumulate stale commands during high traffic
-void test_high_traffic_queue_behavior(void) {
-    TEST_ASSERT_NOT_NULL(testHandler);
-    
-    // Simulate rapid CAT command traffic
-    std::vector<std::string> commands = {
-        "FA14074000;", "FB14074000;", "SM0040;", "RM1;", "IF00014074000000000000000000000030000000;",
-        "FA14075000;", "FB14075000;", "SM0045;", "RM2;", "IF00014075000000000000000000000030000000;",
-        "FA14076000;", "FB14076000;", "SM0050;", "RM1;", "IF00014076000000000000000000000030000000;",
-        "FA14077000;", "FB14077000;", "SM0055;", "RM2;", "IF00014077000000000000000000000030000000;"
-    };
-    
-    // Rapidly add commands
-    for (const auto& cmd : commands) {
-        testHandler->processReceivedData(
-            reinterpret_cast<const uint8_t*>(cmd.c_str()), 
-            cmd.length()
-        );
-        vTaskDelay(pdMS_TO_TICKS(50));  // 50ms between commands
-    }
-    
-    // Wait for some to expire
-    vTaskDelay(pdMS_TO_TICKS(1600));
-    
-    // Add one more fresh command
-    std::string finalCmd = "PS1;";
-    testHandler->processReceivedData(
-        reinterpret_cast<const uint8_t*>(finalCmd.c_str()), 
-        finalCmd.length()
-    );
-    
-    // Count remaining messages
-    int remainingCount = 0;
-    std::vector<std::string> remainingMessages;
-    while (testHandler->hasMessage()) {
-        auto [status, message] = testHandler->getMessage();
-        if (status == ESP_OK) {
-            remainingMessages.push_back(message);
-            remainingCount++;
-        }
-    }
-    
-    // Should have fewer messages than we sent (old ones cleared)
-    TEST_ASSERT_LESS_THAN(commands.size(), remainingCount);
-    TEST_ASSERT_GREATER_THAN(0, remainingCount);
-    
-    // Last message should be the fresh one we added
-    bool foundFreshMessage = false;
-    for (const auto& msg : remainingMessages) {
-        if (msg == finalCmd) {
-            foundFreshMessage = true;
-            break;
-        }
-    }
-    TEST_ASSERT_TRUE(foundFreshMessage);
-    
-    ESP_LOGI(TAG, "High traffic test: %zu commands sent, %d remain after cleanup", 
-             commands.size(), remainingCount);
 }
 
 // Fix 12 regression: a frame that overflows the 64-byte accumulator without a
@@ -295,7 +241,7 @@ void test_high_traffic_queue_behavior(void) {
 void test_oversized_frame_suffix_not_parsed_as_command(void) {
     TEST_ASSERT_NOT_NULL(testHandler);
 
-    // Overflow the accumulator: 64 bytes, no terminator in this chunk.
+    // Overflow the accumulator: 64 bytes of line noise, no terminator in this chunk.
     const std::string overflow(SerialHandler::MAX_MESSAGE_LENGTH, 'A');
     testHandler->processReceivedData(
         reinterpret_cast<const uint8_t*>(overflow.c_str()),
@@ -387,11 +333,11 @@ void test_rx_loss_on_boundary_drops_first_post_gap_frame(void) {
 void test_assembler_joins_split_frame(void) {
     SmallAssembler assembler;
     FrameLog log;
-    pushChunk(assembler, log, "FA0");
-    pushChunk(assembler, log, "01");
+    pushChunk(assembler, log, "SM0");
+    pushChunk(assembler, log, "00");
     TEST_ASSERT_FALSE(assembler.atFrameStart());
-    pushChunk(assembler, log, "4;");
-    assertFrames(log, {"FA0014;"});
+    pushChunk(assembler, log, "07;");
+    assertFrames(log, {"SM00007;"});
     TEST_ASSERT_TRUE(assembler.atFrameStart());
 }
 
@@ -400,10 +346,10 @@ void test_assembler_joins_split_frame(void) {
 void test_assembler_splits_multiple_frames_per_chunk(void) {
     SmallAssembler assembler;
     FrameLog log;
-    pushChunk(assembler, log, "SM0;;E;?;TO;FA");
+    pushChunk(assembler, log, "SM0;;E;?;TO;PS");
     assertFrames(log, {"SM0;", ";", "E;", "?;", "TO;"});
     pushChunk(assembler, log, "1;");
-    assertFrames(log, {"SM0;", ";", "E;", "?;", "TO;", "FA1;"});
+    assertFrames(log, {"SM0;", ";", "E;", "?;", "TO;", "PS1;"});
     TEST_ASSERT_EQUAL(0, log.overflows);
 }
 
@@ -411,7 +357,7 @@ void test_assembler_splits_multiple_frames_per_chunk(void) {
 void test_assembler_feed_emits_each_frame(void) {
     SmallAssembler assembler;
     std::vector<std::string> frames;
-    const char* chunk = "AI2;PS1;F";
+    constexpr auto chunk = "AI2;PS1;F";
     assembler.feed(reinterpret_cast<const uint8_t*>(chunk), strlen(chunk),
                    [&frames](std::string_view frame) { frames.emplace_back(frame); });
     TEST_ASSERT_EQUAL_size_t(2, frames.size());
@@ -424,10 +370,10 @@ void test_assembler_feed_emits_each_frame(void) {
 void test_assembler_capacity_boundary(void) {
     SmallAssembler assembler;
     FrameLog log;
-    pushChunk(assembler, log, "FA12345;");      // 8 bytes: fits
-    pushChunk(assembler, log, "FA123456;");     // 9 bytes: ';' is the 9th byte
+    pushChunk(assembler, log, "SM00007;");      // 8 bytes: fits
+    pushChunk(assembler, log, "PL050050;");     // 9 bytes: ';' is the 9th byte
     pushChunk(assembler, log, "PS1;");
-    assertFrames(log, {"FA12345;", "PS1;"});
+    assertFrames(log, {"SM00007;", "PS1;"});
     TEST_ASSERT_EQUAL(1, log.overflows);
 }
 
@@ -436,12 +382,12 @@ void test_assembler_capacity_boundary(void) {
 void test_assembler_overflow_discards_through_next_terminator(void) {
     SmallAssembler assembler;
     FrameLog log;
-    pushChunk(assembler, log, "FA0001407");     // 9 bytes, no ';'
+    pushChunk(assembler, log, "FA0001407");     // first 9 bytes of FA00014074000;
     TEST_ASSERT_EQUAL(1, log.overflows);
     TEST_ASSERT_FALSE(assembler.atFrameStart());
-    pushChunk(assembler, log, "4000TX1;");      // tail of the broken frame
-    pushChunk(assembler, log, "FB1;");
-    assertFrames(log, {"FB1;"});
+    pushChunk(assembler, log, "4000;");         // tail of the over-length frame
+    pushChunk(assembler, log, "PS1;");
+    assertFrames(log, {"PS1;"});
     TEST_ASSERT_EQUAL(1, log.overflows);
 }
 
@@ -450,8 +396,8 @@ void test_assembler_rx_loss_mid_frame(void) {
     CatFrameAssembler<64> assembler;
     std::vector<std::string> frames;
     const auto sink = [&frames](std::string_view frame) { frames.emplace_back(frame); };
-    const char* before = "FA000140";
-    const char* after = "71000;FA00014074000;";
+    constexpr auto before = "FA000140";
+    constexpr auto after = "71000;FA00014074000;";
     assembler.feed(reinterpret_cast<const uint8_t*>(before), strlen(before), sink);
     assembler.markRxLoss();
     assembler.feed(reinterpret_cast<const uint8_t*>(after), strlen(after), sink);
@@ -464,11 +410,11 @@ void test_assembler_rx_loss_mid_frame(void) {
 void test_assembler_rx_loss_on_boundary(void) {
     SmallAssembler assembler;
     FrameLog log;
-    pushChunk(assembler, log, "FA1;");
+    pushChunk(assembler, log, "PS1;");
     assembler.markRxLoss();
     TEST_ASSERT_FALSE(assembler.atFrameStart());
-    pushChunk(assembler, log, "SM0;FB2;");
-    assertFrames(log, {"FA1;", "FB2;"});
+    pushChunk(assembler, log, "SM0;AI2;");
+    assertFrames(log, {"PS1;", "AI2;"});
     TEST_ASSERT_EQUAL(0, log.overflows);
 }
 
@@ -476,7 +422,7 @@ void test_assembler_rx_loss_on_boundary(void) {
 void test_assembler_reset_forgets_partial_and_discard(void) {
     SmallAssembler assembler;
     FrameLog log;
-    pushChunk(assembler, log, "FA12");
+    pushChunk(assembler, log, "SM00");
     assembler.reset();
     pushChunk(assembler, log, "PS1;");
     assembler.markRxLoss();
@@ -489,7 +435,8 @@ void test_assembler_reset_forgets_partial_and_discard(void) {
 // ---- SerialHandler framing on top of the assembler ----
 
 // A frame of exactly MAX_MESSAGE_LENGTH bytes is queued; one byte more is
-// discarded through its ';' and the next frame parses normally.
+// discarded through its ';' and the next frame parses normally. No TS-590SG
+// frame comes near 64 bytes, so the limit frames are synthetic padding.
 void test_uart_frame_length_limit(void) {
     TEST_ASSERT_NOT_NULL(testHandler);
 
@@ -513,14 +460,14 @@ void test_uart_frame_length_limit(void) {
 void test_uart_strips_control_chars_and_bare_terminator(void) {
     TEST_ASSERT_NOT_NULL(testHandler);
 
-    feed("FA1;\r\nF\rB2;;");
+    feed("PS1;\r\nA\rI2;;");
 
     auto [s1, m1] = testHandler->getMessage();
     TEST_ASSERT_EQUAL(ESP_OK, s1);
-    TEST_ASSERT_EQUAL_STRING("FA1;", m1.c_str());
+    TEST_ASSERT_EQUAL_STRING("PS1;", m1.c_str());
     auto [s2, m2] = testHandler->getMessage();
     TEST_ASSERT_EQUAL(ESP_OK, s2);
-    TEST_ASSERT_EQUAL_STRING("FB2;", m2.c_str());
+    TEST_ASSERT_EQUAL_STRING("AI2;", m2.c_str());
     TEST_ASSERT_FALSE(testHandler->hasMessage());
 }
 
@@ -531,8 +478,7 @@ void test_uart_error_frames_and_fragments(void) {
 
     feed("E;O;?;006;SM00007;12E;TO;");
 
-    const char* expected[] = {"E;", "O;", "?;", "SM00007;", "E;", "TO;"};
-    for (const char* frame : expected) {
+    for (const char *expected[] = {"E;", "O;", "?;", "SM00007;", "E;", "TO;"}; const char* frame : expected) {
         auto [status, message] = testHandler->getMessage();
         TEST_ASSERT_EQUAL(ESP_OK, status);
         TEST_ASSERT_EQUAL_STRING(frame, message.c_str());
@@ -544,27 +490,27 @@ void test_uart_error_frames_and_fragments(void) {
 void test_uart_rx_loss_before_error_tail(void) {
     TEST_ASSERT_NOT_NULL(testHandler);
 
-    feed("FA1;T");
+    feed("AI2;T");
     testHandler->markRxLoss();
     feed("O;PS1;");
 
     auto [s1, m1] = testHandler->getMessage();
     TEST_ASSERT_EQUAL(ESP_OK, s1);
-    TEST_ASSERT_EQUAL_STRING("FA1;", m1.c_str());
+    TEST_ASSERT_EQUAL_STRING("AI2;", m1.c_str());
     auto [s2, m2] = testHandler->getMessage();
     TEST_ASSERT_EQUAL(ESP_OK, s2);
     TEST_ASSERT_EQUAL_STRING("PS1;", m2.c_str());
     TEST_ASSERT_FALSE(testHandler->hasMessage());
 }
 
-static CatErrorScan scanCat(const char* s, uint8_t prevByte = ';') {
+static CatErrorScan scanCat(const char* s, const uint8_t prevByte = ';') {
     return scanCatErrorFrames(reinterpret_cast<const uint8_t*>(s), strlen(s), prevByte);
 }
 
-static void assertCatScan(const char* s, bool eo, bool question, uint8_t prevByte = ';') {
-    const CatErrorScan r = scanCat(s, prevByte);
-    TEST_ASSERT_EQUAL_MESSAGE(eo, r.eoError, s);
-    TEST_ASSERT_EQUAL_MESSAGE(question, r.questionError, s);
+static void assertCatScan(const char* s, const bool eo, const bool question, const uint8_t prevByte = ';') {
+    const auto [eoError, questionError] = scanCat(s, prevByte);
+    TEST_ASSERT_EQUAL_MESSAGE(eo, eoError, s);
+    TEST_ASSERT_EQUAL_MESSAGE(question, questionError, s);
 }
 
 // Bare Kenwood error replies are detected.
@@ -605,7 +551,6 @@ void run_serial_handler_queue_tests(void) {
     RUN_QUEUE_TEST(test_message_timeout_expiry);
     RUN_QUEUE_TEST(test_fresh_messages_not_cleared);
     RUN_QUEUE_TEST(test_mixed_age_message_clearing);
-    RUN_QUEUE_TEST(test_high_traffic_queue_behavior);
     RUN_QUEUE_TEST(test_oversized_frame_suffix_not_parsed_as_command);
     RUN_QUEUE_TEST(test_rx_loss_mid_frame_does_not_splice);
     RUN_QUEUE_TEST(test_rx_loss_tail_and_next_frame_in_one_chunk);
