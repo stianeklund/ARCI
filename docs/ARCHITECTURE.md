@@ -38,6 +38,11 @@ USB, TCP network, Display UART2, and Radio serial (routing based on source)
 - **CATHandler**: `components/RadioCore/CATHandler.{h,cpp}` — Source-aware message parser wrapper around CatParser, calls CommandDispatcher directly
 - **CommandDispatcher**: `components/RadioCore/CommandDispatcher.{h,cpp}` — O(1) registry, routes commands to handlers
 - **RadioTxScheduler**: `components/RadioCore/RadioTxScheduler.cpp`, `include/RadioTxScheduler.h` — the only writer of the radio UART, owned by RadioManager (see Radio TX path below)
+- **RadioManager collaborators** (RadioCore, owned by RadioManager by value; RadioManager keeps its public methods as one-line forwarders):
+  - **PowerSession** (`PowerSession.{h,cpp}`) — boot sync task (one at a time, re-run on request via `BootSyncGate`), transverter menu sync, paced PS0 power-off. `LocalPowerOnLatch` arms on a local PS1 that turns the interface on; the radio's next PS1 answer then runs the boot sync (R14).
+  - **BandTunerPolicy** (`BandTunerPolicy.{h,cpp}`) — band from VFO A, per-band ATU IN/THRU policy. A policy change only requests a save; NvsManager's `nvs_save` worker commits it (never on radio_task or under the dispatch lock).
+  - **TxSafetyMonitor** (`TxSafetyMonitor.{h,cpp}`) — `tx_timeout` task (TX timeout recovery with urgent RX, stuck-tuning backstop, IF polling while transmitting) and the optional manual keepalive task.
+  - **QueryOriginRouter** (`QueryOriginRouter.{h,cpp}`) — lock-free prefix→origin table behind `noteQueryOrigin`/`routeMatchedAnswerWithSource`.
 - **TcpCatBridge**: `components/TcpCatBridge/TcpCatBridge.{h,cpp}` — TCP server for network-based CAT control, routes to dedicated CATHandler instances
 - **RadioMacroManager**: `components/RadioMacroManager/RadioMacroManager.{h,cpp}` — Unified macro execution (semantic + user-defined)
 - **CatParser**: `components/RadioCore/CatParser.{h,cpp}` — One parser for all sources

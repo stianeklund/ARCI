@@ -15,8 +15,14 @@ public:
     esp_err_t loadRadioState();
     void setupPowerStateCallback();
 
-    /** Persist ARCI's per-band antenna-tuner policy immediately. */
-    esp_err_t saveTunerBandSettings(uint16_t configuredBands, uint16_t enabledBands);
+    /**
+     * Ask the save worker to persist the per-band ATU policy. Never blocks and never
+     * touches flash, so it is safe on the dispatch path (radio_task, under
+     * dispatchMutex_). The worker reads the masks from RadioState when it runs:
+     * requests made before it runs fold into one commit of the latest masks. Without
+     * a worker the change stays in RAM until the next power-off save.
+     */
+    void requestTunerBandSave();
 
     // Startup sequence: load -> sync with radio -> save
     esp_err_t loadAndSyncOnStartup();
@@ -59,10 +65,17 @@ public:
 private:
     static void onPowerStateChange(bool powerOn, bool oldState);
 
-    // Deferred-save worker: performs the power-off flash commits (saveRadioState +
-    // saveExtendedMenu) OUTSIDE the dispatch-context power-state callback, so tens-to-
-    // hundreds of ms of flash-cache-stalling writes never run under dispatchMutex_.
+    // Deferred-save worker: performs the flash commits requested from dispatch context
+    // (power-off: saveRadioState + saveExtendedMenu; ATU band policy) OUTSIDE it, so
+    // tens-to-hundreds of ms of flash-cache-stalling writes never run under
+    // dispatchMutex_ or on radio_task. Requests are task-notification bits; bits set
+    // while a save runs make the worker run once more.
     static void saveWorkerTask(void* arg);
+    static constexpr uint32_t SAVE_POWER_OFF = 1U << 0;
+    static constexpr uint32_t SAVE_TUNER_BANDS = 1U << 1;
+
+    // Commits the per-band antenna-tuner policy. Save worker only (see requestTunerBandSave).
+    esp_err_t saveTunerBandSettings(uint16_t configuredBands, uint16_t enabledBands);
 
     radio::RadioManager& m_radioManager;
     static NvsManager* s_instance; // For static callback access

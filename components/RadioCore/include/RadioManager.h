@@ -15,7 +15,12 @@
 #include "ISerialChannel.h"
 #include "PacedRadioChannel.h"
 #include "RadioTxScheduler.h"
-#include "BootSyncGate.h"
+#include "PowerSession.h"
+#include "BandTunerPolicy.h"
+#include "TxSafetyMonitor.h"
+#include "QueryOriginRouter.h"
+
+class NvsManager;
 
 namespace tcp_cat_bridge
 {
@@ -167,64 +172,44 @@ namespace radio
          */
         esp_err_t startTasks();
 
-        /**
-         * @brief Perform boot sequence initialization
-         *
-         * Starts the boot sync task. A request while a sync is in flight is not lost:
-         * the running task syncs once more before it exits (BootSyncGate).
-         */
-        void performBootSequence() const;
+        // === POWER SESSION (PowerSession) ===
 
-        /**
-         * @brief Set NvsManager pointer for boot-time EX menu save
-         */
-        void setNvsManager(void *nvsManager) { nvsManager_ = nvsManager; }
+        // Target of the boot-sync EX menu save and the deferred ATU band save.
+        void setNvsManager(NvsManager *nvsManager)
+        {
+            powerSession_.setNvsManager(nvsManager);
+            bandTuner_.setNvsManager(nvsManager);
+        }
 
-        /**
-         * @brief Synchronize transverter-related menu settings with the radio
-         *
-         * Queries TRANSVERTER_SYNC_EX_MENUS, XO and AN. Runs inline (may block waiting
-         * for radio-TX queue headroom via sendBackgroundRadioCommand); safe only when NOT
-         * called under the dispatch lock. Callers: the startup load-and-sync path and
-         * the start of bootSequenceTask (power-on).
-         *
-         * @return true when the queries were sent (powered on, keepAlive, connected)
-         */
-        bool syncTransverterMenuSettings() const;
+        // A local PS set, after updatePowerState. interfaceTurnedOn: it changed the
+        // interface from off to on. Arms the boot sync for the radio's PS1 answer (R14).
+        void onLocalPowerSet(const bool powerOn, const bool interfaceTurnedOn)
+        {
+            powerSession_.onLocalPowerSet(powerOn, interfaceTurnedOn);
+        }
 
-        /**
-         * @brief Send PS0; (power off) to the radio, paced, off the dispatch lock
-         *
-         * Spawns a one-shot task that repeats PS0; three times with 50 ms pacing (the
-         * TS-590SG can drop the command during busy periods). Kept off the dispatch
-         * lock so the retries/delays do not stall other interfaces' dispatch. If the
-         * task cannot be created, the three PS0; are queued inline instead (the
-         * drainer still paces them, without the 50 ms spacing).
-         */
-        void sendPowerOffToRadioAsync() const;
+        // The radio answered PS1 (past the power-off debounce). Starts the boot sync when
+        // the answer turned the interface on or confirms a local power-on. True then.
+        bool onRadioPowerOn(const bool interfaceTurnedOn) { return powerSession_.onRadioPowerOn(interfaceTurnedOn); }
 
-        /**
-         * @brief Update band from VFO A frequency
-         */
-        void updateBandFromVfoA();
+        // PowerSession::syncTransverterMenuSettings. Never call under the dispatch lock.
+        bool syncTransverterMenuSettings() const { return powerSession_.syncTransverterMenuSettings(); }
 
-        /**
-         * @brief Decode band from frequency in Hz
-         * @param frequencyHz Frequency in Hz
-         */
-        void decodeBandFromFreq(uint64_t frequencyHz);
+        // PowerSession::sendPowerOffAsync: PS0; x3, paced, off the dispatch lock.
+        void sendPowerOffToRadioAsync() const { powerSession_.sendPowerOffAsync(); }
 
-        /**
-         * Record the current receive band's desired ATU IN/THRU state and persist it.
-         * Bands without a recorded preference default to THRU.
-         */
-        void setCurrentBandTunerEnabled(bool enabled);
+        // === BAND AND ATU POLICY (BandTunerPolicy) ===
 
-        /**
-         * Apply the configured ATU state for the current receive band, if any.
-         * No-op while the radio is powered off; bootSequenceTask applies it on power-on.
-         */
-        void applyCurrentBandTunerSetting();
+        void updateBandFromVfoA() { bandTuner_.updateBandFromVfoA(); }
+        void decodeBandFromFreq(const uint64_t frequencyHz) { bandTuner_.decodeBandFromFreq(frequencyHz); }
+
+        // Records the current receive band's ATU IN/THRU preference; the NVS save is
+        // deferred to NvsManager's worker (never on the dispatch path).
+        void setCurrentBandTunerEnabled(const bool enabled) { bandTuner_.setCurrentBandTunerEnabled(enabled); }
+
+        // Applies the current receive band's ATU policy. No-op while powered off; the
+        // boot sync applies it on power-on.
+        void applyCurrentBandTunerSetting() { bandTuner_.applyCurrentBandTunerSetting(); }
 
         // === TRANSVERTER FREQUENCY CONVERSION (Centralized - THE authoritative implementation) ===
 
@@ -572,26 +557,11 @@ namespace radio
          */
         bool updatePowerState(bool powerOn);
 
-        // === STUCK-TUNING WATCHDOG ===
-
-        /**
-         * @brief Pure decision helper for the stuck-tuning watchdog (txTimeoutTask).
-         *
-         * isTuning is normally cleared by the RX/TX0/TX1 Answer paths or the IF P8=RX
-         * branch, but a missed/raced Answer can leave it set forever, which makes
-         * ForwardingPolicy's tuning-suppression logic permanently block IF/FA/FB
-         * updates to the display. This watchdog is the backstop: if isTuning is set,
-         * we are not actively transmitting, and no encoder activity has been seen for
-         * over a second, the tune is considered abandoned.
-         *
-         * Static and pure (no I/O, no side effects) so it can be unit-tested directly
-         * against a RadioState fixture without needing the 1s task tick to fire.
-         *
-         * @param state Radio state to evaluate (read-only)
-         * @param nowUs Current timestamp (esp_timer_get_time()), passed in for testability
-         * @return true if isTuning should be cleared
-         */
-        static bool shouldClearStuckTuning(const RadioState &state, uint64_t nowUs);
+        // Stuck-tuning watchdog decision (TxSafetyMonitor::shouldClearStuckTuning).
+        static bool shouldClearStuckTuning(const RadioState &state, const uint64_t nowUs)
+        {
+            return TxSafetyMonitor::shouldClearStuckTuning(state, nowUs);
+        }
 
         // === CAT HANDLER ACCESS ===
 
@@ -765,6 +735,15 @@ namespace radio
         // barrier, power-off gate, wire attribution record. mutable: the send forwarders
         // are const (they run on the const dispatch path).
         mutable RadioTxScheduler radioTx_;
+        // Collaborators (declared after radioTx_ and state_, which they reference).
+        BandTunerPolicy bandTuner_;
+        // mutable: the const forwarders (syncTransverterMenuSettings,
+        // sendPowerOffToRadioAsync) reach it from const callers.
+        mutable PowerSession powerSession_;
+        TxSafetyMonitor txSafety_;
+        // mutable: routeMatchedAnswerWithSource() is const (BaseCommandHandler calls it
+        // through a const RadioManager&) but consumes a slot. The router is atomics only.
+        mutable QueryOriginRouter queryOrigins_;
         ISerialChannel *displaySerial_ = nullptr; // Optional mirror sink for SET commands
         ISerialChannel *usbCdc1Serial_ = nullptr; // Optional second CDC output (CDC1)
         tcp_cat_bridge::TcpCatBridge *tcp0Bridge_ = nullptr; // Optional TCP port 0 bridge
@@ -785,23 +764,8 @@ namespace radio
         // RadioTxScheduler::sendBackground (see there). Never call under dispatchMutex_.
         bool sendBackgroundRadioCommand(std::string_view command) const { return radioTx_.sendBackground(command); }
 
-        // EX menus read by syncTransverterMenuSettings(): EX056 transverter enable,
-        // EX059 HF / EX060 VHF linear amplifier control, EX085 DRV connector function.
-        // bootSequenceTask runs that sync first (its answers set the transverter state
-        // before the core-state answers arrive) and skips these menus in its EX sweep,
-        // so each is queried once per power-on.
-        static constexpr std::array<uint8_t, 4> TRANSVERTER_SYNC_EX_MENUS{56, 59, 60, 85};
-        static constexpr bool isTransverterSyncExMenu(const size_t menu)
-        {
-            for (const uint8_t synced : TRANSVERTER_SYNC_EX_MENUS)
-            {
-                if (menu == synced)
-                {
-                    return true;
-                }
-            }
-            return false;
-        }
+        PowerSession &powerSession() { return powerSession_; }
+        BandTunerPolicy &bandTunerPolicy() { return bandTuner_; }
 
     private:
         // Statistics and monitoring. mutable: incremented from the const dispatch path
@@ -812,60 +776,6 @@ namespace radio
 
         // Power state change callback
         void (*powerStateChangeCallback_)(bool powerOn, bool oldState) = nullptr;
-
-        // NvsManager pointer for boot-time EX menu save (void* to avoid circular include)
-        void *nvsManager_ = nullptr;
-
-
-        // TX timeout monitoring task
-        TaskHandle_t txTimeoutTaskHandle_ = nullptr;
-        static void txTimeoutTask(void *pvParameters);
-
-        // Manual keepalive task for RRC-1258 compatibility
-        TaskHandle_t keepaliveTaskHandle_ = nullptr;
-        static void keepaliveTask(void *pvParameters);
-
-        // Boot sequence task (non-blocking paced command sending). Runs runBootSync
-        // until bootSyncGate_ reports no pending re-run, then self-deletes.
-        static void bootSequenceTask(void *pvParameters);
-        // One full boot sync: transverter sync, ATU policy, core/phase-2/EX queries,
-        // EX menu NVS save. Stops early once the interface powers off.
-        static void runBootSync(RadioManager *self);
-        // At most one bootSequenceTask at a time; a power-on during a sync in flight
-        // (e.g. a rapid power-cycle during the final delay or NVS save) requests a
-        // re-run instead of being dropped.
-        mutable BootSyncGate bootSyncGate_;
-
-        // One-shot task that runs paced radio I/O off the dispatch lock
-        static void powerOffTask(void *pvParameters);
-        static constexpr int POWER_OFF_REPEATS = 3;
-
-        // Boot sequence queries baseline radio state.
-        // Note: PS/AI are NOT included - handled separately by InterfaceSystemCommandHandler.
-        // Commands that may return ?; in certain modes are avoided or placed last.
-        static constexpr size_t BOOT_SEQUENCE_SIZE = 24;
-        static constexpr std::array<const char *, BOOT_SEQUENCE_SIZE> bootSequence_{
-            // Core state: VFO, mode, frequencies
-            "IF;", "FR;", "FT;", "MD;", "FA;", "FB;",
-            // DSP/Filter settings
-            "FL;", "SH;", "SL;",
-            // TX/RX settings
-            "PC;", "SQ0;", "XT;", "RT;",
-            // Gain knobs: panel encoders accumulate from cached state, so RF/AF
-            // gain must be primed from the radio or the first click jumps to ~0.
-            "AG0;", "RG;",
-            // Button states for panel sync
-            "PA;", "RA;", "NB;", "NR;", "NT;", "VX;",
-            // Optional (may fail in some modes)
-            "GC;", "TO;", "SP;"};
-
-        // Phase 2: additional common commands that TS-590G Programmer queries
-        static constexpr size_t BOOT_PHASE2_CMD_COUNT = 13;
-        static constexpr std::array<const char *, BOOT_PHASE2_CMD_COUNT> bootPhase2Commands_{
-            "FS;", "GT;", "KS;", "LK;", "MG;", "ML;",
-            "NL;", "PL;", "PR;", "RL;", "SD;", "VD;", "VG;"};
-
-        static constexpr size_t EX_MENU_COUNT = 100;
 
         // PacedRadioChannel::sendMessage() forwards into sendRadioCommand() so that
         // command handlers writing through it are paced like every other radio TX.
@@ -879,23 +789,15 @@ namespace radio
         // Frames dropped on a full radio-TX queue since boot (PacedRadioChannel diagnostics).
         uint32_t radioTxDropCount() const { return radioTx_.dropCount(); }
 
-        static int bandFromFrequency(uint64_t frequencyHz);
-        void persistTunerBandSettings() const;
-
         // Command system initialization (moved from Cat)
         void initializeCommandHandlers();
 
         // Utility methods
         static uint64_t getCurrentTimestamp();
 
-        // Constants
-        static constexpr uint64_t PENDING_TIMEOUT_US = 5000000; // 5 seconds
-        // Stuck-tuning watchdog threshold (see shouldClearStuckTuning). Checked on
-        // txTimeoutTask's 1s tick, so this is also the worst-case detection latency.
-        static constexpr uint64_t STUCK_TUNING_TIMEOUT_US = 1'000'000; // 1 second
         static constexpr const char *TAG = "RadioManager";
 
-        // === Minimal origin-memory routing for query→answer pairing ===
+        // === Urgent sends, wire record, query→answer pairing ===
     public:
         // Urgent radio send for safety-critical commands (e.g. "RX;" forced by
         // TransmitterCommandHandler::handleRX or the TX watchdog): front of the paced
@@ -908,67 +810,20 @@ namespace radio
         // CommandDispatcher attributes the radio's ?; / E; / O; replies to it.
         LastRadioWrite lastRadioWrite() const { return radioTx_.lastWrite(); }
 
-        // Record the origin of a just-sent READ for a given 2-char prefix (e.g., "FA")
-        // When cacheServed=true, the origin is recorded but routeMatchedAnswerWithSource
-        // will return the source WITHOUT sending (to suppress AI forwarding duplicates
-        // when a cached response was already delivered to the client).
-        // Burst-aware: if the slot already holds a fresh (unexpired), unconsumed
-        // record for the same prefix from the same source (e.g. an AI0 client
-        // sending EX001;EX002;EX003; back to back before any answer arrives),
-        // this increments a pending counter and refreshes the timestamp instead
-        // of overwriting -- see routeMatchedAnswerWithSource for how that counter
-        // is drained. Any other case (different source, different prefix hashing
-        // to this slot, or an expired/consumed slot) overwrites as before and
-        // resets the counter to 1.
-        void noteQueryOrigin(std::string_view prefix, CommandSource src, uint64_t nowUs, bool cacheServed = false);
+        // Records the origin of a READ for its 2-char prefix (QueryOriginRouter::note).
+        // cacheServed: the client was answered from the cache, so the radio's answer
+        // is claimed but not sent to it again (suppresses AI forwarding duplicates).
+        void noteQueryOrigin(const std::string_view prefix, const CommandSource src, const uint64_t nowUs,
+                             const bool cacheServed = false)
+        {
+            queryOrigins_.note(prefix, src, nowUs, cacheServed);
+        }
 
-        // Route a radio Answer based on the last recorded origin for this prefix.
-        // Returns the CommandSource that received the message, or std::nullopt if
-        // no recent origin was found.
-        // Counted-consume semantics: N outstanding same-prefix queries recorded
-        // from one source (see noteQueryOrigin's burst handling) get N answers
-        // delivered here, one per match, decrementing the pending counter each
-        // time. Only once the counter reaches zero is the origin slot actually
-        // released (CAS timestamp to 0), so a later answer with the same prefix
-        // within ORIGIN_TTL_US (e.g. the display polling shortly after a
-        // client's queries were all answered) is not also delivered here.
-        // Subsequent answers fall through to ForwardingPolicy's ordinary
-        // AI-mode checks instead.
+        // Routes a radio Answer to the interface that sent the matching READ
+        // (QueryOriginRouter::consume: one answer per pending query). Returns that
+        // source, or std::nullopt when no fresh origin exists.
         std::optional<CommandSource> routeMatchedAnswerWithSource(std::string_view prefix, std::string_view response,
                                                                   uint64_t nowUs) const;
-
-    private:
-        // Lightweight prefix→slot mapping for origin tracking using compact hash
-        // 2-char CAT prefixes hash directly to a fixed array (no heap allocation)
-        static constexpr size_t ORIGIN_TABLE_SIZE = 128;
-        static constexpr uint64_t ORIGIN_TTL_US = 2000000; // 2s window to match answer to origin
-        static constexpr int ORIGIN_CACHE_SERVED_BIT = 0x100; // Flag: cached response already sent to client
-        static constexpr uint8_t originHash(char c1, char c2) {
-            // Simple hash of 2-char prefix into ORIGIN_TABLE_SIZE slots
-            return static_cast<uint8_t>(((static_cast<unsigned>(c1) * 31) + static_cast<unsigned>(c2)) % ORIGIN_TABLE_SIZE);
-        }
-        static constexpr uint16_t originPrefix(char c1, char c2) {
-            return static_cast<uint16_t>((static_cast<uint16_t>(static_cast<uint8_t>(c1)) << 8) |
-                                         static_cast<uint8_t>(c2));
-        }
-        // mutable: routeMatchedAnswerWithSource() is const (it is invoked through
-        // a `const RadioManager&` in BaseCommandHandler::routeAnswerResponse) but
-        // must be able to consume (zero out) a matched slot's timestamp for the
-        // one-shot semantics documented above. These members are already atomics
-        // with explicit acquire/release ordering, so widening constness to allow
-        // that single CAS does not weaken anything the outer const was protecting.
-        mutable std::array<std::atomic<uint64_t>, ORIGIN_TABLE_SIZE> lastOriginTime_{}; // per prefix; 0 == empty/consumed
-        mutable std::array<std::atomic<int>, ORIGIN_TABLE_SIZE> lastOriginSrc_{}; // stores int(CommandSource)
-        mutable std::array<std::atomic<uint16_t>, ORIGIN_TABLE_SIZE> lastOriginPrefix_{}; // exact prefix, validates hash slot
-        // Count of outstanding (not-yet-answered) queries recorded for this slot
-        // by the same source (e.g. 3 for EX001;EX002;EX003; sent back to back).
-        // Incremented by noteQueryOrigin's burst path, decremented by
-        // routeMatchedAnswerWithSource on each match; the slot's timestamp is
-        // only reset to 0 (released) once this reaches 0. Meaningful only while
-        // lastOriginTime_ for this slot is nonzero.
-        mutable std::array<std::atomic<uint8_t>, ORIGIN_TABLE_SIZE> lastOriginPending_{};
-
-        // (sendToSource is public)
     };
 
 } // namespace radio

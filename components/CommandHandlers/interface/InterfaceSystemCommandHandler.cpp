@@ -385,7 +385,7 @@ namespace radio
                 return false;
             }
 
-            rm.updatePowerState(powerState == PS_ON);
+            const bool interfaceChanged = rm.updatePowerState(powerState == PS_ON);
             // User explicitly setting power state establishes it
             rm.getState().powerStateEstablished.store(true);
 
@@ -411,6 +411,9 @@ namespace radio
                     // This prevents AI-mode broadcasts or stale responses from overriding user intent
                     rm.getState().powerOffRequestTime.store(esp_timer_get_time());
                 }
+                // R14: a local power-on already set powerOn, so the radio's PS1 answer
+                // is no change. Arm the boot sync for that answer (a PS0 disarms it).
+                rm.onLocalPowerSet(powerState == PS_ON, interfaceChanged);
             }
 
             // Note: Actual power control should be handled by hardware layer
@@ -480,13 +483,13 @@ namespace radio
                 const bool wasOff = !rm.getState().keepAlive.load();
                 rm.getState().keepAlive.store(true);
 
-                // Only run initialization sequence if state actually changes from OFF to ON
-                if (rm.updatePowerState(true) || wasOff)
+                // Boot sync when this answer turns the interface on, or when it confirms a
+                // local power-on (R14). The boot task also runs the transverter menu sync
+                // and the ATU policy apply, off the dispatch lock.
+                const bool interfaceTurnedOn = rm.updatePowerState(true) || wasOff;
+                if (rm.onRadioPowerOn(interfaceTurnedOn))
                 {
                     ESP_LOGD(TAG, "Radio reported PS1 - enabling interface keepAlive and boot sequence");
-                    // The boot task also runs the transverter menu sync and the ATU
-                    // policy apply, off the dispatch lock.
-                    rm.performBootSequence();
                 }
                 else
                 {
