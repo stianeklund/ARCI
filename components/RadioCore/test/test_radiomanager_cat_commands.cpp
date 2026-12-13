@@ -14,6 +14,8 @@
 #include "DropLogThrottle.h"
 #include "InterfaceSystemCommandHandler.h"
 #include "RadioTxCoalescer.h"
+#include "RadioTxBarrier.h"
+#include "BootSyncGate.h"
 #include <cstring>
 
 [[maybe_unused]] static auto TAG = "RADIOMANAGER_CAT_TEST";
@@ -2520,15 +2522,16 @@ namespace {
 
     void test_radio_tx_coalescer_latest_value_wins() {
         using Kind = radio::RadioTxCoalescer::Kind;
+        using Offer = radio::RadioTxCoalescer::Offer;
         radio::RadioTxCoalescer coalescer;
         radio::RadioTxCoalescer::Frame frame;
 
         TEST_ASSERT_FALSE(coalescer.take(Kind::VfoA, frame));
 
         // First offer needs a queue marker; later offers replace in place
-        TEST_ASSERT_TRUE(coalescer.offer(Kind::VfoA, "FA00014074000;", 100));
-        TEST_ASSERT_FALSE(coalescer.offer(Kind::VfoA, "FA00014074010;", 200));
-        TEST_ASSERT_FALSE(coalescer.offer(Kind::VfoA, "FA00014074020;", 300));
+        TEST_ASSERT_TRUE(coalescer.offer(Kind::VfoA, "FA00014074000;", 100) == Offer::NeedsMarker);
+        TEST_ASSERT_TRUE(coalescer.offer(Kind::VfoA, "FA00014074010;", 200) == Offer::Replaced);
+        TEST_ASSERT_TRUE(coalescer.offer(Kind::VfoA, "FA00014074020;", 300) == Offer::Replaced);
         TEST_ASSERT_TRUE(coalescer.isPending(Kind::VfoA));
         TEST_ASSERT_FALSE(coalescer.isPending(Kind::VfoB));
 
@@ -2541,19 +2544,22 @@ namespace {
         TEST_ASSERT_FALSE(coalescer.take(Kind::VfoA, frame));
 
         // After the drainer took it, the next offer needs a new marker
-        TEST_ASSERT_TRUE(coalescer.offer(Kind::VfoA, "FA00014074030;", 400));
+        TEST_ASSERT_TRUE(coalescer.offer(Kind::VfoA, "FA00014074030;", 400) == Offer::NeedsMarker);
         TEST_ASSERT_TRUE(coalescer.take(Kind::VfoA, frame));
         TEST_ASSERT_TRUE(frame.firstOfferUs == 400);
     }
 
     void test_radio_tx_coalescer_vfos_independent_and_discard() {
         using Kind = radio::RadioTxCoalescer::Kind;
+        using Offer = radio::RadioTxCoalescer::Offer;
         radio::RadioTxCoalescer coalescer;
         radio::RadioTxCoalescer::Frame frame;
 
-        TEST_ASSERT_TRUE(coalescer.offer(Kind::VfoA, "FA00014074000;", 1));
-        TEST_ASSERT_TRUE(coalescer.offer(Kind::VfoB, "FB00007100000;", 2));
-        TEST_ASSERT_FALSE(coalescer.offer(Kind::VfoB, "FB00007100100;", 3));
+        TEST_ASSERT_TRUE(coalescer.offer(Kind::VfoA, "FA00014074000;", 1) == Offer::NeedsMarker);
+        TEST_ASSERT_TRUE(coalescer.offer(Kind::VfoB, "FB00007100000;", 2) == Offer::NeedsMarker);
+        // An FB marker queued after the FA marker does not close the FA slot (independent VFOs)
+        TEST_ASSERT_TRUE(coalescer.offer(Kind::VfoA, "FA00014074005;", 2) == Offer::Replaced);
+        TEST_ASSERT_TRUE(coalescer.offer(Kind::VfoB, "FB00007100100;", 3) == Offer::Replaced);
 
         TEST_ASSERT_TRUE(coalescer.take(Kind::VfoB, frame));
         TEST_ASSERT_EQUAL_STRING_LEN("FB00007100100;", frame.data, frame.len);
@@ -2563,7 +2569,228 @@ namespace {
         coalescer.discard(Kind::VfoA);
         TEST_ASSERT_FALSE(coalescer.isPending(Kind::VfoA));
         TEST_ASSERT_FALSE(coalescer.take(Kind::VfoA, frame));
-        TEST_ASSERT_TRUE(coalescer.offer(Kind::VfoA, "FA00014075000;", 4));
+        TEST_ASSERT_TRUE(coalescer.offer(Kind::VfoA, "FA00014075000;", 4) == Offer::NeedsMarker);
+    }
+
+    // R2: a set offered after a normal frame was queued behind the marker must not be
+    // sent at the marker's position. close() freezes the slot; later sets queue plain.
+    void test_radio_tx_coalescer_close_keeps_order() {
+        using Kind = radio::RadioTxCoalescer::Kind;
+        using Offer = radio::RadioTxCoalescer::Offer;
+        radio::RadioTxCoalescer coalescer;
+        radio::RadioTxCoalescer::Frame frame;
+
+        TEST_ASSERT_TRUE(coalescer.offer(Kind::VfoA, "FA00014074000;", 1) == Offer::NeedsMarker);
+        // Nothing queued behind the marker yet: replace in place
+        TEST_ASSERT_TRUE(coalescer.offer(Kind::VfoA, "FA00014074010;", 2) == Offer::Replaced);
+        TEST_ASSERT_TRUE(coalescer.isOpen(Kind::VfoA));
+
+        // VV; enqueued behind the marker
+        coalescer.close();
+        TEST_ASSERT_FALSE(coalescer.isOpen(Kind::VfoA));
+        TEST_ASSERT_TRUE(coalescer.isPending(Kind::VfoA));
+
+        // FA<Y> after VV; must queue behind it, not replace the marker's frame
+        TEST_ASSERT_TRUE(coalescer.offer(Kind::VfoA, "FA00014099000;", 3) == Offer::SendPlain);
+        TEST_ASSERT_TRUE(coalescer.offer(Kind::VfoA, "FA00014099010;", 4) == Offer::SendPlain);
+
+        // The marker still sends the newest value offered before the close
+        TEST_ASSERT_TRUE(coalescer.take(Kind::VfoA, frame));
+        TEST_ASSERT_EQUAL_STRING_LEN("FA00014074010;", frame.data, frame.len);
+        TEST_ASSERT_TRUE(frame.firstOfferUs == 1);
+
+        // Slot free again: the next set gets a fresh marker that coalesces
+        TEST_ASSERT_TRUE(coalescer.offer(Kind::VfoA, "FA00014099020;", 5) == Offer::NeedsMarker);
+        TEST_ASSERT_TRUE(coalescer.offer(Kind::VfoA, "FA00014099030;", 6) == Offer::Replaced);
+        TEST_ASSERT_TRUE(coalescer.take(Kind::VfoA, frame));
+        TEST_ASSERT_EQUAL_STRING_LEN("FA00014099030;", frame.data, frame.len);
+    }
+
+    // R2: close() applies to both VFO slots; a closed-and-discarded slot opens fresh.
+    void test_radio_tx_coalescer_close_both_vfos() {
+        using Kind = radio::RadioTxCoalescer::Kind;
+        using Offer = radio::RadioTxCoalescer::Offer;
+        radio::RadioTxCoalescer coalescer;
+        radio::RadioTxCoalescer::Frame frame;
+
+        coalescer.close(); // no slot open: no effect
+        TEST_ASSERT_TRUE(coalescer.offer(Kind::VfoA, "FA00014074000;", 1) == Offer::NeedsMarker);
+        TEST_ASSERT_TRUE(coalescer.offer(Kind::VfoB, "FB00007100000;", 2) == Offer::NeedsMarker);
+        coalescer.close();
+        TEST_ASSERT_TRUE(coalescer.offer(Kind::VfoA, "FA00014074010;", 3) == Offer::SendPlain);
+        TEST_ASSERT_TRUE(coalescer.offer(Kind::VfoB, "FB00007100010;", 4) == Offer::SendPlain);
+
+        TEST_ASSERT_TRUE(coalescer.take(Kind::VfoB, frame));
+        TEST_ASSERT_EQUAL_STRING_LEN("FB00007100000;", frame.data, frame.len);
+        coalescer.discard(Kind::VfoA);
+        TEST_ASSERT_TRUE(coalescer.offer(Kind::VfoA, "FA00014074020;", 5) == Offer::NeedsMarker);
+        TEST_ASSERT_TRUE(coalescer.isOpen(Kind::VfoA));
+    }
+
+    // R1: RX jumps the queue, so it must cancel every TX frame enqueued before it,
+    // queued or already held by the drainer, and nothing else.
+    void test_radio_tx_barrier_rx_cancels_earlier_tx() {
+        using radio::RadioTxBarrier;
+        TEST_ASSERT_TRUE(RadioTxBarrier::isKeyingFrame("TX;"));
+        TEST_ASSERT_TRUE(RadioTxBarrier::isKeyingFrame("TX0;"));
+        TEST_ASSERT_TRUE(RadioTxBarrier::isKeyingFrame("TX1;"));
+        TEST_ASSERT_TRUE(RadioTxBarrier::isKeyingFrame("TX2;"));
+        TEST_ASSERT_FALSE(RadioTxBarrier::isKeyingFrame("RX;"));
+        TEST_ASSERT_FALSE(RadioTxBarrier::isKeyingFrame("TS1;"));
+        TEST_ASSERT_FALSE(RadioTxBarrier::isKeyingFrame("TX"));
+        TEST_ASSERT_FALSE(RadioTxBarrier::isKeyingFrame(""));
+        TEST_ASSERT_TRUE(RadioTxBarrier::isUnkeyFrame("RX;"));
+        TEST_ASSERT_FALSE(RadioTxBarrier::isUnkeyFrame("RA00;"));
+        TEST_ASSERT_FALSE(RadioTxBarrier::isUnkeyFrame("TX;"));
+
+        RadioTxBarrier barrier;
+        const uint64_t txSeq = barrier.stamp();        // TX; queued at the back
+        const uint64_t heldSeq = barrier.stamp();      // TX1; dequeued, drainer in pacing sleep
+        const uint64_t faSeq = barrier.stamp();        // FA set queued
+        TEST_ASSERT_FALSE(barrier.cancels("TX;", txSeq)); // no RX yet
+
+        barrier.raise();                               // RX; sent to the front
+        const uint64_t rxSeq = barrier.stamp();
+        TEST_ASSERT_TRUE(barrier.cancels("TX;", txSeq));
+        TEST_ASSERT_TRUE(barrier.cancels("TX1;", heldSeq));
+        TEST_ASSERT_FALSE(barrier.cancels("FA00014074000;", faSeq));
+        TEST_ASSERT_FALSE(barrier.cancels("RX;", rxSeq));
+
+        // A TX requested after the RX is a new key-down: it goes out
+        const uint64_t laterTxSeq = barrier.stamp();
+        TEST_ASSERT_FALSE(barrier.cancels("TX;", laterTxSeq));
+
+        // A second RX cancels it as well
+        barrier.raise();
+        TEST_ASSERT_TRUE(barrier.cancels("TX;", laterTxSeq));
+    }
+
+    // R11: a power-on while a boot sync is in flight requests a re-run instead of
+    // being dropped; the gate is free again once no re-run is pending.
+    void test_boot_sync_gate_rerun_on_request_in_flight() {
+        radio::BootSyncGate gate;
+        TEST_ASSERT_FALSE(gate.isRunning());
+
+        TEST_ASSERT_TRUE(gate.requestRun()); // power-on: caller spawns the task
+        gate.beginRun();
+        TEST_ASSERT_FALSE(gate.requestRun()); // fast PS0/PS1 during the final delay / NVS save
+        TEST_ASSERT_FALSE(gate.requestRun()); // repeated requests fold into one re-run
+        TEST_ASSERT_TRUE(gate.finishRun());   // task runs once more, still owns the gate
+        TEST_ASSERT_TRUE(gate.isRunning());
+        gate.beginRun();
+        TEST_ASSERT_FALSE(gate.finishRun()); // nothing new: task exits
+        TEST_ASSERT_FALSE(gate.isRunning());
+
+        // Requests made before a run begins are covered by that run
+        TEST_ASSERT_TRUE(gate.requestRun());
+        TEST_ASSERT_FALSE(gate.requestRun());
+        gate.beginRun();
+        TEST_ASSERT_FALSE(gate.finishRun());
+
+        // Task creation failed: the gate is freed and the next power-on starts a run
+        TEST_ASSERT_TRUE(gate.requestRun());
+        gate.abandon();
+        TEST_ASSERT_FALSE(gate.isRunning());
+        TEST_ASSERT_TRUE(gate.requestRun());
+        gate.beginRun();
+        TEST_ASSERT_FALSE(gate.finishRun());
+    }
+
+    // R3: a PS1 from a macro (or display) after a user power-off must clear the
+    // power-off request and reach the radio, not be suppressed while reported OK.
+    void test_macro_PS1_after_user_power_off_reaches_radio() {
+        setUpTestRadioManager();
+        const auto sentToRadio = [](const char *frame) {
+            return std::find(mockRadioSerial.sentMessages.begin(), mockRadioSerial.sentMessages.end(), frame) !=
+                   mockRadioSerial.sentMessages.end();
+        };
+
+        testRadioManager->getRemoteCATHandler().parseMessage("PS1;");
+        testRadioManager->getLocalCATHandler().parseMessage("PS0;");
+        TEST_ASSERT_TRUE(testRadioManager->getState().powerOffRequestTime.load() > 0);
+        TEST_ASSERT_EQUAL(0, testRadioManager->getPowerState());
+
+        mockRadioSerial.sentMessages.clear();
+        testRadioManager->getMacroCATHandler().parseMessage("PS1;");
+        TEST_ASSERT_TRUE_MESSAGE(testRadioManager->getState().powerOffRequestTime.load() == 0,
+                                 "Macro PS1 must clear the power-off request");
+        TEST_ASSERT_TRUE_MESSAGE(sentToRadio("PS1;"), "Macro PS1 must reach the radio");
+        TEST_ASSERT_EQUAL(1, testRadioManager->getPowerState());
+        TEST_ASSERT_TRUE(testRadioManager->getState().keepAlive.load());
+
+        // A macro PS0 is a deliberate power-off too: it arms the gate
+        mockRadioSerial.sentMessages.clear();
+        testRadioManager->getMacroCATHandler().parseMessage("PS0;");
+        TEST_ASSERT_TRUE(testRadioManager->getState().powerOffRequestTime.load() > 0);
+        TEST_ASSERT_TRUE(sentToRadio("PS0;"));
+
+        // Leave the shared RadioManager powered off with the gate cleared
+        testRadioManager->getLocalCATHandler().parseMessage("PS1;");
+        testRadioManager->getRemoteCATHandler().parseMessage("PS0;");
+        TEST_ASSERT_EQUAL(0, testRadioManager->getPowerState());
+        tearDownTestRadioManager();
+    }
+
+    // P5: TC set accepts only P1 = 0/1 (spec enum); anything else is rejected, never
+    // forwarded as "TC -1;".
+    void test_TC_set_rejects_invalid_state() {
+        setUpTestRadioManager();
+        const auto tcSentToRadio = [] {
+            return std::any_of(mockRadioSerial.sentMessages.begin(), mockRadioSerial.sentMessages.end(),
+                               [](const std::string &msg) { return msg.rfind("TC", 0) == 0; });
+        };
+
+        testRadioManager->getState().powerOffRequestTime.store(0); // TC must not hit the power-off gate
+        mockRadioSerial.sentMessages.clear();
+        testRadioManager->getLocalCATHandler().parseMessage("TCx;");
+        testRadioManager->getLocalCATHandler().parseMessage("TC 2;");
+        testRadioManager->getLocalCATHandler().parseMessage("TC9;");
+        TEST_ASSERT_FALSE_MESSAGE(tcSentToRadio(), "Invalid TC set must not reach the radio");
+
+        testRadioManager->getLocalCATHandler().parseMessage("TC 0;");
+        TEST_ASSERT_TRUE_MESSAGE(std::find(mockRadioSerial.sentMessages.begin(), mockRadioSerial.sentMessages.end(),
+                                           "TC 0;") != mockRadioSerial.sentMessages.end(),
+                                 "Valid TC set must reach the radio");
+        tearDownTestRadioManager();
+    }
+
+    // RU/RD are relative steps: the panel RIT/XIT popup must dispatch the actual clamped
+    // delta once and let the handler apply it (no pre-write, no double-apply).
+    void test_rit_xit_ui_adjust_dispatches_clamped_step_once() {
+        setUpTestRadioManager();
+        auto &state = testRadioManager->getState();
+        state.powerOffRequestTime.store(0);
+        state.scanStatus.store(0);
+        state.ritOn.store(true);
+
+        state.ritXitOffset.store(100);
+        testRadioManager->enterUIMode(radio::UIControl::RitXitOffset, 100, -9999, 9999, 10);
+        mockRadioSerial.sentMessages.clear();
+        TEST_ASSERT_EQUAL(130, testRadioManager->adjustUIValue(3));
+        TEST_ASSERT_EQUAL(130, state.ritXitOffset.load());
+        TEST_ASSERT_EQUAL(1, mockRadioSerial.sentMessages.size());
+        TEST_ASSERT_EQUAL_STRING("RU00030;", mockRadioSerial.sentMessages.front().c_str());
+        testRadioManager->exitUIMode(false);
+
+        state.ritXitOffset.store(9990);
+        testRadioManager->enterUIMode(radio::UIControl::RitXitOffset, 9990, -9999, 9999, 10);
+        mockRadioSerial.sentMessages.clear();
+        TEST_ASSERT_EQUAL(9999, testRadioManager->adjustUIValue(5));
+        TEST_ASSERT_EQUAL(9999, state.ritXitOffset.load());
+        TEST_ASSERT_EQUAL_STRING("RU00009;", mockRadioSerial.sentMessages.back().c_str());
+
+        mockRadioSerial.sentMessages.clear();
+        TEST_ASSERT_EQUAL(9999, testRadioManager->adjustUIValue(1)); // already at max
+        TEST_ASSERT_TRUE(mockRadioSerial.sentMessages.empty());
+
+        TEST_ASSERT_EQUAL(9979, testRadioManager->adjustUIValue(-2));
+        TEST_ASSERT_EQUAL(9979, state.ritXitOffset.load());
+        TEST_ASSERT_EQUAL_STRING("RD00020;", mockRadioSerial.sentMessages.back().c_str());
+        testRadioManager->exitUIMode(false);
+
+        state.ritOn.store(false);
+        state.ritXitOffset.store(0);
+        tearDownTestRadioManager();
     }
 
     // Drainer pacing: the 10 ms gap is measured from the previous write's start, with
@@ -2779,6 +3006,13 @@ namespace {
         RUN_TEST(test_radio_tx_coalescer_classify);
         RUN_TEST(test_radio_tx_coalescer_latest_value_wins);
         RUN_TEST(test_radio_tx_coalescer_vfos_independent_and_discard);
+        RUN_TEST(test_radio_tx_coalescer_close_keeps_order);
+        RUN_TEST(test_radio_tx_coalescer_close_both_vfos);
+        RUN_TEST(test_radio_tx_barrier_rx_cancels_earlier_tx);
+        RUN_TEST(test_boot_sync_gate_rerun_on_request_in_flight);
+        RUN_TEST(test_macro_PS1_after_user_power_off_reaches_radio);
+        RUN_TEST(test_TC_set_rejects_invalid_state);
+        RUN_TEST(test_rit_xit_ui_adjust_dispatches_clamped_step_once);
         RUN_TEST(test_radio_tx_pacing_one_frame_per_tick);
         RUN_TEST(test_drop_log_throttle_folds_burst);
         RUN_TEST(test_radio_ai_mode_satisfaction);

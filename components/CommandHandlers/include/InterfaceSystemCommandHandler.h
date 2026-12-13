@@ -67,6 +67,8 @@ namespace radio
 
         static bool isValidLockState(int state);
 
+        static bool isValidTerminalControlState(int state);
+
         static std::string formatAIResponse(int mode);
 
         static std::string formatPSResponse(int state);

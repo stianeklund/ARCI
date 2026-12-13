@@ -86,7 +86,7 @@ namespace radio
     bool TransmitterCommandHandler::handlePC(const RadioCommand &command, ISerialChannel &radioSerial,
                                              ISerialChannel &usbSerial, RadioManager &radioManager)
     {
-        // PC: Output power control (0-100)
+        // PC: Output power control (spec: 005-100 W)
         auto &state = radioManager.getState();
 
         if (isQuery(command))
@@ -340,7 +340,8 @@ namespace radio
                 ESP_LOGV(TAG, "RX send to radio: RX;");
                 // Safety command: bypass normal pacing (front-of-queue, direct-write
                 // fallback) rather than risk a silently dropped enqueue leaving the
-                // radio transmitting while we report RX handled.
+                // radio transmitting while we report RX handled. Any TX; still queued
+                // from handleTX is dropped by the RX barrier, so RX cannot overtake it.
                 if (!radioManager.sendUrgentRadioCommand(buildCommand("RX")))
                 {
                     ESP_LOGE(TAG,

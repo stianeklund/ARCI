@@ -389,8 +389,12 @@ namespace radio
             // User explicitly setting power state establishes it
             rm.getState().powerStateEstablished.store(true);
 
-            // Update keepAlive state ONLY for LOCAL user actions (not radio responses)
-            if (cmd.isCatClient() || cmd.source == CommandSource::Panel)
+            // Update keepAlive state ONLY for LOCAL user actions (not radio responses).
+            // Every local source counts (CAT clients, panel, display, macros): each PS
+            // set is a deliberate request. A local PS1 must clear the power-off request
+            // before it is sent, otherwise RadioManager's power-off gate suppresses it
+            // while this handler reports success and the state shows ON.
+            if (cmd.isLocal())
             {
                 if (powerState == PS_ON)
                 {
@@ -629,6 +633,11 @@ namespace radio
         if (isSet(cmd))
         {
             const int tcState = getIntParam(cmd, 0, -1);
+            if (!isValidTerminalControlState(tcState))
+            {
+                ESP_LOGW(TAG, "Invalid terminal control state in '%s'", cmd.originalMessage.c_str());
+                return false;
+            }
             ESP_LOGD(TAG, "Terminal control state: %d", tcState);
 
             if (shouldSendToRadio(cmd))
@@ -663,6 +672,11 @@ namespace radio
     bool InterfaceSystemCommandHandler::isValidPowerState(const int state) { return state == PS_OFF || state == PS_ON; }
 
     bool InterfaceSystemCommandHandler::isValidLockState(const int state) { return state == LK_OFF || state == LK_ON; }
+
+    bool InterfaceSystemCommandHandler::isValidTerminalControlState(const int state)
+    {
+        return state == TC_OFF || state == TC_ON;
+    }
 
     std::string InterfaceSystemCommandHandler::formatAIResponse(const int mode)
     {
