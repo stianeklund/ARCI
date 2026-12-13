@@ -7,28 +7,27 @@ static const char* TAG = "MatrixButton";
 MatrixButton::MatrixButton(const TCA8418Handler::MatrixKey key, const uint32_t longPressTime)
     : m_button(longPressTime)
     , m_key(key)
-    , m_lastTcaState(true)  // TCA8418 starts with released state (true)
+    , m_keyUp(true)
 {
 }
 
-void MatrixButton::updateState(const bool pressed, const int64_t eventTimeMs) {
-    // TCA8418 logic: pressed=false means button down, pressed=true means button up.
-    // Button logic is the inverse. No long-press evaluation here: that would use
-    // the processing time, and a queued press drained late would turn a tap into
-    // a long press. Long presses come from the release timestamp or update(nowMs).
-    if (pressed == m_lastTcaState) {
-        return;
+bool MatrixButton::updateState(const bool keyUp, const int64_t eventTimeMs) {
+    // No long-press evaluation here: that would use the processing time, and a
+    // queued press drained late would turn a tap into a long press. Long presses
+    // come from the release timestamp or update(nowMs).
+    if (keyUp == m_keyUp) {
+        return false;
     }
-    m_lastTcaState = pressed;
+    m_keyUp = keyUp;
 
-    const bool buttonPressed = !pressed;
-    ESP_LOGD(TAG, "Key 0x%02X %s at %lld ms", static_cast<uint8_t>(m_key), buttonPressed ? "down" : "up",
+    ESP_LOGD(TAG, "Key 0x%02X %s at %lld ms", static_cast<uint8_t>(m_key), keyUp ? "up" : "down",
              static_cast<long long>(eventTimeMs));
-    if (buttonPressed) {
-        m_button.handlePress(eventTimeMs);
-    } else {
+    if (keyUp) {
         m_button.handleRelease(eventTimeMs);
+    } else {
+        m_button.handlePress(eventTimeMs);
     }
+    return true;
 }
 
 void MatrixButton::update(const int64_t nowMs) {
@@ -41,10 +40,6 @@ void MatrixButton::discardEvents() {
 
 bool MatrixButton::isPressed() const {
     return m_button.isPressed();
-}
-
-bool MatrixButton::hasStateChanged() const {
-    return m_button.hasStateChanged();
 }
 
 bool MatrixButton::wasLongPressed() {
