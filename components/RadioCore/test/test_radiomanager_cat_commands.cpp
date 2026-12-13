@@ -1981,6 +1981,30 @@ namespace {
 
     // Test: MR0 05; (spec read MRP1P2P2P2;, space-padded channel) is forwarded to the
     // radio verbatim and the radio's answer is routed back to CDC0 in AI0 mode.
+    // MR, EQ, SS, SU and AS reads need a selector (spec MRP1P2P2P2;, EQP1P2;, SSP1P2;,
+    // SUP1;, ASP1P2P2;). A bare read is rejected locally, not forwarded for the radio's ?;.
+    void test_bare_selector_reads_rejected_locally() {
+        setUpTestRadioManager();
+        for (const char *frame : {"MR;", "EQ;", "SS;", "SU;", "AS;"}) {
+            mockRadioSerial.clearSentMessages();
+            mockUsbSerial.clearSentMessages();
+            testRadioManager->getLocalCATHandler().parseMessage(frame);
+            TEST_ASSERT_TRUE_MESSAGE(std::find(mockRadioSerial.sentMessages.begin(), mockRadioSerial.sentMessages.end(),
+                                               frame) == mockRadioSerial.sentMessages.end(),
+                                     frame);
+            TEST_ASSERT_TRUE_MESSAGE(std::find(mockUsbSerial.sentMessages.begin(), mockUsbSerial.sentMessages.end(),
+                                               "?;") != mockUsbSerial.sentMessages.end(),
+                                     frame);
+        }
+
+        mockRadioSerial.clearSentMessages();
+        testRadioManager->getLocalCATHandler().parseMessage("SU0;");
+        TEST_ASSERT_TRUE_MESSAGE(std::find(mockRadioSerial.sentMessages.begin(), mockRadioSerial.sentMessages.end(),
+                                           "SU0;") != mockRadioSerial.sentMessages.end(),
+                                 "a spec read with its selector is still forwarded");
+        tearDownTestRadioManager();
+    }
+
     void test_MR_AI0_forwards_query_response() {
         setUpTestRadioManager();
 
@@ -3077,6 +3101,7 @@ namespace {
 
         // Parameterized-read AI0 query tracking tests
         RUN_TEST(test_MR_AI0_forwards_query_response);
+        RUN_TEST(test_bare_selector_reads_rejected_locally);
         RUN_TEST(test_EX_parameterized_read_AI0);
         RUN_TEST(test_AG_parameterized_read_AI0);
         RUN_TEST(test_SU_parameterized_read_AI0);
