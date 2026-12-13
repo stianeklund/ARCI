@@ -8,6 +8,7 @@ if(CONFIG_RUN_UNIT_TESTS)
         REQUIRES
             "unity"
             "RadioMacroManager"
+            "MacroStorage"
             "RadioCore"
             "SerialHandler"
         PRIV_REQUIRES

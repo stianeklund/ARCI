@@ -5,26 +5,37 @@
 #include "MacroStorage.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include <algorithm>
 #include <array>
-#include <cstdarg>
 #include <cstring>
 
 namespace radio {
 
+namespace {
+
+// pdMS_TO_TICKS truncates: at CONFIG_FREERTOS_HZ=100 anything below 10 ms is
+// 0 ticks, and vTaskDelay(0) does not block. Round up to one tick so every
+// requested pause actually yields.
+constexpr TickType_t ticksAtLeastOne(const uint32_t ms) {
+    const TickType_t ticks = pdMS_TO_TICKS(ms);
+    return ticks > 0 ? ticks : 1;
+}
+
+constexpr uint32_t kMinCommandYieldMs = 5;
+constexpr uint32_t kUserMacroCommandGapMs = 50;
+
+}  // namespace
+
 RadioMacroManager::RadioMacroManager(RadioManager &radioManager)
     : radioManager_(radioManager) {
-#ifndef CONFIG_RUN_UNIT_TESTS
-    // Dedicated worker so CAT-initiated macros run off the dispatch lock.
-    asyncQueue_ = xQueueCreate(kAsyncQueueDepth, sizeof(AsyncMacroRequest));
-    if (asyncQueue_ == nullptr) {
-        ESP_LOGE(TAG, "Failed to create async macro queue");
-    } else if (xTaskCreate(asyncWorkerTask, "macro_async", 4096, this, 5, &asyncTaskHandle_) != pdPASS) {
-        ESP_LOGE(TAG, "Failed to create async macro worker task");
-        vQueueDelete(asyncQueue_);
-        asyncQueue_ = nullptr;
-    }
-#endif
-    ESP_LOGI(TAG, "RadioMacroManager initialized");
+    // Static buffers, so neither call can fail. main.cpp owns this object as a
+    // file-scope global: this runs during static initialisation, before the
+    // scheduler starts, and the worker begins running once it does.
+    asyncQueue_ = xQueueCreateStatic(kAsyncQueueDepth, sizeof(uint8_t), asyncQueueStorage_.data(),
+                                     &asyncQueueBuffer_);
+    asyncTaskHandle_ = xTaskCreateStatic(asyncWorkerTask, "macro_async", kAsyncTaskStackBytes, this,
+                                         kAsyncTaskPriority, asyncTaskStack_.data(), &asyncTaskTcb_);
+    configASSERT(asyncQueue_ != nullptr && asyncTaskHandle_ != nullptr);
 }
 
 RadioMacroManager::~RadioMacroManager() {
@@ -40,32 +51,32 @@ RadioMacroManager::~RadioMacroManager() {
 
 void RadioMacroManager::asyncWorkerTask(void *pvParameters) {
     auto *self = static_cast<RadioMacroManager *>(pvParameters);
-    AsyncMacroRequest req{};
+    uint8_t slot = 0;
     while (true) {
-        if (xQueueReceive(self->asyncQueue_, &req, portMAX_DELAY) == pdTRUE) {
+        if (xQueueReceive(self->asyncQueue_, &slot, portMAX_DELAY) == pdTRUE) {
             // Runs OUTSIDE the dispatch lock. Each inner CAT command still goes
             // through dispatchMessage individually, acquiring/releasing the lock
             // briefly per command rather than holding it for the whole macro.
-            switch (req.kind) {
-            case AsyncMacroRequest::Kind::Slot:
-                self->executeSlot(req.id);
-                break;
-            case AsyncMacroRequest::Kind::UserMacro:
-                self->executeUserMacro(req.id);
-                break;
-            }
+            self->executeSlot(slot);
         }
     }
 }
 
 esp_err_t RadioMacroManager::executeSlotAsync(uint8_t slot) {
-    if (asyncQueue_ == nullptr) {
-        ESP_LOGE(TAG, "Async macro worker unavailable - cannot execute slot %u", slot);
+    if (slot >= storage::kMacroSlotCount) {
+        ESP_LOGW(TAG, "Rejecting invalid macro slot index %u (valid: 0-%zu)", slot,
+                 storage::kMacroSlotCount - 1);
+        return ESP_ERR_INVALID_ARG;
+    }
+    // dispatchMessage runs handlers synchronously on the calling task, so an MXE
+    // inside a macro reaches here on the worker. Queuing it would let a macro
+    // re-queue itself forever (the worker never blocks), starving lower tasks.
+    if (xTaskGetCurrentTaskHandle() == asyncTaskHandle_) {
+        ESP_LOGW(TAG, "Rejecting slot %u: a macro cannot start another macro", slot + 1);
         return ESP_ERR_INVALID_STATE;
     }
-    const AsyncMacroRequest req{AsyncMacroRequest::Kind::Slot, slot};
-    if (xQueueSend(asyncQueue_, &req, 0) != pdTRUE) {
-        ESP_LOGW(TAG, "Async macro queue full - rejecting slot %u", slot);
+    if (xQueueSend(asyncQueue_, &slot, 0) != pdTRUE) {
+        ESP_LOGW(TAG, "Macro queue full - rejecting slot %u", slot + 1);
         return ESP_ERR_NO_MEM;
     }
     return ESP_OK;
@@ -187,14 +198,14 @@ esp_err_t RadioMacroManager::executeSlotAsync(uint8_t slot) {
                 allSucceeded = false;
             }
 
-            // CRITICAL FIX: Always yield CPU to prevent starving TCA8418 task during rapid command sequences
-            // This ensures button processing continues during macro execution
-            vTaskDelay(pdMS_TO_TICKS(5)); // Minimum 5ms yield for task scheduling
-
-            // Add additional delay between commands if specified
-            if (i < commands.size() - 1 && delayMs > 5) {
-                vTaskDelay(pdMS_TO_TICKS(delayMs - 5)); // Subtract the base yield time
-            }
+            // Always yield (at least one tick) so lower-priority tasks such as the
+            // TCA8418 keypad keep running during a sequence; between commands the
+            // pause is the requested delay.
+            const bool isLast = (i + 1 == commands.size());
+            const uint32_t pauseMs = isLast ? kMinCommandYieldMs
+                                            : std::max(static_cast<uint32_t>(std::max(delayMs, 0)),
+                                                       kMinCommandYieldMs);
+            vTaskDelay(ticksAtLeastOne(pauseMs));
         }
 
         if (allSucceeded) {
@@ -216,9 +227,9 @@ esp_err_t RadioMacroManager::executeSlotAsync(uint8_t slot) {
         return true;
     }
 
-    void RadioMacroManager::setError(const std::string &error) {
-        lastError_ = error;
-        ESP_LOGW(TAG, "Error: %s", error.c_str());
+    void RadioMacroManager::setError(const char *error) {
+        lastError_.store(error, std::memory_order_release);
+        ESP_LOGW(TAG, "Error: %s", error);
     }
 
     std::vector<std::string> RadioMacroManager::readTransverterState() {
@@ -283,106 +294,55 @@ esp_err_t RadioMacroManager::executeSlotAsync(uint8_t slot) {
 // =============================================================================
 
 esp_err_t RadioMacroManager::executeUserMacro(uint8_t macroId) {
-    ESP_LOGD(TAG, "executeUserMacro(%d): entry", macroId);
-
-    // Fetch macro from storage
     storage::MacroDefinition macro{};
-    esp_err_t err = storage::MacroStorage::instance().getMacro(macroId, macro);
-    if (err != ESP_OK) {
-        setStatus("Macro %d not found", macroId);
-        ESP_LOGW(TAG, "executeUserMacro(%d): NOT FOUND in storage", macroId);
+    if (storage::MacroStorage::instance().getMacro(macroId, macro) != ESP_OK) {
+        ESP_LOGW(TAG, "Macro %u not found in storage", macroId);
         return ESP_ERR_NOT_FOUND;
     }
 
-    ESP_LOGD(TAG, "executeUserMacro(%d): loaded macro '%s', command='%s'",
-             macroId, macro.name, macro.command);
-
-    // Parse command sequence
-    std::vector<std::string> commands = parseCommandSequence(macro.command);
+    const std::vector<std::string> commands = parseCommandSequence(macro.command);
     if (commands.empty()) {
-        setStatus("Macro %d has no commands", macroId);
-        ESP_LOGW(TAG, "executeUserMacro(%d): empty command sequence", macroId);
+        ESP_LOGW(TAG, "Macro %u has no commands", macroId);
         return ESP_ERR_INVALID_ARG;
     }
 
-    ESP_LOGI(TAG, "Executing macro %d ('%s') with %zu command(s)",
-             macroId, macro.name, commands.size());
+    ESP_LOGI(TAG, "Executing macro %u ('%s') with %zu command(s)", macroId, macro.name, commands.size());
 
-    // Execute commands with inter-command delay
     for (size_t i = 0; i < commands.size(); i++) {
-        const std::string& cmd = commands[i];
+        const std::string &cmd = commands[i];
+        ESP_LOGD(TAG, "Macro %u: cmd %zu/%zu = '%s'", macroId, i + 1, commands.size(), cmd.c_str());
 
-        ESP_LOGD(TAG, "executeUserMacro(%d): cmd %zu/%zu = '%s'",
-                 macroId, i + 1, commands.size(), cmd.c_str());
-
-        err = executeSingleCommand(cmd);
-        if (err != ESP_OK) {
-            setStatus("Failed to execute command %zu of %zu", i + 1, commands.size());
-            ESP_LOGW(TAG, "executeUserMacro(%d): FAILED cmd %zu '%s': %s",
-                     macroId, i, cmd.c_str(), esp_err_to_name(err));
+        if (const esp_err_t err = executeSingleCommand(cmd); err != ESP_OK) {
+            ESP_LOGW(TAG, "Macro %u: cmd %zu/%zu '%s' failed: %s", macroId, i + 1, commands.size(),
+                     cmd.c_str(), esp_err_to_name(err));
             return err;
         }
 
-        // Add inter-command delay (50ms) if not the last command
-        if (i < commands.size() - 1) {
-            vTaskDelay(pdMS_TO_TICKS(50));
+        if (i + 1 < commands.size()) {
+            vTaskDelay(ticksAtLeastOne(kUserMacroCommandGapMs));
         }
     }
 
-    setStatus("Macro %d executed successfully (%zu commands)", macroId, commands.size());
-    ESP_LOGI(TAG, "Macro %d execution complete", macroId);
+    ESP_LOGI(TAG, "Macro %u execution complete", macroId);
     return ESP_OK;
 }
 
 esp_err_t RadioMacroManager::executeSlot(uint8_t slot) {
-    // Track execution entry for debugging
-    static uint32_t executionCounter = 0;
-    executionCounter++;
-    const uint32_t thisExecution = executionCounter;
-
-    ESP_LOGI(TAG, ">>> MACRO SLOT ENTRY #%lu: slot=%d (F%d)",
-             thisExecution, slot, (slot % 6) + 1);
-
-    if (slot >= storage::kMacroSlotCount) {
-        setStatus("Invalid slot: %d", slot);
-        ESP_LOGE(TAG, "<<< MACRO SLOT EXIT #%lu: Invalid slot %d (valid: 0-%zu)",
-                 thisExecution, slot, storage::kMacroSlotCount - 1);
-        return ESP_ERR_INVALID_ARG;
-    }
-
-    // Get slot assignment
     std::array<uint8_t, storage::kMacroSlotCount> assignments{};
-    esp_err_t err = storage::MacroStorage::instance().getSlotAssignments(assignments);
-    if (err != ESP_OK) {
-        setStatus("Failed to get slot assignments");
-        ESP_LOGE(TAG, "<<< MACRO SLOT EXIT #%lu: Failed to get slot assignments: %s",
-                 thisExecution, esp_err_to_name(err));
+    if (const esp_err_t err = storage::MacroStorage::instance().getSlotAssignments(assignments);
+        err != ESP_OK) {
+        ESP_LOGE(TAG, "Slot %u: failed to get slot assignments: %s", slot + 1, esp_err_to_name(err));
         return err;
     }
 
-    uint8_t macroId = assignments[slot];
-    ESP_LOGD(TAG, "Slot assignments: [%d,%d,%d,%d,%d,%d], slot %d -> macroId=%d",
-             assignments[0], assignments[1], assignments[2],
-             assignments[3], assignments[4], assignments[5],
-             slot, macroId);
-
+    const uint8_t macroId = assignments[slot];
     if (macroId == 0) {
-        setStatus("No macro assigned to slot %d (F%d)", slot, (slot % 6) + 1);
-        ESP_LOGD(TAG, "<<< MACRO SLOT EXIT #%lu: No macro assigned to slot %d",
-                 thisExecution, slot);
+        ESP_LOGD(TAG, "Slot %u (F%u): no macro assigned", slot + 1, (slot % 6) + 1);
         return ESP_ERR_NOT_FOUND;
     }
 
-    ESP_LOGI(TAG, "Executing macro from slot %d: macroId=%d", slot, macroId);
-
-    err = executeUserMacro(macroId);
-    ESP_LOGI(TAG, "<<< MACRO SLOT EXIT #%lu: result=%s", thisExecution, esp_err_to_name(err));
-    return err;
-}
-
-bool RadioMacroManager::isReady() const {
-    // Always ready since we use RadioManager reference (no separate init needed)
-    return true;
+    ESP_LOGI(TAG, "Slot %u (F%u): executing macro %u", slot + 1, (slot % 6) + 1, macroId);
+    return executeUserMacro(macroId);
 }
 
 esp_err_t RadioMacroManager::executeSingleCommand(const std::string& cmd) {
@@ -431,15 +391,6 @@ std::vector<std::string> RadioMacroManager::parseCommandSequence(const std::stri
     }
 
     return result;
-}
-
-void RadioMacroManager::setStatus(const char* fmt, ...) {
-    char buffer[128];
-    va_list args;
-    va_start(args, fmt);
-    std::vsnprintf(buffer, sizeof(buffer), fmt, args);
-    va_end(args);
-    lastStatus_ = buffer;
 }
 
 } // namespace radio

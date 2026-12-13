@@ -106,10 +106,8 @@ bool MXCommandHandler::handleMXW(const RadioCommand &command,
         return true;
     }
 
-    // TODO(dispatch-lock): setMacro() performs an NVS commit under the dispatch lock.
-    // This is a low-frequency, user-initiated config write (not a hot path), so it is
-    // left inline for now; the ack below reports the actual commit result. If this ever
-    // shows up as dispatch contention, defer the commit to a worker (see MXE/NvsManager).
+    // Updates the RAM cache now; the NVS write runs on MacroStorage's persist
+    // task, off the dispatch lock. The ack confirms the cache update.
     esp_err_t err = macroStorage.setMacro(macro_id, macro);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "Failed to save macro %d: %s", macro_id, esp_err_to_name(err));
@@ -260,51 +258,56 @@ bool MXCommandHandler::handleMXE(const RadioCommand &command,
     // Execute macro from F-button slot
     // Command format: MXE<slot>; where slot is 1-12 (1-6: short press, 7-12: long press)
 
-    std::string raw = command.originalMessage;
-
-    if (raw.size() < 4) {
-        ESP_LOGW(TAG, "Invalid MXE format: %s", raw.c_str());
+    const std::optional<uint8_t> slotIndex = parseExecuteSlot(command.originalMessage);
+    if (!slotIndex) {
+        ESP_LOGW(TAG, "Invalid MXE command '%s' (expected MXE<1-12>;)", command.originalMessage.c_str());
         return true;
     }
 
-    // Extract slot number (1-2 digits)
-    int slot_num;
-    if (raw.size() >= 5 && raw[4] >= '0' && raw[4] <= '9') {
-        // Two digit slot (10-12)
-        slot_num = (raw[3] - '0') * 10 + (raw[4] - '0');
-    } else {
-        // Single digit slot (1-9)
-        slot_num = raw[3] - '0';
-    }
-
-    if (slot_num < 1 || slot_num > 12) {
-        ESP_LOGW(TAG, "Invalid MXE slot: %d (must be 1-12)", slot_num);
-        return true;
-    }
-
-    // Convert 1-based slot to 0-based array index
-    uint8_t slot_idx = slot_num - 1;
-
-    // Execute macro via RadioMacroManager
     RadioMacroManager *macroManager = radioManager.getMacroManager();
     if (macroManager == nullptr) {
         ESP_LOGE(TAG, "MacroManager not available");
         return true;
     }
 
-    // Enqueue for asynchronous execution: executeSlot/executeUserMacro do NVS reads
-    // and per-command vTaskDelay, and this handler runs under the dispatch lock. Running
-    // the macro on a worker task keeps the lock free so other interfaces' dispatch does
-    // not time out while a multi-command macro plays back. (ButtonHandler still calls
-    // executeSlot directly from its own task; that path is already lock-free.)
-    esp_err_t err = macroManager->executeSlotAsync(slot_idx);
+    // Runs on the macro worker, off the dispatch lock, serialized with F-key
+    // macros. An MXE issued from inside a macro is rejected by executeSlotAsync.
+    const esp_err_t err = macroManager->executeSlotAsync(*slotIndex);
     if (err != ESP_OK) {
-        ESP_LOGW(TAG, "Failed to queue macro from slot %d: %s", slot_num, esp_err_to_name(err));
+        ESP_LOGW(TAG, "Failed to queue macro from slot %u: %s", *slotIndex + 1, esp_err_to_name(err));
     } else {
-        ESP_LOGI(TAG, "MXE queued macro from slot %d for async execution", slot_num);
+        ESP_LOGI(TAG, "MXE queued macro from slot %u", *slotIndex + 1);
     }
 
     return true;
+}
+
+std::optional<uint8_t> MXCommandHandler::parseExecuteSlot(std::string_view raw) {
+    constexpr std::string_view kPrefix = "MXE";
+    if (raw.substr(0, kPrefix.size()) != kPrefix) {
+        return std::nullopt;
+    }
+
+    std::string_view digits = raw.substr(kPrefix.size());
+    if (!digits.empty() && digits.back() == ';') {
+        digits.remove_suffix(1);
+    }
+    if (digits.empty() || digits.size() > 2) {
+        return std::nullopt;
+    }
+
+    unsigned value = 0;
+    for (const char c : digits) {
+        if (c < '0' || c > '9') {
+            return std::nullopt;
+        }
+        value = value * 10 + static_cast<unsigned>(c - '0');
+    }
+
+    if (value < 1 || value > storage::kMacroSlotCount) {
+        return std::nullopt;
+    }
+    return static_cast<uint8_t>(value - 1);
 }
 
 bool MXCommandHandler::handleMXD(const RadioCommand &command,
@@ -326,9 +329,7 @@ bool MXCommandHandler::handleMXD(const RadioCommand &command,
         return true;
     }
 
-    // TODO(dispatch-lock): deleteMacro() performs an NVS commit under the dispatch lock.
-    // Same rationale as MXW: low-frequency config write, ack reports the real result;
-    // defer to a worker if it ever becomes a contention source.
+    // Same as MXW: RAM cache updated now, NVS write deferred to the persist task.
     esp_err_t err = storage::MacroStorage::instance().deleteMacro(macro_id);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "Failed to delete macro %d: %s", macro_id, esp_err_to_name(err));

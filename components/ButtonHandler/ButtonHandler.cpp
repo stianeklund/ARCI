@@ -1063,13 +1063,13 @@ void ButtonHandler::applyMatrixButton2Event(const TCA8418Handler::MatrixKey key,
         {
             m_radioManager.signalUserActivity();
             ESP_LOGI(TAG, "F1 long press - executing macro slot 6");
-            m_macroManager.executeSlot(6);
+            m_macroManager.executeSlotAsync(6);
         }
         else if (button.wasShortPressed())
         {
             m_radioManager.signalUserActivity();
             ESP_LOGI(TAG, "F1 short press - executing macro slot 0");
-            m_macroManager.executeSlot(0);
+            m_macroManager.executeSlotAsync(0);
         }
         break;
 
@@ -1078,13 +1078,13 @@ void ButtonHandler::applyMatrixButton2Event(const TCA8418Handler::MatrixKey key,
         {
             m_radioManager.signalUserActivity();
             ESP_LOGI(TAG, "F2 long press - executing macro slot 7");
-            m_macroManager.executeSlot(7);
+            m_macroManager.executeSlotAsync(7);
         }
         else if (button.wasShortPressed())
         {
             m_radioManager.signalUserActivity();
             ESP_LOGI(TAG, "F2 short press - executing macro slot 1");
-            m_macroManager.executeSlot(1);
+            m_macroManager.executeSlotAsync(1);
         }
         break;
 
@@ -1093,13 +1093,13 @@ void ButtonHandler::applyMatrixButton2Event(const TCA8418Handler::MatrixKey key,
         {
             m_radioManager.signalUserActivity();
             ESP_LOGI(TAG, "F3 long press - executing macro slot 8");
-            m_macroManager.executeSlot(8);
+            m_macroManager.executeSlotAsync(8);
         }
         else if (button.wasShortPressed())
         {
             m_radioManager.signalUserActivity();
             ESP_LOGI(TAG, "F3 short press - executing macro slot 2");
-            m_macroManager.executeSlot(2);
+            m_macroManager.executeSlotAsync(2);
         }
         break;
 
@@ -1108,13 +1108,13 @@ void ButtonHandler::applyMatrixButton2Event(const TCA8418Handler::MatrixKey key,
         {
             m_radioManager.signalUserActivity();
             ESP_LOGI(TAG, "F4 long press - executing macro slot 9");
-            m_macroManager.executeSlot(9);
+            m_macroManager.executeSlotAsync(9);
         }
         else if (button.wasShortPressed())
         {
             m_radioManager.signalUserActivity();
             ESP_LOGI(TAG, "F4 short press - executing macro slot 3");
-            m_macroManager.executeSlot(3);
+            m_macroManager.executeSlotAsync(3);
         }
         break;
 
@@ -1123,13 +1123,13 @@ void ButtonHandler::applyMatrixButton2Event(const TCA8418Handler::MatrixKey key,
         {
             m_radioManager.signalUserActivity();
             ESP_LOGI(TAG, "F5 long press - executing macro slot 10");
-            m_macroManager.executeSlot(10);
+            m_macroManager.executeSlotAsync(10);
         }
         else if (button.wasShortPressed())
         {
             m_radioManager.signalUserActivity();
             ESP_LOGI(TAG, "F5 short press - executing macro slot 4");
-            m_macroManager.executeSlot(4);
+            m_macroManager.executeSlotAsync(4);
         }
         break;
 
@@ -1138,13 +1138,13 @@ void ButtonHandler::applyMatrixButton2Event(const TCA8418Handler::MatrixKey key,
         {
             m_radioManager.signalUserActivity();
             ESP_LOGI(TAG, "F6 long press - executing macro slot 11");
-            m_macroManager.executeSlot(11);
+            m_macroManager.executeSlotAsync(11);
         }
         else if (button.wasShortPressed())
         {
             m_radioManager.signalUserActivity();
             ESP_LOGI(TAG, "F6 short press - executing macro slot 5");
-            m_macroManager.executeSlot(5);
+            m_macroManager.executeSlotAsync(5);
         }
         break;
 

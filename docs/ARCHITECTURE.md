@@ -96,9 +96,9 @@ Notes on Split (TS‑590SG):
 // Semantic macros
 bool result = macroManager.executeTransverterMacro(true);
 
-// User-defined macros
-esp_err_t err = macroManager.executeUserMacro(5);   // By ID
-esp_err_t err = macroManager.executeSlot(0);        // F1 short press
+// User-defined macros: queued to the single macro_async worker, which runs
+// them one at a time (F-keys and CAT MXE alike). A macro cannot start a macro.
+esp_err_t err = macroManager.executeSlotAsync(0);   // F1 short press
 ```
 
 For small, common multi‑frame operations, prefer RadioManager helpers:

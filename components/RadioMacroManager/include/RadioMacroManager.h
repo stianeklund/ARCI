@@ -1,5 +1,7 @@
 #pragma once
 
+#include <array>
+#include <atomic>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -31,6 +33,10 @@ class RadioMacroManager {
 public:
     /**
      * @brief Construct RadioMacroManager with RadioManager dependency
+     *
+     * Creates the "macro_async" worker task and its queue from static buffers
+     * owned by this object, so construction cannot fail for lack of heap.
+     *
      * @param radioManager Reference to RadioManager for dispatching commands
      */
     explicit RadioMacroManager(RadioManager& radioManager);
@@ -87,53 +93,25 @@ public:
     // =========================================================================
 
     /**
-     * @brief Execute a user-defined macro by ID
+     * @brief Enqueue an F-button slot macro for execution on the macro worker
      *
-     * Fetches macro definition from MacroStorage and executes its command sequence.
-     * Commands are separated by '|' in storage and executed with ';' terminator.
-     *
-     * @param macroId ID of macro to execute (1-50)
-     * @return ESP_OK if execution successful, ESP_ERR_NOT_FOUND if macro not found
-     */
-    esp_err_t executeUserMacro(uint8_t macroId);
-
-    /**
-     * @brief Execute a macro assigned to an F-button slot
-     *
-     * Looks up macro ID for slot and executes it.
-     * Slots 0-5: F1-F6 short press
-     * Slots 6-11: F1-F6 long press
-     *
-     * @param slot Slot number (0-11)
-     * @return ESP_OK if execution started, ESP_ERR_NOT_FOUND if no macro assigned
-     */
-    esp_err_t executeSlot(uint8_t slot);
-
-    /**
-     * @brief Enqueue an F-button slot macro for asynchronous execution
-     *
-     * Hands the slot to a dedicated worker task and returns immediately. Use this
-     * from CAT dispatch context (e.g. MXE) so the macro's per-command NVS reads and
-     * inter-command delays run OUTSIDE the dispatch lock; each inner CAT command then
+     * The single entry point for user macros (F-keys and CAT MXE). All runs
+     * execute one at a time on the "macro_async" worker, so command streams
+     * never interleave, and the caller (ButtonTask or a dispatch handler
+     * holding the dispatch lock) returns immediately. Each inner CAT command
      * re-enters dispatchMessage individually, holding the lock only briefly.
      *
+     * Requests made from the worker itself (a macro containing MXE) are
+     * rejected, so a macro cannot re-queue itself or form a cycle.
+     *
+     * Slots 0-5: F1-F6 short press. Slots 6-11: F1-F6 long press.
+     *
      * @param slot Slot number (0-11)
-     * @return ESP_OK if enqueued, ESP_ERR_NO_MEM if the queue is full,
-     *         ESP_ERR_INVALID_STATE if the worker is unavailable
+     * @return ESP_OK if enqueued, ESP_ERR_INVALID_ARG for a bad slot,
+     *         ESP_ERR_INVALID_STATE if called from macro execution,
+     *         ESP_ERR_NO_MEM if the queue is full
      */
     esp_err_t executeSlotAsync(uint8_t slot);
-
-    /**
-     * @brief Check if macro manager is ready to execute commands
-     * @return true if initialized and ready
-     */
-    bool isReady() const;
-
-    /**
-     * @brief Get last status message from macro execution
-     * @return Status string (empty if no error)
-     */
-    std::string getLastStatus() const { return lastStatus_; }
 
     // =========================================================================
     // State and Diagnostics
@@ -147,28 +125,48 @@ public:
     static bool canExecuteMacro(std::string_view macroName);
 
     /**
-     * @brief Get last error message from failed macro execution
+     * @brief Get last error message from a failed semantic macro
      * @return Error message string, empty if no error
      */
-    std::string getLastError() const { return lastError_; }
+    std::string getLastError() const { return lastError_.load(std::memory_order_acquire); }
 
 private:
     RadioManager& radioManager_;
-    std::string lastError_;
-    std::string lastStatus_;
+    // Points at a string literal (static storage), so concurrent set/get can
+    // never tear or free a buffer the reader is using.
+    std::atomic<const char*> lastError_{""};
 
-    // Asynchronous execution worker: decouples CAT-initiated macro runs (MXE) from
-    // the dispatch lock. Requests are enqueued from dispatch context; the worker
-    // dequeues and runs the synchronous executeSlot/executeUserMacro off the lock.
-    struct AsyncMacroRequest {
-        enum class Kind : uint8_t { Slot, UserMacro };
-        Kind kind;
-        uint8_t id;
-    };
+    // Macro worker: every user macro run (F-key or MXE) is queued here and
+    // executed one at a time by executeSlot() on this task, off the dispatch
+    // lock. Queue items are slot indices. Buffers are members so creation is
+    // static and cannot fail.
     static constexpr size_t kAsyncQueueDepth = 4;
+    static constexpr uint32_t kAsyncTaskStackBytes = 4096;  // IDF: stack depth in bytes
+    static constexpr UBaseType_t kAsyncTaskPriority = 5;
+    StaticQueue_t asyncQueueBuffer_{};
+    std::array<uint8_t, kAsyncQueueDepth * sizeof(uint8_t)> asyncQueueStorage_{};
+    StaticTask_t asyncTaskTcb_{};
+    std::array<StackType_t, kAsyncTaskStackBytes> asyncTaskStack_{};
     QueueHandle_t asyncQueue_ = nullptr;
     TaskHandle_t asyncTaskHandle_ = nullptr;
     static void asyncWorkerTask(void* pvParameters);
+
+    /**
+     * @brief Execute the macro assigned to an F-button slot (worker task only)
+     * @param slot Slot number (0-11)
+     * @return ESP_OK if executed, ESP_ERR_NOT_FOUND if no macro assigned
+     */
+    esp_err_t executeSlot(uint8_t slot);
+
+    /**
+     * @brief Execute a user-defined macro by ID (worker task only)
+     *
+     * Commands are separated by '|' in storage and executed with ';' terminator.
+     *
+     * @param macroId ID of macro to execute (1-50)
+     * @return ESP_OK if execution successful, ESP_ERR_NOT_FOUND if macro not found
+     */
+    esp_err_t executeUserMacro(uint8_t macroId);
 
     /**
      * @brief Send a sequence of commands as an atomic operation
@@ -193,13 +191,6 @@ private:
     static std::vector<std::string> parseCommandSequence(const std::string& commands);
 
     /**
-     * @brief Set status message for execution tracking
-     * @param fmt Format string
-     * @param ... Arguments
-     */
-    void setStatus(const char* fmt, ...);
-
-    /**
      * @brief Validate basic radio state before macro execution
      * @return true if radio is in a valid state for macro execution
      */
@@ -207,9 +198,9 @@ private:
 
     /**
      * @brief Set error message for failed operations
-     * @param error Error message to store
+     * @param error String literal (must have static storage duration)
      */
-    void setError(const std::string& error);
+    void setError(const char* error);
 
     // Transverter macro helpers
     static std::vector<std::string> readTransverterState();
