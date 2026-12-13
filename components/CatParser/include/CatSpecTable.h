@@ -373,7 +373,7 @@ inline constexpr std::array<Form, 2> IF_FORMS{{
 
 // IS
 inline constexpr std::array<ParamSpec, 2> IS_PARAMS{{
-    {"P1", ParamType::Text, 1, 1, 0, 0, ""},
+    {"P1", ParamType::Const, 1, 1, 0, 0, " "},
     {"P2", ParamType::Number, 4, 4, 0, 9999, ""},
 }};
 inline constexpr std::array<Form, 3> IS_FORMS{{
@@ -394,12 +394,12 @@ inline constexpr std::array<Form, 3> KS_FORMS{{
 
 // KY
 inline constexpr std::array<ParamSpec, 2> KY_PARAMS{{
-    {"P1", ParamType::Enum, 1, 1, 0, 0, " 0"},
+    {"P1", ParamType::Enum, 1, 1, 0, 0, "01"},
     {"P2", ParamType::Text, 24, 24, 0, 0, ""},
 }};
 inline constexpr std::array<Form, 4> KY_FORMS{{
-    {FrameKind::Set, "\001\002"},  // KYP1P2P2P2P2P2P2P2P2P2P2P2P2P2P2P2P2P2P2P2P2P2P2P2P2;
-    {FrameKind::Set, "\001"},  // KYP1;
+    {FrameKind::Set, " \002"},  // KY P2P2P2P2P2P2P2P2P2P2P2P2P2P2P2P2P2P2P2P2P2P2P2P2;
+    {FrameKind::Set, "0"},  // KY0;
     {FrameKind::Read, ""},  // KY;
     {FrameKind::Answer, "\001"},  // KYP1;
 }};
@@ -943,7 +943,8 @@ inline constexpr std::array<Form, 3> TS_FORMS{{
 inline constexpr std::array<ParamSpec, 1> TX_PARAMS{{
     {"P1", ParamType::Enum, 1, 1, 0, 0, "012"},
 }};
-inline constexpr std::array<Form, 2> TX_FORMS{{
+inline constexpr std::array<Form, 3> TX_FORMS{{
+    {FrameKind::Set, ""},  // TX;
     {FrameKind::Set, "\001"},  // TXP1;
     {FrameKind::Answer, "\001"},  // TXP1;
 }};
