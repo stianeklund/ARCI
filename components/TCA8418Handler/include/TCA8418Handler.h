@@ -140,7 +140,7 @@ private:
     // TCA9548 mux support
     class TCA9548Handler* m_muxHandler;
     uint8_t m_muxChannel;
-    uint32_t m_lastHealthCheck;
+    uint32_t m_lastHealthCheck; // esp_timer ms (truncated) of the last health check
     uint32_t m_consecutiveFailures;
 
     // Matrix configuration (set at construction, immutable)
@@ -160,6 +160,7 @@ private:
     // very little stack. High-water-mark logging in keyTask() tracks actual headroom.
     static constexpr uint32_t KEY_TASK_STACK_BYTES = 6144;
     static constexpr uint32_t INT_STUCK_TIMEOUT_MS = 50; // Max time INT can stay continuously low
+    static constexpr uint32_t HEALTH_CHECK_INTERVAL_MS = 10000; // CFG readback / recovery cadence
     
     // Event batch buffer for drain-to-empty processing
     struct EventBatch {
@@ -167,6 +168,7 @@ private:
         uint8_t count;
         bool hasOverflow;
         bool hasKeyLock;
+        bool drained;    // FIFO was read back as empty (complete drain, no I2C error)
     };
 
     bool testI2CCommunication();
@@ -182,7 +184,11 @@ private:
     void processBatchedEvents(const EventBatch& batch);
     bool handleOverflowRecovery();
     bool handleKeyLockRecovery();
+    // Services an INT line held low past INT_STUCK_TIMEOUT_MS: drains, processes and
+    // clears. Returns true only if INT is still low after a complete drain and a
+    // successful clear (a genuinely stuck line).
     bool checkStuckInterruptPin();
+    void runHealthCheck();
     
     static void IRAM_ATTR keyInterruptHandler(void* arg);
     static void keyTask(void* param);

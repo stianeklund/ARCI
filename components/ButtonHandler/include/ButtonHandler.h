@@ -43,7 +43,6 @@ public:
 
     void start();
     void stop();
-    void updateButtonStates();
 
     // Public trigger methods used by TCA8418 key mappings
     void trigger_A_equals_B_button();
@@ -84,6 +83,9 @@ private:
     // Display backlight state tracking
     bool m_displayBacklightOn = true;
 
+    // True from the MOX long-press TX2; until its release sent RX;. Owned by buttonTask.
+    bool m_moxTuneActive = false;
+
     // TCA8418 Matrix button management
     //
     // OWNERSHIP: every MatrixButton/Button object in these two maps is mutated
@@ -109,8 +111,16 @@ private:
     // buttonTask-side event processing: buttonTask drains m_matrixEventQueue and
     // calls these to apply the mutations + action dispatch that previously ran
     // inline in the keypad callbacks.
-    void applyMatrixButtonEvent(TCA8418Handler::MatrixKey key, bool pressed, int64_t pressTimeUs);
+    void applyMatrixButtonEvent(TCA8418Handler::MatrixKey key, bool pressed, int64_t eventTimeUs);
     void applyMatrixButton2Event(TCA8418Handler::MatrixKey key, bool pressed, int64_t pressTimeUs);
+
+    // Periodic long-press pass over held TCA #1 keys. nowMs must be taken after the
+    // event queue was drained, so every key still marked held was held at nowMs.
+    void pollHeldButtons(int64_t nowMs);
+
+    // Panel input gate: interface on, and panel unlocked (LOCK key always passes).
+    // Gates actions only; button state is always updated.
+    [[nodiscard]] bool isPanelInputAllowed(TCA8418Handler::MatrixKey key) const;
 
     // TCA8418 Matrix button handlers
     void handleBandUpButton(MatrixButton &button);

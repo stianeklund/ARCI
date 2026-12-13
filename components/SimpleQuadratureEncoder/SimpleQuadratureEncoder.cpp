@@ -1,9 +1,6 @@
 #include "include/SimpleQuadratureEncoder.h"
-#include "QuadratureDecoder.h"  // Shared quadrature decoding logic
 #include "esp_log.h"
 #include "esp_timer.h"
-#include "rom/ets_sys.h"
-#include <cstring>
 
 static const char* TAG = "SimpleQuadratureEncoder";
 
@@ -13,7 +10,6 @@ SimpleQuadratureEncoder::SimpleQuadratureEncoder(gpio_num_t pinA, gpio_num_t pin
     , m_pinSW(pinSW)
     , m_glitchFilterNs(glitchFilterNs)
     , m_count(0)
-    , m_lastState(0)
     , m_hasChange(false)
     , m_lastSwitchState(false)
     , m_rotationCallback(nullptr)
@@ -103,7 +99,7 @@ esp_err_t SimpleQuadratureEncoder::initialize()
     // Read initial state
     bool initialA = gpio_get_level(m_pinA);
     bool initialB = gpio_get_level(m_pinB);
-    m_lastState.store((initialA ? 0x02 : 0x00) | (initialB ? 0x01 : 0x00));
+    m_filter = quadrature::DetentFilter{FILTER_CONFIG, static_cast<uint8_t>((initialA << 1) | initialB)};
 
     // Configure switch pin if present
     if (m_pinSW != GPIO_NUM_NC) {
@@ -237,80 +233,24 @@ void IRAM_ATTR SimpleQuadratureEncoder::encoderISR(void* arg)
     // Track ISR fires for diagnostics
     encoder->m_isrFireCount.fetch_add(1, std::memory_order_relaxed);
 
-    // Rotation lockout: ignore rotation for SWITCH_ROTATION_LOCKOUT_MS after switch press
-    const uint64_t now = esp_timer_get_time();
+    // Rotation lockout: ignore rotation for SWITCH_ROTATION_LOCKOUT_MS after a switch
+    // press. The filter still follows the pins during the lockout (see DetentFilter).
+    const uint64_t nowUs = esp_timer_get_time();
     const uint64_t lastSwitchPress = encoder->m_lastSwitchPressTime.load(std::memory_order_relaxed);
-    if (lastSwitchPress > 0 && (now - lastSwitchPress) < (SWITCH_ROTATION_LOCKOUT_MS * 1000ULL)) {
-        // Too soon after switch press - ignore rotation to prevent accidental triggers
+    const bool lockedOut =
+        lastSwitchPress > 0 && (nowUs - lastSwitchPress) < (SWITCH_ROTATION_LOCKOUT_MS * 1000ULL);
+
+    const uint8_t pinA = gpio_get_level(encoder->m_pinA);
+    const uint8_t pinB = gpio_get_level(encoder->m_pinB);
+    const auto result = encoder->m_filter.step(static_cast<uint8_t>((pinA << 1) | pinB), nowUs, lockedOut);
+    if (result.rejected) {
         encoder->m_rejectedTransitionCount.fetch_add(1, std::memory_order_relaxed);
-        return;
     }
-
-    // Read current pin states
-    bool pinA = gpio_get_level(encoder->m_pinA);
-    bool pinB = gpio_get_level(encoder->m_pinB);
-
-    // Build new 2-bit state
-    uint8_t newState = (pinA ? 0x02 : 0x00) | (pinB ? 0x01 : 0x00);
-    uint8_t oldState = encoder->m_lastState.load();
-
-    // Decode quadrature transition using shared decoder
-    const int8_t delta = quadrature::decode(oldState, newState);
-
-    if (delta != 0) {
-        // Rate limiting: reject transitions faster than physically possible
-        const uint64_t lastTime = encoder->m_lastTransitionTime.load(std::memory_order_relaxed);
-
-        if (lastTime > 0 && (now - lastTime) < MIN_TRANSITION_US) {
-            // Transition too fast - likely EMI, reject it
-            encoder->m_rejectedTransitionCount.fetch_add(1, std::memory_order_relaxed);
-            encoder->m_lastState.store(newState);
-            return;
-        }
-
-        // Burst suppression: detect alternating +1/-1 pattern (EMI noise)
-        const int8_t lastDelta = encoder->m_lastDelta.load();
-
-        if (lastDelta != 0 && delta == -lastDelta) {
-            // Alternating direction detected - increment burst counter
-            uint8_t burstCount = encoder->m_burstCount.fetch_add(1, std::memory_order_relaxed) + 1;
-
-            if (burstCount >= BURST_THRESHOLD) {
-                // EMI burst detected - reject this transition
-                encoder->m_rejectedTransitionCount.fetch_add(1, std::memory_order_relaxed);
-                encoder->m_lastState.store(newState);
-                return;
-            }
-        } else {
-            // Same direction or reset - clear burst counter
-            encoder->m_burstCount.store(0, std::memory_order_relaxed);
-        }
-
-        encoder->m_lastDelta.store(delta, std::memory_order_relaxed);
-        encoder->m_lastTransitionTime.store(now, std::memory_order_relaxed);
-
-        // Detent accumulator: require DETENT_THRESHOLD transitions (1 detent = 4 transitions) before reporting
-        // This filters out partial detents caused by mechanical bounce
-        int8_t accumulator = encoder->m_detentAccumulator.fetch_add(delta, std::memory_order_relaxed) + delta;
-
-        // Check if we've accumulated enough transitions for a complete detent
-        if (accumulator >= DETENT_THRESHOLD) {
-            // Positive detent complete - report CW rotation
-            encoder->m_count.fetch_add(1);
-            encoder->m_detentAccumulator.fetch_sub(DETENT_THRESHOLD, std::memory_order_relaxed);
-            encoder->m_hasChange.store(true);
-            encoder->m_validTransitionCount.fetch_add(1, std::memory_order_relaxed);
-        } else if (accumulator <= -DETENT_THRESHOLD) {
-            // Negative detent complete - report CCW rotation
-            encoder->m_count.fetch_add(-1);
-            encoder->m_detentAccumulator.fetch_add(DETENT_THRESHOLD, std::memory_order_relaxed);
-            encoder->m_hasChange.store(true);
-            encoder->m_validTransitionCount.fetch_add(1, std::memory_order_relaxed);
-        }
-        // Otherwise: accumulator is between -DETENT_THRESHOLD and +DETENT_THRESHOLD, keep accumulating
+    if (result.detents != 0) {
+        encoder->m_count.fetch_add(result.detents);
+        encoder->m_hasChange.store(true);
+        encoder->m_validTransitionCount.fetch_add(1, std::memory_order_relaxed);
     }
-
-    encoder->m_lastState.store(newState);
 }
 
 void IRAM_ATTR SimpleQuadratureEncoder::switchISR(void* arg)

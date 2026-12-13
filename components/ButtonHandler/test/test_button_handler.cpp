@@ -31,6 +31,14 @@ public:
     void testHandleBandUpButton(MatrixButton &button) { handleBandUpButton(button); }
     void testHandleBandDownButton(MatrixButton &button) { handleBandDownButton(button); }
     void testTriggerTransverterMacroButton() { triggerTransverterMacroButton(); }
+
+    // Drive the real buttonTask paths without the task: key edges (TCA8418
+    // convention: pressed=false is key down) and the periodic held-key poll.
+    void testInitMatrixButtons() { initializeMatrixButtons(); }
+    void testApplyKey(TCA8418Handler::MatrixKey key, bool pressed, int64_t eventMs) {
+        applyMatrixButtonEvent(key, pressed, eventMs * 1000);
+    }
+    void testPollHeldButtons(int64_t nowMs) { pollHeldButtons(nowMs); }
 };
 
 static std::unique_ptr<MockSerialHandler> mockRadioSerial;
@@ -207,13 +215,9 @@ void test_split_button_with_mode_specific_behavior() {
     // Since we set currentVfo to '0', VFO B should still be 14070000
     TEST_ASSERT_EQUAL_UINT32(14070000, static_cast<uint32_t>(radioManager->getVfoBFrequency()));
 
-    // Set split status for the test
-    radioManager->getLocalCATHandler().parseMessage("SP1;");
-    
-    TEST_ASSERT_TRUE(radioManager->getState().split.load());
-    
-    // Instead of building and parsing IF response, directly verify the split status
-    // The split status should already be set from the setSplitStatus call above
+    // Seed split directly: SP reports split-setting status only and no longer changes split.
+    radioManager->updateSplitEnabled(true);
+
     TEST_ASSERT_TRUE(radioManager->getState().split.load());
 }
 
@@ -223,7 +227,7 @@ void test_button_behavior_during_communication_error() {
 
     auto errorSerial = std::make_unique<ErrorMockSerialHandler>();
     const auto errorRadioManager = std::make_unique<radio::RadioManager>(*errorSerial, *mockUsbSerial);
-    const auto errorButtonHandler = std::make_unique<TestButtonHandler>(errorRadioManager.get(), macroManager.get(), nvsManager.get());
+    const auto errorButtonHandler = std::make_unique<TestButtonHandler>(errorRadioManager.get(), macroManager.get());
 
     errorRadioManager->getLocalCATHandler().parseMessage("PS1;");
     // Keep alive state managed internally by RadioManager
@@ -242,16 +246,13 @@ void test_mode_and_split_interaction() {
     // Set up initial conditions and clear previous state
     mockRadioSerial->sentMessages.clear();
     radioManager->setDataMode(0);
-    radioManager->getLocalCATHandler().parseMessage("SP0;");
-    // Keep alive state managed internally by RadioManager
+    // Seed split directly: SP reports split-setting status only and no longer changes split.
+    radioManager->updateSplitEnabled(false);
 
     // We need to directly set data mode since button simulation is complex
     radioManager->setDataMode(1);
 
-    // Force set split status for the test
-    radioManager->getLocalCATHandler().parseMessage("SP1;");
-    
-    // State is updated via command system
+    radioManager->updateSplitEnabled(true);
 
     // Verify expected conditions
     TEST_ASSERT_EQUAL(1, radioManager->getDataMode());
@@ -338,184 +339,226 @@ void test_tf_set_button_state_persistence() {
     TEST_ASSERT_EQUAL_STRING("TS0;", mockRadioSerial->sentMessages.back().c_str());
 }
 
-// Test new Button class methods for enhanced timing
-void test_button_class_new_timing_methods() {
-    ESP_LOGI("TEST", "Starting test_button_class_new_timing_methods");
-    
-    // Create a standalone Button for testing
-    Button testButton(GPIO_NUM_0, 50, 300); // 300ms long press for faster testing
-    
-    // Test 1: wasShortReleased() for short press
-    testButton.handlePress();
-    testButton.update();
-    
-    // Verify long press not detected yet  
-    TEST_ASSERT_FALSE(testButton.isLongPressed());
-    TEST_ASSERT_FALSE(testButton.wasLongPressed());
-    
-    // Release before long press threshold
-    testButton.handleRelease();
-    
-    // Should trigger wasShortReleased
-    TEST_ASSERT_TRUE(testButton.wasShortReleased());
-    TEST_ASSERT_FALSE(testButton.wasLongReleased());
-    
-    // Should not trigger again
-    TEST_ASSERT_FALSE(testButton.wasShortReleased());
-    
-    // Test 2: wasLongReleased() for long press
-    testButton.handlePress();
-    
-    // Simulate time passing for long press (use busy wait for test)
-    int64_t startTime = esp_timer_get_time() / 1000;
-    while ((esp_timer_get_time() / 1000 - startTime) < 350) {
-        testButton.update();
-    }
-    
-    // Should detect long press
-    TEST_ASSERT_TRUE(testButton.isLongPressed());
-    TEST_ASSERT_TRUE(testButton.wasLongPressed());
-    
-    // Release after long press
-    testButton.handleRelease();
-    
-    // Should trigger wasLongReleased, not wasShortReleased
-    TEST_ASSERT_TRUE(testButton.wasLongReleased());
-    TEST_ASSERT_FALSE(testButton.wasShortReleased());
-    
-    // Should not trigger again
-    TEST_ASSERT_FALSE(testButton.wasLongReleased());
-    
-    ESP_LOGI("TEST", "test_button_class_new_timing_methods completed successfully");
+// ---------------------------------------------------------------------------
+// Button / MatrixButton press state machine (I1c): long vs short is decided from
+// event timestamps only, never from when the owner processes the event.
+// Long-press threshold 500 ms in all tests below.
+// ---------------------------------------------------------------------------
+void test_button_short_press_from_timestamps() {
+    Button button(GPIO_NUM_NC, 50, 500);
+    button.handlePress(1000);
+    button.update(1200);
+    TEST_ASSERT_FALSE(button.wasLongPressed());
+    button.handleRelease(1200);
+
+    TEST_ASSERT_FALSE(button.wasLongReleased());
+    TEST_ASSERT_TRUE(button.wasShortReleased());
+    TEST_ASSERT_FALSE_MESSAGE(button.wasShortPressed(), "short press/release is one event, reported once");
+    TEST_ASSERT_FALSE(button.wasLongPressed());
 }
 
-// Test MatrixButton wrapper with new timing methods
-void test_matrix_button_new_timing_methods() {
-    ESP_LOGI("TEST", "Starting test_matrix_button_new_timing_methods");
+void test_button_long_press_detected_while_held() {
+    Button button(GPIO_NUM_NC, 50, 500);
+    button.handlePress(1000);
+    button.update(1499);
+    TEST_ASSERT_FALSE(button.wasLongPressed());
+    button.update(1500);
+    TEST_ASSERT_TRUE(button.wasLongPressed());
+    TEST_ASSERT_FALSE_MESSAGE(button.wasLongPressed(), "long press reported once");
 
-    // Create a MatrixButton for testing
-    MatrixButton testMatrixButton(TCA8418Handler::MatrixKey::KEY_0x01, 50, 300); // 300ms for faster testing
-    
-    // Test 1: Short press using TCA8418 inverted logic
-    testMatrixButton.updateState(false); // TCA8418: false = button down
-    testMatrixButton.update();
-    
-    // Verify long press not detected yet
-    TEST_ASSERT_FALSE(testMatrixButton.isLongPressed());
-    TEST_ASSERT_FALSE(testMatrixButton.wasLongPressed());
-    
-    // Release before long press threshold
-    testMatrixButton.updateState(true); // TCA8418: true = button up
-    
-    // Should trigger wasShortReleased
-    TEST_ASSERT_TRUE(testMatrixButton.wasShortReleased());
-    TEST_ASSERT_FALSE(testMatrixButton.wasLongReleased());
-    
-    // Test 2: Long press using TCA8418 inverted logic
-    testMatrixButton.updateState(false); // TCA8418: false = button down
-    
-    // Simulate time passing for long press
-    int64_t startTime = esp_timer_get_time() / 1000;
-    while ((esp_timer_get_time() / 1000 - startTime) < 350) {
-        testMatrixButton.update();
-    }
-    
-    // Should detect long press
-    TEST_ASSERT_TRUE(testMatrixButton.isLongPressed());
-    TEST_ASSERT_TRUE(testMatrixButton.wasLongPressed());
-    
-    // Release after long press
-    testMatrixButton.updateState(true); // TCA8418: true = button up
-    
-    // Should trigger wasLongReleased, not wasShortReleased
-    TEST_ASSERT_TRUE(testMatrixButton.wasLongReleased());
-    TEST_ASSERT_FALSE(testMatrixButton.wasShortReleased());
-    
-    ESP_LOGI("TEST", "test_matrix_button_new_timing_methods completed successfully");
+    button.handleRelease(1700);
+    TEST_ASSERT_FALSE(button.wasShortPressed());
+    TEST_ASSERT_TRUE(button.wasLongReleased());
+    TEST_ASSERT_FALSE(button.wasLongReleased());
 }
 
-// Test MOX button behavior with new timing methods
-void test_mox_button_behavior() {
-    ESP_LOGI("TEST", "Starting test_mox_button_behavior");
+// Hold crosses the threshold between two 50 ms polls (old code: misread as short).
+void test_button_long_press_decided_from_release_timestamp() {
+    Button button(GPIO_NUM_NC, 50, 500);
+    button.handlePress(1000);
+    button.update(1450);
+    button.handleRelease(1520);
 
-    // Set up keep alive state so button handler will work
-    radioManager->getState().keepAlive = true;
-    clearMessages();
-
-    // Create a MatrixButton to simulate MOX button (KEY_0x01)
-    MatrixButton moxButton(TCA8418Handler::MatrixKey::KEY_0x01, 50, 300); // 300ms for faster testing
-    
-    // Test 1: Short press should toggle TX0 on
-    moxButton.updateState(false); // TCA8418: false = button down
-    moxButton.update();
-    vTaskDelay(pdMS_TO_TICKS(100)); // Short press
-    moxButton.updateState(true);  // TCA8418: true = button up
-    
-    // Simulate the handler logic (short press toggles TX0)
-    if (moxButton.wasShortReleased()) {
-        // First toggle should turn TX0 on
-        radioManager->getLocalCATHandler().parseMessage("TX0;");
-        ESP_LOGI("TEST", "MOX switch: ON (TX0)");
-    }
-    
-    // Check that TX0 command was sent
-    TEST_ASSERT_GREATER_OR_EQUAL(1, mockRadioSerial->sentMessages.size());
-    TEST_ASSERT_EQUAL_STRING("TX0;", mockRadioSerial->sentMessages[0].c_str());
-    clearMessages();
-    
-    // Test 2: Another short press should toggle TX0 off
-    moxButton.updateState(false); // TCA8418: false = button down
-    moxButton.update();
-    vTaskDelay(pdMS_TO_TICKS(100)); // Short press
-    moxButton.updateState(true);  // TCA8418: true = button up
-    
-    // Simulate the handler logic (short press toggles TX0)
-    if (moxButton.wasShortReleased()) {
-        // Second toggle should turn TX0 off (RX)
-        radioManager->getLocalCATHandler().parseMessage("RX;");
-        ESP_LOGI("TEST", "MOX switch: OFF (RX)");
-    }
-    
-    // Check that RX command was sent
-    TEST_ASSERT_GREATER_OR_EQUAL(1, mockRadioSerial->sentMessages.size());
-    TEST_ASSERT_EQUAL_STRING("RX;", mockRadioSerial->sentMessages[0].c_str());
-    clearMessages();
-    
-    // Test 3: Long press should trigger TX2 (tune)
-    moxButton.updateState(false); // TCA8418: false = button down
-    
-    // Wait for long press to trigger
-    int64_t startTime = esp_timer_get_time() / 1000;
-    while ((esp_timer_get_time() / 1000 - startTime) < 350) {
-        moxButton.update();
-        
-        // Simulate handler checking for long press
-        if (moxButton.wasLongPressed()) {
-            radioManager->getLocalCATHandler().parseMessage("TX2;");
-            ESP_LOGI("TEST", "MOX long press: Starting tune (TX2)");
-        }
-    }
-    
-    // Check that TX2 command was sent during long press
-    TEST_ASSERT_GREATER_OR_EQUAL(1, mockRadioSerial->sentMessages.size());
-    TEST_ASSERT_EQUAL_STRING("TX2;", mockRadioSerial->sentMessages[0].c_str());
-    clearMessages();
-    
-    // Test 4: Release after long press should return to RX
-    moxButton.updateState(true);  // TCA8418: true = button up
-    
-    // Simulate handler logic for long press release
-    if (moxButton.wasLongReleased()) {
-        radioManager->getLocalCATHandler().parseMessage("RX;");
-        ESP_LOGI("TEST", "MOX released after long press - returning to RX");
-    }
-    
-    // Check that RX command was sent
-    TEST_ASSERT_GREATER_OR_EQUAL(1, mockRadioSerial->sentMessages.size());
-    TEST_ASSERT_EQUAL_STRING("RX;", mockRadioSerial->sentMessages[0].c_str());
-    
-    ESP_LOGI("TEST", "test_mox_button_behavior completed successfully");
+    TEST_ASSERT_TRUE_MESSAGE(button.wasLongPressed(), "520 ms hold is long, whatever the poll cadence");
+    TEST_ASSERT_TRUE(button.wasLongReleased());
+    TEST_ASSERT_FALSE(button.wasShortPressed());
 }
+
+void test_button_threshold_boundary() {
+    Button shortButton(GPIO_NUM_NC, 50, 500);
+    shortButton.handlePress(1000);
+    shortButton.handleRelease(1499);
+    TEST_ASSERT_TRUE(shortButton.wasShortPressed());
+
+    Button longButton(GPIO_NUM_NC, 50, 500);
+    longButton.handlePress(1000);
+    longButton.handleRelease(1500);
+    TEST_ASSERT_TRUE(longButton.wasLongReleased());
+}
+
+// Old code evaluated the press against processing time: a tap whose press was
+// drained >= 500 ms late (buttonTask blocked in a dispatch) became a long press.
+void test_matrix_button_late_processed_tap_stays_short() {
+    MatrixButton button(TCA8418Handler::MatrixKey::KEY_0x01, 50, 500);
+    button.updateState(false, 1000);  // key down, processed long after the fact
+    TEST_ASSERT_FALSE(button.wasLongPressed());
+    button.updateState(true, 1080);   // key up 80 ms later, drained in the same burst
+    button.update(5000);              // a late periodic pass must not matter once released
+
+    TEST_ASSERT_FALSE(button.wasLongPressed());
+    TEST_ASSERT_FALSE(button.wasLongReleased());
+    TEST_ASSERT_TRUE(button.wasShortReleased());
+}
+
+void test_matrix_button_repeated_edge_ignored() {
+    MatrixButton button(TCA8418Handler::MatrixKey::KEY_0x01, 50, 500);
+    button.updateState(false, 1000);
+    button.updateState(false, 1400);  // duplicate key-down must not restart the hold
+    button.update(1500);
+    TEST_ASSERT_TRUE(button.wasLongPressed());
+    button.updateState(true, 1600);
+    TEST_ASSERT_TRUE(button.wasLongReleased());
+}
+
+void test_button_discard_events_consumes_pending() {
+    Button button(GPIO_NUM_NC, 50, 500);
+    button.handlePress(1000);
+    button.handleRelease(1100);
+    button.discardEvents();
+    TEST_ASSERT_FALSE(button.wasShortPressed());
+    TEST_ASSERT_FALSE(button.wasLongReleased());
+
+    button.handlePress(2000);  // the next press is reported normally
+    button.handleRelease(2100);
+    TEST_ASSERT_TRUE(button.wasShortPressed());
+}
+
+// ---------------------------------------------------------------------------
+// MOX (I1a/I1b) through the real buttonTask entry points.
+// ---------------------------------------------------------------------------
+static constexpr auto kMox = TCA8418Handler::MatrixKey::KEY_0x01;
+
+static bool radioSentFrame(const char *frame);              // defined below
+static bool radioSentFrameWithPrefix(const char *prefix);   // defined below
+
+static void resetMoxFixture() {
+    auto &state = radioManager->getState();
+    state.keepAlive.store(true);
+    state.panelLock.store(false, std::memory_order_relaxed);
+    radioManager->getLocalCATHandler().parseMessage("RX;");
+    buttonHandler->testInitMatrixButtons();
+    clearMessages();
+}
+
+static void moxTap(int64_t downMs) {
+    buttonHandler->testApplyKey(kMox, false, downMs);
+    buttonHandler->testApplyKey(kMox, true, downMs + 100);
+}
+
+// Hold MOX -> tune; display locks the panel mid-tune; release must still unkey.
+void test_mox_release_after_tune_sends_rx_when_panel_locked() {
+    resetMoxFixture();
+    buttonHandler->testApplyKey(kMox, false, 10000);
+    buttonHandler->testPollHeldButtons(10600);
+    TEST_ASSERT_TRUE_MESSAGE(radioSentFrame("TX2;"), "MOX long press must start tune");
+    TEST_ASSERT_TRUE(radioManager->getState().isTx.load());
+
+    radioManager->getState().panelLock.store(true, std::memory_order_relaxed);
+    clearMessages();
+    buttonHandler->testApplyKey(kMox, true, 10700);
+    TEST_ASSERT_TRUE_MESSAGE(radioSentFrame("RX;"), "release after panel-started tune must send RX; while locked");
+    TEST_ASSERT_FALSE(radioManager->getState().isTx.load());
+
+    // The release was applied, so the next press is not swallowed.
+    radioManager->getState().panelLock.store(false, std::memory_order_relaxed);
+    clearMessages();
+    moxTap(11000);
+    TEST_ASSERT_TRUE_MESSAGE(radioSentFrame("TX0;"), "first press after the locked release must work");
+    moxTap(12000);
+    TEST_ASSERT_TRUE(radioSentFrame("RX;"));
+}
+
+void test_mox_release_after_tune_sends_rx_when_interface_off() {
+    resetMoxFixture();
+    buttonHandler->testApplyKey(kMox, false, 20000);
+    buttonHandler->testPollHeldButtons(20600);
+    TEST_ASSERT_TRUE(radioSentFrame("TX2;"));
+
+    radioManager->getState().keepAlive.store(false);
+    clearMessages();
+    buttonHandler->testApplyKey(kMox, true, 20700);
+    TEST_ASSERT_TRUE_MESSAGE(radioSentFrame("RX;"), "release after panel-started tune must send RX; with interface off");
+    radioManager->getState().keepAlive.store(true);
+}
+
+void test_mox_locked_press_does_not_transmit() {
+    resetMoxFixture();
+    radioManager->getState().panelLock.store(true, std::memory_order_relaxed);
+
+    moxTap(30000);
+    buttonHandler->testApplyKey(kMox, false, 31000);
+    buttonHandler->testPollHeldButtons(31600);
+    TEST_ASSERT_FALSE(radioSentFrameWithPrefix("TX"));
+
+    // A long press discarded while locked does not fire after unlocking mid-hold.
+    radioManager->getState().panelLock.store(false, std::memory_order_relaxed);
+    buttonHandler->testPollHeldButtons(31700);
+    buttonHandler->testApplyKey(kMox, true, 31800);
+    TEST_ASSERT_FALSE(radioSentFrameWithPrefix("TX"));
+    TEST_ASSERT_FALSE(radioSentFrame("RX;"));
+}
+
+// A long press first seen at release (buttonTask busy the whole hold) must not
+// key a tune pulse after the key is already up.
+void test_mox_long_press_seen_only_at_release_does_not_tune() {
+    resetMoxFixture();
+    buttonHandler->testApplyKey(kMox, false, 40000);
+    buttonHandler->testApplyKey(kMox, true, 40800);
+    TEST_ASSERT_FALSE(radioSentFrame("TX2;"));
+    TEST_ASSERT_FALSE(radioSentFrame("TX0;"));
+}
+
+// The latch follows the live TX state (old code: private static isTx0On).
+void test_mox_short_press_follows_radio_tx_state() {
+    resetMoxFixture();
+    moxTap(50000);
+    TEST_ASSERT_TRUE(radioSentFrame("TX0;"));
+
+    // TX ended behind the panel's back (watchdog / CAT RX;).
+    radioManager->getLocalCATHandler().parseMessage("RX;");
+    clearMessages();
+    moxTap(51000);
+    TEST_ASSERT_TRUE_MESSAGE(radioSentFrame("TX0;"), "MOX after an external RX must transmit, not send a no-op RX;");
+
+    // TX started elsewhere (radio reports TX): MOX must unkey it.
+    radioManager->getLocalCATHandler().parseMessage("RX;");
+    radioManager->getRemoteCATHandler().parseMessage("TX0;");
+    TEST_ASSERT_TRUE(radioManager->getState().isTx.load());
+    clearMessages();
+    moxTap(52000);
+    TEST_ASSERT_TRUE_MESSAGE(radioSentFrame("RX;"), "MOX during external TX must send RX;");
+    TEST_ASSERT_FALSE(radioSentFrame("TX0;"));
+}
+
+// While locked, a short MOX press may end a panel-owned TX but not anyone else's.
+void test_mox_locked_short_press_only_ends_panel_tx() {
+    resetMoxFixture();
+    moxTap(60000);  // panel TX0
+    TEST_ASSERT_TRUE(radioManager->getState().isTx.load());
+    radioManager->getState().panelLock.store(true, std::memory_order_relaxed);
+    clearMessages();
+    moxTap(61000);
+    TEST_ASSERT_TRUE(radioSentFrame("RX;"));
+
+    radioManager->getRemoteCATHandler().parseMessage("TX0;");  // radio/CAT-owned TX
+    clearMessages();
+    moxTap(62000);
+    TEST_ASSERT_FALSE(radioSentFrame("RX;"));
+
+    radioManager->getState().panelLock.store(false, std::memory_order_relaxed);
+    radioManager->getLocalCATHandler().parseMessage("RX;");
+}
+
 
 void test_band_button_frequency_aware() {
     ESP_LOGI("TEST", "Starting test_band_button_frequency_aware");
@@ -828,8 +871,8 @@ void test_dispatch_cycle_reads_live_state_not_stale() {
 // number, no MD, band number untouched).
 //
 // TCA8418 convention: updateState(false) = key down, updateState(true) = key up.
-// The long press is produced by handing updateState() a press instant in the past
-// so Button::update() sees the 500 ms threshold already met - no vTaskDelay needed.
+// The long press is produced by passing update() a time 600 ms after the press
+// instant, so the 500 ms threshold is met - no vTaskDelay needed.
 // ---------------------------------------------------------------------------
 static constexpr uint64_t kBand21MHzFreq = 21005000;  // 15m -> band index 6
 static constexpr int      kBand21MHzIndex = 6;
@@ -854,15 +897,13 @@ static void seedBand21MHz() {
 }
 
 static void matrixLongPress(MatrixButton &button) {
-    const int64_t nowMs = esp_timer_get_time() / 1000;
-    button.updateState(false, nowMs - 600);  // pressed 600 ms ago -> long press already due
-    button.update();
+    button.updateState(false, 1000);  // key down
+    button.update(1600);              // still held 600 ms later -> long press due
 }
 
 static void matrixShortPress(MatrixButton &button) {
-    const int64_t nowMs = esp_timer_get_time() / 1000;
-    button.updateState(false, nowMs);  // key down
-    button.updateState(true, nowMs);   // key up (short press completes on release)
+    button.updateState(false, 1000);  // key down
+    button.updateState(true, 1100);   // key up (short press completes on release)
 }
 
 void test_band_up_long_press_cycles_slot_in_current_band() {
@@ -950,9 +991,21 @@ extern "C" void run_button_handler_tests(void) {
     RUN_TEST(test_split_button_with_mode_specific_behavior);
     
     // Button Class Method Tests
-    RUN_TEST(test_button_class_new_timing_methods);
-    RUN_TEST(test_matrix_button_new_timing_methods);
-    RUN_TEST(test_mox_button_behavior);
+    RUN_TEST(test_button_short_press_from_timestamps);
+    RUN_TEST(test_button_long_press_detected_while_held);
+    RUN_TEST(test_button_long_press_decided_from_release_timestamp);
+    RUN_TEST(test_button_threshold_boundary);
+    RUN_TEST(test_matrix_button_late_processed_tap_stays_short);
+    RUN_TEST(test_matrix_button_repeated_edge_ignored);
+    RUN_TEST(test_button_discard_events_consumes_pending);
+
+    // MOX: gated release safety and live TX state (I1a/I1b)
+    RUN_TEST(test_mox_release_after_tune_sends_rx_when_panel_locked);
+    RUN_TEST(test_mox_release_after_tune_sends_rx_when_interface_off);
+    RUN_TEST(test_mox_locked_press_does_not_transmit);
+    RUN_TEST(test_mox_long_press_seen_only_at_release_does_not_tune);
+    RUN_TEST(test_mox_short_press_follows_radio_tx_state);
+    RUN_TEST(test_mox_locked_short_press_only_ends_panel_tx);
 
     // Error Condition Tests
     RUN_TEST(test_button_behavior_during_communication_error);

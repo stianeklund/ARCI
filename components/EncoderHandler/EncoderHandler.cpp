@@ -271,7 +271,12 @@ void EncoderHandler::start()
     }
 
     m_running.store(true, std::memory_order_release);
-    xTaskCreate(encoderTask, "EncoderTask", 4096, this, 12, &m_taskHandle); // High priority for tuning responsiveness
+    // High priority for tuning responsiveness. Fail fast like main.cpp createTaskOrAbort.
+    if (xTaskCreate(encoderTask, "EncoderTask", 4096, this, 12, &m_taskHandle) != pdPASS)
+    {
+        ESP_LOGE(TAG, "Boot failure: task 'EncoderTask' creation failed (out of heap) - aborting");
+        abort();
+    }
 }
 
 void EncoderHandler::stop()

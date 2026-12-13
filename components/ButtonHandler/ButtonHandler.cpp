@@ -1,6 +1,7 @@
 #include "ButtonHandler.h"
 
-#include <ranges>
+#include <cstdlib>
+#include <iterator>
 
 #include "../../include/pin_definitions.h"
 #include "../RadioMacroManager/include/RadioMacroManager.h"
@@ -20,6 +21,12 @@ const char *bandNames[] = {"1.8MHz", "3.5MHz", "7MHz",  "10MHz", "14MHz", "18MHz
 // instead of being rebuilt on the stack every button press.
 static const char *const modeNames[] = {"Invalid", "LSB", "USB", "CW", "FM", "AM", "FSK", "CW-R", "Invalid", "FSK-R"};
 static const int8_t      validModes[] = {1, 2, 3, 4, 5, 6, 7, 9};
+
+// RadioState::mode is -1 until the first MD answer, so never index modeNames directly.
+static const char *modeName(const int mode)
+{
+    return (mode >= 0 && static_cast<size_t>(mode) < std::size(modeNames)) ? modeNames[mode] : "Unknown";
+}
 static const char *const vfoNames[]  = {"VFO A", "VFO B", "Memory"};
 static const int         voxDelays[] = {150, 300, 500, 1000};
 
@@ -85,7 +92,13 @@ void ButtonHandler::start()
     }
 
     m_running = true;
-    xTaskCreate(buttonTask, "ButtonTask", 4096, this, 5, &m_taskHandle);
+    if (xTaskCreate(buttonTask, "ButtonTask", 4096, this, 5, &m_taskHandle) != pdPASS)
+    {
+        // Same policy as main.cpp createTaskOrAbort: a panel without its input task
+        // (MOX release, power key) is not a state to boot into.
+        ESP_LOGE(TAG, "Boot failure: task 'ButtonTask' creation failed (out of heap) - aborting");
+        abort();
+    }
     ESP_LOGD(TAG, "ButtonHandler task started");
 }
 
@@ -159,7 +172,9 @@ void ButtonHandler::buttonTask(void *arg)
         }
 
         // Run the periodic 50 ms work (long-press timing + poll) at a steady cadence,
-        // regardless of how many events were just drained.
+        // regardless of how many events were just drained. nowMs is taken right after
+        // the drain, so a key still marked held was really held at nowMs; the whole
+        // pass uses this one instant even if a handler blocks.
         const int64_t nowMs = esp_timer_get_time() / 1000;
         if (nowMs - lastPeriodicMs < 50)
         {
@@ -167,60 +182,7 @@ void ButtonHandler::buttonTask(void *arg)
         }
         lastPeriodicMs = nowMs;
 
-        // Update matrix buttons for long press timing - no GPIO polling needed
-        for (auto &button : handler->m_matrixButtons | std::views::values)
-        {
-            button.update(); // This handles long press timing
-        }
-
-        // Call handlers for currently pressed matrix buttons to check for long press events
-        for (auto &[key, button] : handler->m_matrixButtons)
-        {
-            if (button.isPressed())
-            {
-                // Call the appropriate handler for pressed buttons to detect long press events
-                switch (key)
-                {
-                // Left PCB buttons with long-press handlers
-                case TCA8418Handler::MatrixKey::KEY_0x01:  // SEND (MOX)
-                    handler->handleMoxButton(button);
-                    break;
-                case TCA8418Handler::MatrixKey::KEY_0x02:  // VOX
-                    handler->handleVoxButton(button);
-                    break;
-                case TCA8418Handler::MatrixKey::KEY_0x03:  // TUNE (verified: physical TUNE→0x03)
-                    handler->handleAntennaTunerButton(button);
-                    break;
-                case TCA8418Handler::MatrixKey::KEY_0x05:  // PWR output
-                    handler->handleLeftPcbButton8(button);
-                    break;
-                case TCA8418Handler::MatrixKey::KEY_0x06:  // TUNE fallback
-                    handler->handleAntennaTunerButton(button);
-                    break;
-                case TCA8418Handler::MatrixKey::KEY_0x08:  // PROC (speech processor)
-                    handler->handleSpeechProcessorButton(button);
-                    break;
-                // Right PCB buttons with long-press handlers
-                case TCA8418Handler::MatrixKey::KEY_0x26:  // A/B (VFO swap)
-                    handler->handleAEqualsBMatrixButton(button);
-                    break;
-                case TCA8418Handler::MatrixKey::KEY_0x27:  // MODE
-                    handler->handleModeMatrixButton(button);
-                    break;
-                case TCA8418Handler::MatrixKey::KEY_0x1B:  // BND+ (long press = band slot up)
-                    handler->handleBandUpButton(button);
-                    break;
-                case TCA8418Handler::MatrixKey::KEY_0x1C:  // BND- (long press = band slot down)
-                    handler->handleBandDownButton(button);
-                    break;
-                default:
-                    break;
-                }
-            }
-        }
-
-        // Handle any remaining GPIO-based buttons (if any)
-        handler->updateButtonStates();
+        handler->pollHeldButtons(nowMs);
 
         // Check for UI mode timeout (auto-dismiss popups)
         handler->m_radioManager.checkUITimeout();
@@ -236,19 +198,77 @@ void ButtonHandler::buttonTask(void *arg)
 }
 
 
-void ButtonHandler::updateButtonStates()
+void ButtonHandler::pollHeldButtons(const int64_t nowMs)
 {
-    // Update matrix buttons for timing (long press detection)
-    for (auto &button : m_matrixButtons | std::views::values)
+    // Only keys whose handlers act on a long press WHILE held are polled. Every other
+    // key (including the F-buttons on TCA #2) gets its long/short decision from the
+    // release timestamp.
+    for (auto &[key, button] : m_matrixButtons)
     {
-        button.update();
-    }
+        if (!button.isPressed())
+        {
+            continue;
+        }
+        button.update(nowMs);
 
-    // Update F-button matrix for long press timing
-    for (auto &button : m_matrixButtons2 | std::views::values)
-    {
-        button.update();
+        // MOX gates itself: a locked/off panel must still be able to end its own TX.
+        if (key == TCA8418Handler::MatrixKey::KEY_0x01)
+        {
+            handleMoxButton(button);
+            continue;
+        }
+
+        if (!isPanelInputAllowed(key))
+        {
+            button.discardEvents();
+            continue;
+        }
+
+        switch (key)
+        {
+        // Left PCB buttons with long-press handlers
+        case TCA8418Handler::MatrixKey::KEY_0x02:  // VOX
+            handleVoxButton(button);
+            break;
+        case TCA8418Handler::MatrixKey::KEY_0x03:  // TUNE (verified: physical TUNE→0x03)
+            handleAntennaTunerButton(button);
+            break;
+        case TCA8418Handler::MatrixKey::KEY_0x05:  // PWR output
+            handleLeftPcbButton8(button);
+            break;
+        case TCA8418Handler::MatrixKey::KEY_0x06:  // TUNE fallback
+            handleAntennaTunerButton(button);
+            break;
+        case TCA8418Handler::MatrixKey::KEY_0x08:  // PROC (speech processor)
+            handleSpeechProcessorButton(button);
+            break;
+        // Right PCB buttons with long-press handlers
+        case TCA8418Handler::MatrixKey::KEY_0x26:  // A/B (VFO swap)
+            handleAEqualsBMatrixButton(button);
+            break;
+        case TCA8418Handler::MatrixKey::KEY_0x27:  // MODE
+            handleModeMatrixButton(button);
+            break;
+        case TCA8418Handler::MatrixKey::KEY_0x1B:  // BND+ (long press = band slot up)
+            handleBandUpButton(button);
+            break;
+        case TCA8418Handler::MatrixKey::KEY_0x1C:  // BND- (long press = band slot down)
+            handleBandDownButton(button);
+            break;
+        default:
+            break;
+        }
     }
+}
+
+bool ButtonHandler::isPanelInputAllowed(const TCA8418Handler::MatrixKey key) const
+{
+    const auto &state = m_radioManager.getState();
+    if (!state.keepAlive.load())
+    {
+        return false;
+    }
+    return key == TCA8418Handler::MatrixKey::KEY_0x31 || !state.panelLock.load(std::memory_order_relaxed);
 }
 
 void ButtonHandler::handlePowerButton(MatrixButton &button)
@@ -529,7 +549,7 @@ void ButtonHandler::triggerModeUpButton()
     m_radioManager.dispatchMessage(m_radioManager.getPanelCATHandler(), mdCommand);
 
     ESP_LOGI(TAG, "Matrix TF Set key pressed: Mode Up from %s to %s",
-             (currentMode >= 0 && currentMode <= 9) ? modeNames[currentMode] : "Unknown", modeNames[nextMode]);
+             modeName(currentMode), modeName(nextMode));
 }
 
 void ButtonHandler::triggerModeDownButton()
@@ -570,7 +590,7 @@ void ButtonHandler::triggerModeDownButton()
     m_radioManager.dispatchMessage(m_radioManager.getPanelCATHandler(), mdCommand);
 
     ESP_LOGI(TAG, "Matrix Band key pressed: Mode Down from %s to %s",
-             (currentMode >= 0 && currentMode <= 9) ? modeNames[currentMode] : "Unknown", modeNames[nextMode]);
+             modeName(currentMode), modeName(nextMode));
 }
 
 void ButtonHandler::triggerVfoToggleButton()
@@ -1172,148 +1192,140 @@ void ButtonHandler::handleMatrixButtonEvent(const TCA8418Handler::MatrixKey key,
 }
 
 void ButtonHandler::applyMatrixButtonEvent(const TCA8418Handler::MatrixKey key, const bool pressed,
-                                           const int64_t pressTimeUs)
+                                           const int64_t eventTimeUs)
 {
-    const int64_t pressTimeMs = pressTimeUs / 1000;
-
-    // POWER button (0x0C) needs special handling - it should work even when interface is OFF
-    if (key == TCA8418Handler::MatrixKey::KEY_0x0C)
+    auto it = m_matrixButtons.find(key);
+    if (it == m_matrixButtons.end())
     {
-        auto it = m_matrixButtons.find(key);
-        if (it != m_matrixButtons.end())
-        {
-            bool previousTcaState = it->second.getLastTcaState();
-            it->second.updateState(pressed, pressTimeMs);
-
-            if (pressed != previousTcaState)
-            {
-                handlePowerButton(it->second);
-            }
-        }
-        return; // Handle power button separately, bypass normal checks
+        return;
     }
+    MatrixButton &button = it->second;
 
-    // Check if interface is on - most button functions require this
-    if (!m_radioManager.getState().keepAlive.load())
+    // Always apply the edge, whatever the interface/lock state: a dropped release
+    // leaves the button "held" (the next real press is then swallowed) and a
+    // dropped MOX release leaves the transmitter keyed. Only actions are gated.
+    const bool previousTcaState = button.getLastTcaState();
+    button.updateState(pressed, eventTimeUs / 1000);
+    if (pressed == previousTcaState)
     {
-        if (pressed)
-        { // Only log on button press to avoid spam
-            ESP_LOGW(TAG, "Button 0x%02X pressed but RRC interface is OFF - turn on interface first",
-                     static_cast<uint8_t>(key));
-        }
         return;
     }
 
-    // Check panel lock state - allow only LOCK (ENT, 0x31) and POWER (0x0C) buttons when locked
-    if (m_radioManager.getState().panelLock.load(std::memory_order_relaxed))
+    // POWER works with the interface off and the panel locked (it turns them on).
+    if (key == TCA8418Handler::MatrixKey::KEY_0x0C)
     {
-        if (key != TCA8418Handler::MatrixKey::KEY_0x31 && key != TCA8418Handler::MatrixKey::KEY_0x0C)
-        {
-            if (pressed)
-            { // Only log on button press to avoid spam
-                ESP_LOGD(TAG, "Button 0x%02X blocked - panel is LOCKED (press ENT button to unlock)",
-                         static_cast<uint8_t>(key));
-            }
-            return;
-        }
+        handlePowerButton(button);
+        return;
     }
 
-    // Update the matrix button state
-    auto it = m_matrixButtons.find(key);
-    if (it != m_matrixButtons.end())
+    const bool allowed = isPanelInputAllowed(key);
+
+    // MOX gates itself: ending a transmit the panel started is never blocked.
+    if (key == TCA8418Handler::MatrixKey::KEY_0x01)
     {
-        // Store the previous TCA state before updating
-        bool previousTcaState = it->second.getLastTcaState();
-
-        it->second.updateState(pressed, pressTimeMs);
-
-        // Only handle button logic if there was an actual TCA8418 state change
-        if (pressed != previousTcaState)
+        if (allowed)
         {
-            // Signal user activity to wake display (debounced UIPS1)
             m_radioManager.signalUserActivity();
-
-            switch (key)
-            {
-            // Left PCB buttons - mappings verified by PCB testing
-            case TCA8418Handler::MatrixKey::KEY_0x01:
-                handleMoxButton(it->second);             // SEND/MOX (0x01)
-                break;
-            case TCA8418Handler::MatrixKey::KEY_0x02:
-                handleVoxButton(it->second);             // VOX (0x02)
-                break;
-            case TCA8418Handler::MatrixKey::KEY_0x03:
-                handleAntennaTunerButton(it->second);    // TUNE (0x03) - verified physical TUNE→0x03
-                break;
-            case TCA8418Handler::MatrixKey::KEY_0x05:
-                handleLeftPcbButton8(it->second);        // PWR output (0x05)
-                break;
-            case TCA8418Handler::MatrixKey::KEY_0x06:
-                handleAntennaTunerButton(it->second);    // TUNE fallback (0x06)
-                break;
-            case TCA8418Handler::MatrixKey::KEY_0x08:
-                handleSpeechProcessorButton(it->second); // PROC (0x08)
-                break;
-            case TCA8418Handler::MatrixKey::KEY_0x0E:
-                handleSpeechProcessorButton(it->second); // PROC (0x0E)
-                break;
-            case TCA8418Handler::MatrixKey::KEY_0x04:
-                if (pressed) handlePreampButton();       // PRE (0x04)
-                break;
-            case TCA8418Handler::MatrixKey::KEY_0x07:
-                if (pressed) triggerTransverterMacroButton(); // XVTR (0x07)
-                break;
-            case TCA8418Handler::MatrixKey::KEY_0x09:
-                if (pressed) handleRfAttenuatorButton(); // ATT (0x09)
-                break;
-            case TCA8418Handler::MatrixKey::KEY_0x0D:
-                if (pressed) triggerTransverterMacroButton(); // XVTR alt (0x0D)
-                break;
-            case TCA8418Handler::MatrixKey::KEY_0x0F:
-                if (pressed) handleRfAttenuatorButton(); // ATT alt (0x0F)
-                break;
-
-            // Right PCB buttons
-            case TCA8418Handler::MatrixKey::KEY_0x1A:
-                handleNotchButton(it->second);           // NTCH (0x1A)
-                break;
-            case TCA8418Handler::MatrixKey::KEY_0x24:
-                handleNoiseReductionButton(it->second);  // NR (0x24)
-                break;
-            case TCA8418Handler::MatrixKey::KEY_0x25:
-                handleRitButton(it->second);             // RIT (0x25)
-                break;
-            case TCA8418Handler::MatrixKey::KEY_0x26:
-                handleAEqualsBMatrixButton(it->second);  // A/B (0x26)
-                break;
-            case TCA8418Handler::MatrixKey::KEY_0x27:
-                handleModeMatrixButton(it->second);      // MODE (0x27)
-                break;
-            case TCA8418Handler::MatrixKey::KEY_0x2E:
-                handleNoiseBlankerButton(it->second);    // NB (0x2E)
-                break;
-            case TCA8418Handler::MatrixKey::KEY_0x2F:
-                handleXitButton(it->second);             // XIT (0x2F)
-                break;
-            case TCA8418Handler::MatrixKey::KEY_0x1B:
-                handleBandUpButton(it->second);          // BND+ (0x1B)
-                break;
-            case TCA8418Handler::MatrixKey::KEY_0x1C:
-                handleBandDownButton(it->second);        // BND- (0x1C)
-                break;
-            case TCA8418Handler::MatrixKey::KEY_0x1D:
-                if (pressed) handleClearButton();        // CLR (0x1D)
-                break;
-            case TCA8418Handler::MatrixKey::KEY_0x30:
-                if (!pressed) handleSplitButton();       // SPLIT (0x30) - triggers on release
-                break;
-            case TCA8418Handler::MatrixKey::KEY_0x31:
-                handleLockButton(it->second);            // ENT long-press used as LOCK (0x31)
-                break;
-            default:
-                break;
-            }
         }
+        handleMoxButton(button);
+        return;
+    }
+
+    if (!allowed)
+    {
+        if (pressed && !m_radioManager.getState().keepAlive.load())
+        { // Only log once per press to avoid spam
+            ESP_LOGW(TAG, "Button 0x%02X pressed but RRC interface is OFF - turn on interface first",
+                     static_cast<uint8_t>(key));
+        }
+        else if (pressed)
+        {
+            ESP_LOGD(TAG, "Button 0x%02X blocked - panel is LOCKED (long-press ENT to unlock)",
+                     static_cast<uint8_t>(key));
+        }
+        button.discardEvents();
+        return;
+    }
+
+    // Signal user activity to wake display (debounced UIPS1)
+    m_radioManager.signalUserActivity();
+
+    switch (key)
+    {
+    // Left PCB buttons - mappings verified by PCB testing (SEND/MOX 0x01 handled above)
+    case TCA8418Handler::MatrixKey::KEY_0x02:
+        handleVoxButton(button);             // VOX (0x02)
+        break;
+    case TCA8418Handler::MatrixKey::KEY_0x03:
+        handleAntennaTunerButton(button);    // TUNE (0x03) - verified physical TUNE→0x03
+        break;
+    case TCA8418Handler::MatrixKey::KEY_0x05:
+        handleLeftPcbButton8(button);        // PWR output (0x05)
+        break;
+    case TCA8418Handler::MatrixKey::KEY_0x06:
+        handleAntennaTunerButton(button);    // TUNE fallback (0x06)
+        break;
+    case TCA8418Handler::MatrixKey::KEY_0x08:
+        handleSpeechProcessorButton(button); // PROC (0x08)
+        break;
+    case TCA8418Handler::MatrixKey::KEY_0x0E:
+        handleSpeechProcessorButton(button); // PROC (0x0E)
+        break;
+    case TCA8418Handler::MatrixKey::KEY_0x04:
+        if (pressed) handlePreampButton();       // PRE (0x04)
+        break;
+    case TCA8418Handler::MatrixKey::KEY_0x07:
+        if (pressed) triggerTransverterMacroButton(); // XVTR (0x07)
+        break;
+    case TCA8418Handler::MatrixKey::KEY_0x09:
+        if (pressed) handleRfAttenuatorButton(); // ATT (0x09)
+        break;
+    case TCA8418Handler::MatrixKey::KEY_0x0D:
+        if (pressed) triggerTransverterMacroButton(); // XVTR alt (0x0D)
+        break;
+    case TCA8418Handler::MatrixKey::KEY_0x0F:
+        if (pressed) handleRfAttenuatorButton(); // ATT alt (0x0F)
+        break;
+
+    // Right PCB buttons
+    case TCA8418Handler::MatrixKey::KEY_0x1A:
+        handleNotchButton(button);           // NTCH (0x1A)
+        break;
+    case TCA8418Handler::MatrixKey::KEY_0x24:
+        handleNoiseReductionButton(button);  // NR (0x24)
+        break;
+    case TCA8418Handler::MatrixKey::KEY_0x25:
+        handleRitButton(button);             // RIT (0x25)
+        break;
+    case TCA8418Handler::MatrixKey::KEY_0x26:
+        handleAEqualsBMatrixButton(button);  // A/B (0x26)
+        break;
+    case TCA8418Handler::MatrixKey::KEY_0x27:
+        handleModeMatrixButton(button);      // MODE (0x27)
+        break;
+    case TCA8418Handler::MatrixKey::KEY_0x2E:
+        handleNoiseBlankerButton(button);    // NB (0x2E)
+        break;
+    case TCA8418Handler::MatrixKey::KEY_0x2F:
+        handleXitButton(button);             // XIT (0x2F)
+        break;
+    case TCA8418Handler::MatrixKey::KEY_0x1B:
+        handleBandUpButton(button);          // BND+ (0x1B)
+        break;
+    case TCA8418Handler::MatrixKey::KEY_0x1C:
+        handleBandDownButton(button);        // BND- (0x1C)
+        break;
+    case TCA8418Handler::MatrixKey::KEY_0x1D:
+        if (pressed) handleClearButton();        // CLR (0x1D)
+        break;
+    case TCA8418Handler::MatrixKey::KEY_0x30:
+        if (!pressed) handleSplitButton();       // SPLIT (0x30) - triggers on release
+        break;
+    case TCA8418Handler::MatrixKey::KEY_0x31:
+        handleLockButton(button);            // ENT long-press used as LOCK (0x31)
+        break;
+    default:
+        break;
     }
 }
 
@@ -2324,7 +2336,7 @@ void ButtonHandler::handleModeMatrixButton(MatrixButton &button)
 
         }
 
-        ESP_LOGI(TAG, "Mode button long press: %s -> %s (alternate)", modeNames[currentMode], modeNames[nextMode]);
+        ESP_LOGI(TAG, "Mode button long press: %s -> %s (alternate)", modeName(currentMode), modeName(nextMode));
     }
 
     // Handle short press using Button class logic
@@ -2375,63 +2387,60 @@ void ButtonHandler::handleModeMatrixButton(MatrixButton &button)
             m_radioManager.dispatchMessage(m_radioManager.getPanelCATHandler(), mdCommand);
         }
 
-        ESP_LOGI(TAG, "Mode button short press: %s -> %s (cycle)", modeNames[currentMode], modeNames[nextMode]);
+        ESP_LOGI(TAG, "Mode button short press: %s -> %s (cycle)", modeName(currentMode), modeName(nextMode));
     }
 }
 
+// SEND/MOX. Called for every MOX edge and periodic poll, whatever the gate state:
+// starting a transmission is panel input and obeys isPanelInputAllowed(), but
+// ending a transmission the panel started never does - a lock or interface-off
+// arriving mid-transmit must not leave the carrier keyed (RX passes the power-off
+// radio gate too).
+//   long press (still held) -> TX2; (tune), release -> RX;
+//   short press             -> RX; when transmitting, else TX0;
 void ButtonHandler::handleMoxButton(MatrixButton &button)
 {
-    static bool isTx0On = false; // Application state only - track TX0 switch state
+    const bool allowed = isPanelInputAllowed(TCA8418Handler::MatrixKey::KEY_0x01);
+    auto &state = m_radioManager.getState();
 
-    if (!m_radioManager.getState().keepAlive.load())
-        return;
-
-    // Check panel lock state - block button when locked
-    if (m_radioManager.getState().panelLock.load(std::memory_order_relaxed))
+    // isPressed(): a long press first seen at release (buttonTask was busy for the
+    // whole hold) must not key a tune pulse after the key is already up.
+    if (button.wasLongPressed() && button.isPressed() && allowed)
     {
-        ESP_LOGD(TAG, "MOX button blocked - panel is LOCKED");
-        return;
-    }
-
-    // Handle long press detection during button hold
-    if (button.wasLongPressed())
-    {
-        // Long press detected while button is held down - start tune mode (TX2)
-        ESP_LOGI(TAG, "MOX button long press detected - starting tune (TX2)");
+        ESP_LOGI(TAG, "MOX long press - starting tune (TX2)");
         m_radioManager.dispatchMessage(m_radioManager.getPanelCATHandler(), "TX2;");
+        m_moxTuneActive = true;
     }
 
-    // Handle short press completion (released after short press)
+    if (button.wasLongReleased() && m_moxTuneActive)
+    {
+        ESP_LOGI(TAG, "MOX released after tune - returning to RX");
+        m_radioManager.dispatchMessage(m_radioManager.getPanelCATHandler(), "RX;");
+        m_moxTuneActive = false;
+    }
+
     if (button.wasShortReleased())
     {
-        // Short press completed - toggle TX0 switch on/off
-        ESP_LOGI(TAG, "MOX button short press completed - toggling TX0");
-
-        if (isTx0On)
+        // Toggle from the live TX state, not a private latch: the radio can leave TX
+        // behind our back (TX watchdog, CAT RX;) or enter it (CAT TX). isTx is read
+        // outside the dispatch lock: RadioManager has no locked TX toggle target.
+        const bool transmitting = state.isTx.load();
+        const bool panelOwnsTx = state.getTxOwner() == static_cast<int>(radio::CommandSource::Panel);
+        if (transmitting && (allowed || panelOwnsTx))
         {
-            // Turn TX0 switch OFF
-            ESP_LOGI(TAG, "MOX: Sending RX; command to localCATHandler");
+            ESP_LOGI(TAG, "MOX short press - transmitting, sending RX;");
             m_radioManager.dispatchMessage(m_radioManager.getPanelCATHandler(), "RX;");
-            ESP_LOGI(TAG, "MOX switch: OFF (RX)");
-            isTx0On = false;
         }
-        else
+        else if (!transmitting && allowed)
         {
-            // Turn TX0 switch ON
-            ESP_LOGI(TAG, "MOX: Sending TX0; command to localCATHandler");
+            ESP_LOGI(TAG, "MOX short press - sending TX0;");
             m_radioManager.dispatchMessage(m_radioManager.getPanelCATHandler(), "TX0;");
-            ESP_LOGI(TAG, "MOX switch: ON (TX0)");
-            isTx0On = true;
         }
     }
 
-    // Handle long press release (released after long press)
-    if (button.wasLongReleased())
+    if (!allowed)
     {
-        // Released after long press - return to RX (tune off)
-        ESP_LOGI(TAG, "MOX button released after long press - returning to RX");
-        m_radioManager.dispatchMessage(m_radioManager.getPanelCATHandler(), "RX;");
-        // Note: Don't change isTx0On state - maintain switch position
+        button.discardEvents();
     }
 }
 
