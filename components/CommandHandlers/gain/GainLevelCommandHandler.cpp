@@ -121,7 +121,10 @@ bool GainLevelCommandHandler::handleAG(const RadioCommand &command, ISerialChann
     }
 
     if (isQuery(command)) {
-        // AG; - Query AF gain using standardized pattern
+        // The only spec read is AG0; (P1 always 0). A real TS-590SG answers a bare AG; with ?;
+        if (!isSpecRead(command)) {
+            return false;
+        }
         return handleLocalQueryStandard(
             command, radioSerial, usbSerial, radioManager, "AG", TTL_STATUS,
             [this](const RadioState &st) {

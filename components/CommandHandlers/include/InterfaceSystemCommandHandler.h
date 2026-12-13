@@ -63,7 +63,6 @@ private:
 
     static bool isValidPowerState(int state);
 
-    static bool isValidLockState(int state);
 
     static bool isValidTerminalControlState(int state);
 
