@@ -19,7 +19,6 @@ sdkconfig.old
 # Dependencies
 managed_components/
 _dependencies.lock
-dependencies.lock
 
 # Other
 .clangd/

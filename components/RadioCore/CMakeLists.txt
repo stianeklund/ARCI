@@ -17,7 +17,6 @@ idf_component_register(
         "AntennaSwitch"
         "FrequencyFormatter"
     PRIV_REQUIRES
-        "unit_test"
         "CommandHandlers"
         "NvsManager"
         "TcpCatBridge"

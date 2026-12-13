@@ -1,3 +1,25 @@
+# --- Flash and partitions: ESP32-S3-WROOM-1U-N16R8 (16 MB quad flash) ---
+CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
+CONFIG_PARTITION_TABLE_CUSTOM=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
+
+# --- Compiler: -O2 (the IDF default is -Og) ---
+CONFIG_COMPILER_OPTIMIZATION_PERF=y
+
+# --- FreeRTOS tick: 10 ms. Batch yields (vTaskDelay(1)) and pdMS_TO_TICKS
+# rounding in the code are tuned for this rate; change deliberately. ---
+CONFIG_FREERTOS_HZ=100
+
+# --- Core dump to the "coredump" flash partition (ELF + SHA256 are implied
+# in IDF v6). Read after a crash with: idf.py coredump-info ---
+CONFIG_ESP_COREDUMP_ENABLE_TO_FLASH=y
+
+# --- UART ISR in IRAM so radio/display RX keeps running during flash writes ---
+CONFIG_UART_ISR_IN_IRAM=y
+
+# --- lwIP tcpip task pinned to CPU0; core 1 is reserved for the drain tasks ---
+CONFIG_LWIP_TCPIP_TASK_AFFINITY_CPU0=y
+
 # Enable USB CDC support via TinyUSB
 CONFIG_TINYUSB_CDC_ENABLED=y
 CONFIG_TINYUSB_CDC_COUNT=2
