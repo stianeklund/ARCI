@@ -620,6 +620,14 @@ bool ReceiverProcessingCommandHandler::handleNL(const RadioCommand& command,
     return false;
 }
 
+void ReceiverProcessingCommandHandler::setNoiseReductionMode(RadioState& state, const int nrMode) {
+    // RL reads the NR1 level or the NR2 speed depending on the mode, and the radio
+    // does not broadcast RL when NR changes: a cached RL is stale after a mode change.
+    if (state.noiseReductionMode.exchange(nrMode) != nrMode) {
+        state.commandCache.invalidate("RL");
+    }
+}
+
 bool ReceiverProcessingCommandHandler::handleNR(const RadioCommand& command,
                                                ISerialChannel& radioSerial,
                                                ISerialChannel& usbSerial,
@@ -638,8 +646,7 @@ bool ReceiverProcessingCommandHandler::handleNR(const RadioCommand& command,
             ESP_LOGW(TAG, "Invalid NR noise reduction mode: %d", nrMode);
             return false;
         }
-        // Update state
-        radioManager.getState().noiseReductionMode = nrMode;
+        setNoiseReductionMode(radioManager.getState(), nrMode);
         if (shouldSendToRadio(command)) {
             std::string cmdStr = buildCommand("NR", std::to_string(nrMode));
             sendToRadio(radioSerial, cmdStr);
@@ -655,7 +662,7 @@ bool ReceiverProcessingCommandHandler::handleNR(const RadioCommand& command,
             ESP_LOGW(TAG, "NR answer with invalid mode %d, not forwarding", nrMode);
             return true;
         }
-        radioManager.getState().noiseReductionMode = nrMode;
+        setNoiseReductionMode(radioManager.getState(), nrMode);
         radioManager.getState().commandCache.update("NR", esp_timer_get_time());
         routeAnswerResponse(command, buildCommand("NR", std::to_string(nrMode)), usbSerial, radioManager);
         return true;
