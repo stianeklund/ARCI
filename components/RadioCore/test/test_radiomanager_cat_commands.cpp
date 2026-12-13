@@ -608,7 +608,7 @@ void test_AG_AF_gain_commands()
     mockRadioSerial.sentMessages.clear(); // Clear setup messages
 
     // Test AG read - should respond from cache, not send to radio
-    testRadioManager->getLocalCATHandler().parseMessage("AG;");
+    testRadioManager->getLocalCATHandler().parseMessage("AG0;");
     TEST_ASSERT_TRUE(mockRadioSerial.sentMessages.empty());
     // Should respond with cached data to USB
     TEST_ASSERT_FALSE(mockUsbSerial.sentMessages.empty());
@@ -619,6 +619,14 @@ void test_AG_AF_gain_commands()
 
     testRadioManager->getLocalCATHandler().parseMessage("AG0255;");
     test_utils::CATTestHelper::assertForwardedToRadio(mockRadioSerial, "AG0255;");
+
+    // The only spec read is AG0;. A bare AG; is answered with ?; and never reaches the radio.
+    mockRadioSerial.clearSentMessages();
+    mockUsbSerial.sentMessages.clear();
+    testRadioManager->getLocalCATHandler().parseMessage("AG;");
+    TEST_ASSERT_TRUE(mockRadioSerial.sentMessages.empty());
+    TEST_ASSERT_FALSE(mockUsbSerial.sentMessages.empty());
+    TEST_ASSERT_EQUAL_STRING("?;", mockUsbSerial.sentMessages.back().c_str());
     tearDownTestRadioManager();
 }
 
@@ -1100,9 +1108,24 @@ void test_KY_keying_commands()
 void test_LK_lock_commands()
 {
     setUpTestRadioManager();
+    mockRadioSerial.clearSentMessages();
+    mockUsbSerial.sentMessages.clear();
 
+    // The read is the radio's lock state: forwarded, never answered from ARCI's panel lock
     testRadioManager->getLocalCATHandler().parseMessage("LK;");
+    test_utils::CATTestHelper::assertForwardedToRadio(mockRadioSerial, "LK;");
+    TEST_ASSERT_TRUE(mockUsbSerial.sentMessages.empty());
+
     testRadioManager->getLocalCATHandler().parseMessage("LK10;");
+    test_utils::CATTestHelper::assertForwardedToRadio(mockRadioSerial, "LK10;");
+    TEST_ASSERT_TRUE(testRadioManager->getState().panelLock.load());
+
+    // LKP1P2; only: the one-digit form is answered with ?; and not sent
+    mockRadioSerial.clearSentMessages();
+    testRadioManager->getLocalCATHandler().parseMessage("LK0;");
+    TEST_ASSERT_TRUE(mockRadioSerial.sentMessages.empty());
+    TEST_ASSERT_EQUAL_STRING("?;", mockUsbSerial.sentMessages.back().c_str());
+    TEST_ASSERT_TRUE(testRadioManager->getState().panelLock.load());
     tearDownTestRadioManager();
 }
 
@@ -1504,6 +1527,11 @@ void test_SM_S_meter_commands()
     TEST_ASSERT_EQUAL_INT(15, state.meterSmRaw.load());
     TEST_ASSERT_EQUAL_UINT32(1, mockUsbSerial.sentMessages.size());
     TEST_ASSERT_EQUAL_STRING("SM00015;", mockUsbSerial.sentMessages.back().c_str());
+
+    // P2 tops out at 30 dots: an out-of-range answer stores nothing and is not routed
+    testRadioManager->getRemoteCATHandler().parseMessage("SM00050;");
+    TEST_ASSERT_EQUAL_INT(15, state.meterSmRaw.load());
+    TEST_ASSERT_EQUAL_UINT32(1, mockUsbSerial.sentMessages.size());
     tearDownTestRadioManager();
 }
 
@@ -2634,7 +2662,7 @@ void test_error_attributed_to_last_wire_write_not_cached_query()
     TEST_ASSERT_TRUE_MESSAGE(afterScan.frame() == "SC;", "SC; must be the last frame written to the radio");
 
     mockRadioSerial.sentMessages.clear();
-    testRadioManager->getLocalCATHandler().parseMessage("AG;");
+    testRadioManager->getLocalCATHandler().parseMessage("AG0;");
     TEST_ASSERT_TRUE_MESSAGE(mockRadioSerial.sentMessages.empty(), "cached AG; must not reach the radio");
     TEST_ASSERT_TRUE(testRadioManager->lastRadioWrite().writeUs() == afterScan.writeUs());
 

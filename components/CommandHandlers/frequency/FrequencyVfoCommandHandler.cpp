@@ -802,25 +802,27 @@ bool FrequencyVfoCommandHandler::handleSP(const RadioCommand &cmd, ISerialChanne
 
 int FrequencyVfoCommandHandler::parseMicStepCount(const RadioCommand &cmd)
 {
-    // UP/DN set: P1P1 = 00-99 steps. A bare "UP;"/"DN;" is one step (ARCI shorthand,
-    // sent to the radio as "UP01;"/"DN01;"). -1 when the frame follows neither.
-    if (const auto fields = cat::spec::parseSet(cmd.originalMessage)) {
+    // UP/DN set with P1P1 = 00-99 frequency steps; -1 when the frame is not that form.
+    // The bare UP;/DN; form is handled by the caller: it is not the same as UP01;/DN01;.
+    if (const auto fields = cat::spec::parseSet(cmd.originalMessage); fields && !cmd.paramsEmpty()) {
         return static_cast<int>(fields->number(0));
     }
-    return cmd.paramsEmpty() ? 1 : -1;
+    return -1;
 }
 
 bool FrequencyVfoCommandHandler::handleUP(const RadioCommand &cmd, ISerialChannel &radioSerial, RadioManager &rm) const
 {
-    // Support query form as "UP01;" default step
-    if (isQuery(cmd)) {
-        if (shouldSendToRadio(cmd)) {
-            sendToRadio(radioSerial, buildCommand("UP", "01"));
-        }
-        return true;
-    }
-
     if (isSet(cmd)) {
+        if (cmd.paramsEmpty()) {
+            // Bare UP; is forwarded unchanged: one frequency step in VFO mode, but a memory
+            // channel step in Memory/Quick Memory mode. ARCI does not track that mode, so it
+            // does not predict the new frequency; the radio's FA/IF updates carry it.
+            if (shouldSendToRadio(cmd)) {
+                sendToRadio(radioSerial, "UP;");
+            }
+            return true;
+        }
+
         const int stepCount = parseMicStepCount(cmd);
         const auto frame = cat::spec::formatSet("UP", {stepCount});
         if (!frame) {
@@ -851,15 +853,17 @@ bool FrequencyVfoCommandHandler::handleUP(const RadioCommand &cmd, ISerialChanne
 
 bool FrequencyVfoCommandHandler::handleDN(const RadioCommand &cmd, ISerialChannel &radioSerial, RadioManager &rm) const
 {
-    // Support query form as "DN01;" default step
-    if (isQuery(cmd)) {
-        if (shouldSendToRadio(cmd)) {
-            sendToRadio(radioSerial, buildCommand("DN", "01"));
-        }
-        return true;
-    }
-
     if (isSet(cmd)) {
+        if (cmd.paramsEmpty()) {
+            // Bare DN; is forwarded unchanged: one frequency step in VFO mode, but a memory
+            // channel step in Memory/Quick Memory mode. ARCI does not track that mode, so it
+            // does not predict the new frequency; the radio's FA/IF updates carry it.
+            if (shouldSendToRadio(cmd)) {
+                sendToRadio(radioSerial, "DN;");
+            }
+            return true;
+        }
+
         const int stepCount = parseMicStepCount(cmd);
         const auto frame = cat::spec::formatSet("DN", {stepCount});
         if (!frame) {
@@ -1045,10 +1049,11 @@ bool FrequencyVfoCommandHandler::handleRitXitStep(const RadioCommand &cmd, ISeri
             return true;
         }
 
-        // Scan OFF: P1 is the RIT/XIT step in Hz (up to 5 digits); no P1 means one step.
-        const std::optional<int> stepHz = params.empty() ? std::optional<int>{RIT_XIT_STEP} : parseRitXitStepHz(params);
+        // Scan OFF: P1 is the RIT/XIT step in Hz, exactly 5 digits (RUP1P1P1P1P1;).
+        // A bare RU;/RD; (one step) parses as a read and is handled above.
+        const std::optional<int> stepHz = parseRitXitStepHz(params);
         if (!stepHz) {
-            ESP_LOGW(TAG, "%.*s set rejected: P1 must be 1-%zu digits (%s)", static_cast<int>(prefix.size()),
+            ESP_LOGW(TAG, "%.*s set rejected: P1 must be %zu digits (%s)", static_cast<int>(prefix.size()),
                      prefix.data(), RIT_XIT_PARAM_WIDTH, cmd.originalMessage.c_str());
             return false;
         }
@@ -1064,7 +1069,7 @@ bool FrequencyVfoCommandHandler::handleRitXitStep(const RadioCommand &cmd, ISeri
         rm.updateRitOffset(newOffset);
 
         if (shouldSendToRadio(cmd)) {
-            sendToRadio(radioSerial, params.empty() ? buildCommand(prefix) : formatRitXitStepCommand(prefix, *stepHz));
+            sendToRadio(radioSerial, buildCommand(prefix, params));
         }
         return true;
     }
@@ -1499,7 +1504,7 @@ bool FrequencyVfoCommandHandler::isAwaitingRadioConfirmation(const RadioState &s
 
 std::optional<int> FrequencyVfoCommandHandler::parseRitXitStepHz(const std::string_view params)
 {
-    if (params.empty() || params.size() > RIT_XIT_PARAM_WIDTH) {
+    if (params.size() != RIT_XIT_PARAM_WIDTH) {
         return std::nullopt;
     }
     int stepHz = 0;
@@ -1512,20 +1517,6 @@ std::optional<int> FrequencyVfoCommandHandler::parseRitXitStepHz(const std::stri
     return stepHz;
 }
 
-std::string FrequencyVfoCommandHandler::formatRitXitStepCommand(const std::string_view prefix, const int stepHz)
-{
-    // RU/RD P1 is a 5-digit, zero-padded Hz field (spec param width 5)
-    std::string frame;
-    frame.reserve(prefix.size() + RIT_XIT_PARAM_WIDTH + 1);
-    frame.append(prefix);
-    int divisor = 10000;
-    for (size_t i = 0; i < RIT_XIT_PARAM_WIDTH; ++i) {
-        frame.push_back(static_cast<char>('0' + (stepHz / divisor) % 10));
-        divisor /= 10;
-    }
-    frame.push_back(';');
-    return frame;
-}
 
 int FrequencyVfoCommandHandler::parseVfoValue(const RadioCommand &cmd) const
 {

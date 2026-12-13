@@ -1,4 +1,5 @@
 #include "ReceiverProcessingCommandHandler.h"
+#include "CatSpec.h"
 #include "CwIfShift.h"
 #include "RadioManager.h"
 #include "esp_log.h"
@@ -490,11 +491,12 @@ bool ReceiverProcessingCommandHandler::handleGT(const RadioCommand &command, ISe
     }
 
     if (isSet(command)) {
-        const int val = getIntParam(command, 0, -1);
-        if (val < MIN_AGC_TIME_CONSTANT || val > MAX_AGC_TIME_CONSTANT) {
-            ESP_LOGW(TAG, "Invalid GT value: %d", val);
+        // The spec field is exactly two digits: GT3; is rejected, not padded to GT03;
+        if (!cat::spec::validate(command.originalMessage, cat::spec::FrameKind::Set)) {
+            ESP_LOGW(TAG, "GT set rejected by spec: %s", command.originalMessage.c_str());
             return false;
         }
+        const int val = getIntParam(command, 0, -1);
         radioManager.getState().agcTimeConstant = val;
         if (shouldSendToRadio(command)) {
             sendToRadio(radioSerial, formatResponse2D("GT", val));

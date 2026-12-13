@@ -215,6 +215,16 @@ static_assert(std::ranges::adjacent_find(COMMANDS, detail::sameKey) == COMMANDS.
 
 static_assert(validate("AG0128;", FrameKind::Set));
 static_assert(!validate("AG0256;", FrameKind::Set));
+static_assert(!validate("AG;", FrameKind::Read) && validate("AG0;", FrameKind::Read));
+static_assert(!validate("GT3;", FrameKind::Set) && validate("GT03;", FrameKind::Set) &&
+              !validate("GT21;", FrameKind::Set));
+static_assert(!validate("RU0010;", FrameKind::Set) && validate("RU00010;", FrameKind::Set));
+static_assert(!validate("LK1;", FrameKind::Set) && validate("LK10;", FrameKind::Set));
+static_assert(validate("SM00030;", FrameKind::Answer) && !validate("SM00031;", FrameKind::Answer) &&
+              !validate("SM0015;", FrameKind::Answer));
+static_assert(validate("UP;", FrameKind::Set) && validate("UP05;", FrameKind::Set));
+static_assert(validate("XI000101320002000;", FrameKind::Answer) && !validate("XI0001013200020;", FrameKind::Answer) &&
+              !validate("XI0001013200020000;", FrameKind::Answer));
 static_assert(validate("SQ0;", FrameKind::Read));
 static_assert(validate("MR0 05;", FrameKind::Read));
 static_assert(validate("CD1;", FrameKind::Read));
