@@ -301,53 +301,7 @@ void BaseCommandHandler::routeSetCommandToAIInterfaces(const RadioCommand &origi
                                                        const std::string_view response, ISerialChannel &usbSerial,
                                                        const RadioManager &radioManager)
 {
-    if (response.empty()) [[unlikely]] {
-        return;
-    }
-
-    const uint64_t currentTime = esp_timer_get_time();
-
-    // Don't echo back to the originating interface to avoid loops
-    // But do send to other AI-enabled interfaces to keep them in sync
-
-    // Check and route to USB CDC0 if AI mode is enabled and not the origin
-    if (originCommand.source != CommandSource::UsbCdc0 &&
-        ForwardingPolicy::shouldForwardToUsbCdc0(response, radioManager.getState(), currentTime)) {
-        ESP_LOGD(BaseCommandHandler::TAG, "Routing SET to USB0: %.*s", static_cast<int>(response.size()),
-                 response.data());
-        radioManager.sendToSource(CommandSource::UsbCdc0, response);
-    }
-
-    // Check and route to USB CDC1 if AI mode is enabled and not the origin
-    if (originCommand.source != CommandSource::UsbCdc1 &&
-        ForwardingPolicy::shouldForwardToUsbCdc1(response, radioManager.getState(), currentTime)) {
-        ESP_LOGD(BaseCommandHandler::TAG, "Routing SET to USB1: %.*s", static_cast<int>(response.size()),
-                 response.data());
-        radioManager.sendToSource(CommandSource::UsbCdc1, response);
-    }
-
-    // Check and route to TCP0 if AI mode is enabled and not the origin
-    if (originCommand.source != CommandSource::Tcp0 &&
-        ForwardingPolicy::shouldForwardToTcp0(response, radioManager.getState(), currentTime)) {
-        ESP_LOGD(BaseCommandHandler::TAG, "Routing SET to TCP0: %.*s", static_cast<int>(response.size()),
-                 response.data());
-        radioManager.sendToSource(CommandSource::Tcp0, response);
-    }
-
-    // Check and route to TCP1 if AI mode is enabled and not the origin
-    if (originCommand.source != CommandSource::Tcp1 &&
-        ForwardingPolicy::shouldForwardToTcp1(response, radioManager.getState(), currentTime)) {
-        ESP_LOGD(BaseCommandHandler::TAG, "Routing SET to TCP1: %.*s", static_cast<int>(response.size()),
-                 response.data());
-        radioManager.sendToSource(CommandSource::Tcp1, response);
-    }
-
-    // Always send to display for UI updates (unless display is the origin)
-    if (originCommand.source != CommandSource::Display) {
-        ESP_LOGD(BaseCommandHandler::TAG, "Routing SET to Display: %.*s", static_cast<int>(response.size()),
-                 response.data());
-        radioManager.sendToDisplay(response);
-    }
+    radioManager.routeToAIInterfaces(response, originCommand.source);
 }
 
 std::string BaseCommandHandler::buildCommand(const std::string_view prefix, const std::string_view params)

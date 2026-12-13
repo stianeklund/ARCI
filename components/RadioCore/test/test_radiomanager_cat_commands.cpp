@@ -1140,6 +1140,22 @@ void test_LK_lock_commands()
 
     TEST_ASSERT_FALSE(std::any_of(mockRadioSerial.sentMessages.begin(), mockRadioSerial.sentMessages.end(),
                                   [](const std::string &m) { return m.starts_with("LK"); }));
+
+    // A change from the panel is announced to an AI2 client; one from that client is not
+    // echoed back to it, and setting the current state announces nothing
+    auto &state = testRadioManager->getState();
+    const uint8_t savedAi = state.usbCdc0AiMode.load();
+    state.usbCdc0AiMode.store(2);
+    mockUsbSerial.sentMessages.clear();
+    testRadioManager->setPanelLock(true, radio::CommandSource::Panel);
+    TEST_ASSERT_EQUAL_UINT32(1, mockUsbSerial.sentMessages.size());
+    TEST_ASSERT_EQUAL_STRING("LK10;", mockUsbSerial.sentMessages.back().c_str());
+    testRadioManager->setPanelLock(true, radio::CommandSource::Panel);
+    TEST_ASSERT_EQUAL_UINT32(1, mockUsbSerial.sentMessages.size());
+    testRadioManager->getLocalCATHandler().parseMessage("LK00;");
+    TEST_ASSERT_FALSE(panelLock.load());
+    TEST_ASSERT_EQUAL_UINT32(1, mockUsbSerial.sentMessages.size());
+    state.usbCdc0AiMode.store(savedAi);
     tearDownTestRadioManager();
 }
 
