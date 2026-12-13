@@ -6,39 +6,23 @@ The `UsbCdc` class provides a static interface for managing the USB CDC (Communi
 
 ## Features
 
-- Initializes the USB CDC driver with custom descriptors.
-- Redirects ESP_LOG output to the USB CDC interface, freeing up UART0 for other uses.
-- Provides methods for writing data to the USB CDC interface.
-- Manages the DTR (Data Terminal Ready), RTS (Request To Send), and CTS (Clear To Send) control pins.
+- Initializes TinyUSB with two CDC-ACM instances that carry CAT traffic.
+- Queues outbound frames whole or not at all (`writeData`), with a TX ring and drain timer.
+- Wakes the reader (`CdcSerialHandler`) through the RX callback; frames are split by `CatFrameAssembler<256>`.
+- Mirrors the host's DTR to `PIN_USB_DTR`; a DTR edge discards stale TX.
 
 ## Class Members
 
 ### Public Methods
 
-- **`init()`**: Initializes the USB CDC driver.
-- **`enableUsbLogs()`**: Redirects `ESP_LOG` output to the USB CDC interface.
-- **`disableUsbLogs()`**: Redirects `ESP_LOG` output back to UART0.
-- **`writeData(const uint8_t* data, size_t length)`**: Writes a block of data to the USB CDC interface.
-- **`writeString(const char* str)`**: Writes a null-terminated string to the USB CDC interface.
-- **`initControlPins()`**: Initializes the DTR, RTS, and CTS GPIO pins.
-- **`setDTR(bool state)`**: Sets the DTR signal state.
-- **`setRTS(bool state)`**: Sets the RTS signal state.
-- **`getCTS()`**: Gets the CTS signal state.
-- **`getDTR()`**: Gets the current DTR state.
-- **`getRTS()`**: Gets the current RTS state.
-
-### Private Members
-
-- **`m_initialized`**: A static boolean that is true if the USB CDC driver has been initialized.
-- **`m_control_pins_initialized`**: A static boolean that is true if the control pins have been initialized.
-- **`m_dtr_state`**: The current state of the DTR signal.
-- **`m_rts_state`**: The current state of the RTS signal.
-- **`m_last_cdc_connected`**: The last known connection status of the CDC interface.
-- **`m_last_usb_mounted`**: The last known mount status of the USB device.
+- **`init()`**: Initializes the USB CDC driver, both CDC instances and the DTR pin.
+- **`writeData(const uint8_t* data, size_t length, uint8_t instance)`**: Queues a block of data whole, or returns `ESP_ERR_NO_MEM`.
+- **`setDTR(bool state)`**: Drives the DTR mirror pin.
+- **`isConnected(uint8_t instance)`**: USB mounted and host DTR asserted.
+- **`setRxCallback(RxCallback cb)`**: Registers the RX wake callback.
 
 ## Usage
 
-1.  **Initialize the USB CDC driver** by calling `UsbCdc::init()` at the beginning of your application.
-2.  **Enable USB logging** by calling `UsbCdc::enableUsbLogs()`.
-3.  **Write data** to the USB CDC interface using `UsbCdc::writeData()` or `UsbCdc::writeString()`.
-4.  **Manage control pins** using `UsbCdc::initControlPins()`, `UsbCdc::setDTR()`, `UsbCdc::setRTS()`, and `UsbCdc::getCTS()`.
+1.  **Initialize the USB CDC driver** by calling `UsbCdc::init()`.
+2.  **Register the RX callback** with `UsbCdc::setRxCallback()` and read frames through `CdcSerialHandler::getMessageView()`.
+3.  **Write frames** with `CdcSerialHandler::sendMessage()` (which calls `UsbCdc::writeData()`).

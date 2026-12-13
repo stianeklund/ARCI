@@ -2,6 +2,7 @@
 #include "test_hooks.h"
 #include "../include/SerialHandler.h"
 #include "../include/CatErrorScan.h"
+#include "CatFrameAssembler.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -10,6 +11,35 @@
 #include <cstring>
 
 static const char* TAG = "test_serial_handler_queue";
+
+namespace {
+// Small capacity so over-length cases stay readable: frames of up to 8 bytes,
+// ';' included.
+using SmallAssembler = CatFrameAssembler<8>;
+
+struct FrameLog {
+    std::vector<std::string> frames;
+    int overflows = 0;
+};
+
+void pushChunk(SmallAssembler& assembler, FrameLog& log, const char* chunk) {
+    for (const char* p = chunk; *p != '\0'; ++p) {
+        const CatFrameEvent event = assembler.push(static_cast<uint8_t>(*p),
+            [&log](std::string_view frame) { log.frames.emplace_back(frame); });
+        if (event == CatFrameEvent::Overflow) {
+            log.overflows++;
+        }
+    }
+}
+
+void assertFrames(const FrameLog& log, std::initializer_list<const char*> expected) {
+    TEST_ASSERT_EQUAL_size_t(expected.size(), log.frames.size());
+    size_t i = 0;
+    for (const char* frame : expected) {
+        TEST_ASSERT_EQUAL_STRING(frame, log.frames[i++].c_str());
+    }
+}
+} // namespace
 
 extern "C" {
 
@@ -307,7 +337,7 @@ void test_rx_loss_mid_frame_does_not_splice(void) {
     TEST_ASSERT_NOT_NULL(testHandler);
 
     feed("FA000140");
-    testHandler->resyncAfterRxLoss();
+    testHandler->markRxLoss();
     feed("71000;");
     TEST_ASSERT_FALSE(testHandler->hasMessage());
 
@@ -323,7 +353,7 @@ void test_rx_loss_tail_and_next_frame_in_one_chunk(void) {
     TEST_ASSERT_NOT_NULL(testHandler);
 
     feed("IF0001407");
-    testHandler->resyncAfterRxLoss();
+    testHandler->markRxLoss();
     feed("0000000;FB00007074000;");
 
     auto [status, message] = testHandler->getMessage();
@@ -339,7 +369,7 @@ void test_rx_loss_on_boundary_drops_first_post_gap_frame(void) {
     TEST_ASSERT_NOT_NULL(testHandler);
 
     feed("FA00014074000;");
-    testHandler->resyncAfterRxLoss();
+    testHandler->markRxLoss();
     feed("SM00007;FB00007074000;");
 
     auto [s1, m1] = testHandler->getMessage();
@@ -348,6 +378,182 @@ void test_rx_loss_on_boundary_drops_first_post_gap_frame(void) {
     auto [s2, m2] = testHandler->getMessage();
     TEST_ASSERT_EQUAL(ESP_OK, s2);
     TEST_ASSERT_EQUAL_STRING("FB00007074000;", m2.c_str());
+    TEST_ASSERT_FALSE(testHandler->hasMessage());
+}
+
+// ---- CatFrameAssembler: the one framing rule shared by UART, USB CDC and TCP ----
+
+// A frame split across chunks is emitted once, when its ';' arrives.
+void test_assembler_joins_split_frame(void) {
+    SmallAssembler assembler;
+    FrameLog log;
+    pushChunk(assembler, log, "FA0");
+    pushChunk(assembler, log, "01");
+    TEST_ASSERT_FALSE(assembler.atFrameStart());
+    pushChunk(assembler, log, "4;");
+    assertFrames(log, {"FA0014;"});
+    TEST_ASSERT_TRUE(assembler.atFrameStart());
+}
+
+// Several frames in one chunk come out in order; a bare ';' is a frame too
+// (the transport decides what to do with it).
+void test_assembler_splits_multiple_frames_per_chunk(void) {
+    SmallAssembler assembler;
+    FrameLog log;
+    pushChunk(assembler, log, "SM0;;E;?;TO;FA");
+    assertFrames(log, {"SM0;", ";", "E;", "?;", "TO;"});
+    pushChunk(assembler, log, "1;");
+    assertFrames(log, {"SM0;", ";", "E;", "?;", "TO;", "FA1;"});
+    TEST_ASSERT_EQUAL(0, log.overflows);
+}
+
+// feed() is push() over a chunk.
+void test_assembler_feed_emits_each_frame(void) {
+    SmallAssembler assembler;
+    std::vector<std::string> frames;
+    const char* chunk = "AI2;PS1;F";
+    assembler.feed(reinterpret_cast<const uint8_t*>(chunk), strlen(chunk),
+                   [&frames](std::string_view frame) { frames.emplace_back(frame); });
+    TEST_ASSERT_EQUAL_size_t(2, frames.size());
+    TEST_ASSERT_EQUAL_STRING("AI2;", frames[0].c_str());
+    TEST_ASSERT_EQUAL_STRING("PS1;", frames[1].c_str());
+}
+
+// Exactly N bytes (';' included) fits; N+1 is over-length and dropped whole,
+// and the stream is back on a boundary right after its ';'.
+void test_assembler_capacity_boundary(void) {
+    SmallAssembler assembler;
+    FrameLog log;
+    pushChunk(assembler, log, "FA12345;");      // 8 bytes: fits
+    pushChunk(assembler, log, "FA123456;");     // 9 bytes: ';' is the 9th byte
+    pushChunk(assembler, log, "PS1;");
+    assertFrames(log, {"FA12345;", "PS1;"});
+    TEST_ASSERT_EQUAL(1, log.overflows);
+}
+
+// An over-length frame is discarded through its ';', even when the rest of it
+// arrives in later chunks: its tail is never parsed as a fresh command.
+void test_assembler_overflow_discards_through_next_terminator(void) {
+    SmallAssembler assembler;
+    FrameLog log;
+    pushChunk(assembler, log, "FA0001407");     // 9 bytes, no ';'
+    TEST_ASSERT_EQUAL(1, log.overflows);
+    TEST_ASSERT_FALSE(assembler.atFrameStart());
+    pushChunk(assembler, log, "4000TX1;");      // tail of the broken frame
+    pushChunk(assembler, log, "FB1;");
+    assertFrames(log, {"FB1;"});
+    TEST_ASSERT_EQUAL(1, log.overflows);
+}
+
+// Input loss mid-frame: bytes either side of the gap never splice.
+void test_assembler_rx_loss_mid_frame(void) {
+    CatFrameAssembler<64> assembler;
+    std::vector<std::string> frames;
+    const auto sink = [&frames](std::string_view frame) { frames.emplace_back(frame); };
+    const char* before = "FA000140";
+    const char* after = "71000;FA00014074000;";
+    assembler.feed(reinterpret_cast<const uint8_t*>(before), strlen(before), sink);
+    assembler.markRxLoss();
+    assembler.feed(reinterpret_cast<const uint8_t*>(after), strlen(after), sink);
+    TEST_ASSERT_EQUAL_size_t(1, frames.size());
+    TEST_ASSERT_EQUAL_STRING("FA00014074000;", frames[0].c_str());
+}
+
+// Input loss on a frame boundary: the next byte's position is unknown, so the
+// first ';'-terminated run after the gap is dropped as well.
+void test_assembler_rx_loss_on_boundary(void) {
+    SmallAssembler assembler;
+    FrameLog log;
+    pushChunk(assembler, log, "FA1;");
+    assembler.markRxLoss();
+    TEST_ASSERT_FALSE(assembler.atFrameStart());
+    pushChunk(assembler, log, "SM0;FB2;");
+    assertFrames(log, {"FA1;", "FB2;"});
+    TEST_ASSERT_EQUAL(0, log.overflows);
+}
+
+// reset() forgets a partial frame and any discard in progress.
+void test_assembler_reset_forgets_partial_and_discard(void) {
+    SmallAssembler assembler;
+    FrameLog log;
+    pushChunk(assembler, log, "FA12");
+    assembler.reset();
+    pushChunk(assembler, log, "PS1;");
+    assembler.markRxLoss();
+    assembler.reset();
+    TEST_ASSERT_TRUE(assembler.atFrameStart());
+    pushChunk(assembler, log, "AI0;");
+    assertFrames(log, {"PS1;", "AI0;"});
+}
+
+// ---- SerialHandler framing on top of the assembler ----
+
+// A frame of exactly MAX_MESSAGE_LENGTH bytes is queued; one byte more is
+// discarded through its ';' and the next frame parses normally.
+void test_uart_frame_length_limit(void) {
+    TEST_ASSERT_NOT_NULL(testHandler);
+
+    const std::string maxFrame = "FA" + std::string(SerialHandler::MAX_MESSAGE_LENGTH - 3, '0') + ";";
+    const std::string overFrame = "FA" + std::string(SerialHandler::MAX_MESSAGE_LENGTH - 2, '0') + ";";
+    feed(maxFrame.c_str());
+    feed(overFrame.c_str());
+    feed("PS1;");
+
+    auto [s1, m1] = testHandler->getMessage();
+    TEST_ASSERT_EQUAL(ESP_OK, s1);
+    TEST_ASSERT_EQUAL_STRING(maxFrame.c_str(), m1.c_str());
+    auto [s2, m2] = testHandler->getMessage();
+    TEST_ASSERT_EQUAL(ESP_OK, s2);
+    TEST_ASSERT_EQUAL_STRING("PS1;", m2.c_str());
+    TEST_ASSERT_FALSE(testHandler->hasMessage());
+}
+
+// Control characters are dropped before framing, inside a frame too; a bare
+// ';' is not queued.
+void test_uart_strips_control_chars_and_bare_terminator(void) {
+    TEST_ASSERT_NOT_NULL(testHandler);
+
+    feed("FA1;\r\nF\rB2;;");
+
+    auto [s1, m1] = testHandler->getMessage();
+    TEST_ASSERT_EQUAL(ESP_OK, s1);
+    TEST_ASSERT_EQUAL_STRING("FA1;", m1.c_str());
+    auto [s2, m2] = testHandler->getMessage();
+    TEST_ASSERT_EQUAL(ESP_OK, s2);
+    TEST_ASSERT_EQUAL_STRING("FB2;", m2.c_str());
+    TEST_ASSERT_FALSE(testHandler->hasMessage());
+}
+
+// Bare error replies are queued as frames; a fragment with no command start is
+// dropped, and leading junk before a command or error reply is cut off.
+void test_uart_error_frames_and_fragments(void) {
+    TEST_ASSERT_NOT_NULL(testHandler);
+
+    feed("E;O;?;006;SM00007;12E;TO;");
+
+    const char* expected[] = {"E;", "O;", "?;", "SM00007;", "E;", "TO;"};
+    for (const char* frame : expected) {
+        auto [status, message] = testHandler->getMessage();
+        TEST_ASSERT_EQUAL(ESP_OK, status);
+        TEST_ASSERT_EQUAL_STRING(frame, message.c_str());
+    }
+    TEST_ASSERT_FALSE(testHandler->hasMessage());
+}
+
+// A gap reported between "T" and "O;" must not queue the tail as a frame.
+void test_uart_rx_loss_before_error_tail(void) {
+    TEST_ASSERT_NOT_NULL(testHandler);
+
+    feed("FA1;T");
+    testHandler->markRxLoss();
+    feed("O;PS1;");
+
+    auto [s1, m1] = testHandler->getMessage();
+    TEST_ASSERT_EQUAL(ESP_OK, s1);
+    TEST_ASSERT_EQUAL_STRING("FA1;", m1.c_str());
+    auto [s2, m2] = testHandler->getMessage();
+    TEST_ASSERT_EQUAL(ESP_OK, s2);
+    TEST_ASSERT_EQUAL_STRING("PS1;", m2.c_str());
     TEST_ASSERT_FALSE(testHandler->hasMessage());
 }
 
@@ -404,6 +610,18 @@ void run_serial_handler_queue_tests(void) {
     RUN_QUEUE_TEST(test_rx_loss_mid_frame_does_not_splice);
     RUN_QUEUE_TEST(test_rx_loss_tail_and_next_frame_in_one_chunk);
     RUN_QUEUE_TEST(test_rx_loss_on_boundary_drops_first_post_gap_frame);
+    RUN_TEST(test_assembler_joins_split_frame);
+    RUN_TEST(test_assembler_splits_multiple_frames_per_chunk);
+    RUN_TEST(test_assembler_feed_emits_each_frame);
+    RUN_TEST(test_assembler_capacity_boundary);
+    RUN_TEST(test_assembler_overflow_discards_through_next_terminator);
+    RUN_TEST(test_assembler_rx_loss_mid_frame);
+    RUN_TEST(test_assembler_rx_loss_on_boundary);
+    RUN_TEST(test_assembler_reset_forgets_partial_and_discard);
+    RUN_QUEUE_TEST(test_uart_frame_length_limit);
+    RUN_QUEUE_TEST(test_uart_strips_control_chars_and_bare_terminator);
+    RUN_QUEUE_TEST(test_uart_error_frames_and_fragments);
+    RUN_QUEUE_TEST(test_uart_rx_loss_before_error_tail);
     RUN_TEST(test_cat_error_scan_bare_error_frames);
     RUN_TEST(test_cat_error_scan_ignores_frames_ending_in_e_or_o);
     RUN_TEST(test_cat_error_scan_uses_previous_chunk_byte);

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ISerialChannel.h"
+#include "CatFrameAssembler.h"
 #include "esp_err.h"
 #include <string>
 #include <string_view>
@@ -33,12 +34,21 @@ protected:
     uint8_t getInstance() const { return m_instance; }
 
 private:
-    static constexpr size_t RX_ACCUM_SIZE = 512;
-    static constexpr size_t FRAME_BUFFER_SIZE = 256;
-    uint8_t m_rxAccum[RX_ACCUM_SIZE] = {};
-    size_t m_rxLen = 0; // bytes currently in accumulator
+    // Frames of up to MAX_FRAME_LENGTH bytes (';' and any leading control bytes
+    // included); longer frames are discarded through the next ';'.
+    static constexpr size_t MAX_FRAME_LENGTH = 256;
+    // Bytes per TinyUSB read. Unread input stays in the TinyUSB RX FIFO (USB
+    // flow control), so at most one chunk is read ahead of the frame returned.
+    static constexpr size_t RX_CHUNK_SIZE = 128;
+
     uint8_t m_instance;
-    mutable uint8_t m_frameBuffer[FRAME_BUFFER_SIZE] = {};
+    CatFrameAssembler<MAX_FRAME_LENGTH> m_assembler;
+    uint8_t m_rxChunk[RX_CHUNK_SIZE] = {};
+    size_t m_rxChunkLen = 0;  // bytes read into m_rxChunk
+    size_t m_rxChunkPos = 0;  // bytes of m_rxChunk already fed to m_assembler
+    // Frame returned by getMessageView() (leading control bytes trimmed);
+    // valid until the next call.
+    char m_frame[MAX_FRAME_LENGTH] = {};
     std::atomic<uint32_t> sendFailures_{0};
     // Frames dropped since the last successful send (sendMessage runs on
     // several tasks, hence atomic). Used only to log once per run of drops.
@@ -46,11 +56,4 @@ private:
 
     // Counts a dropped frame; logs the first drop of each run.
     void recordDrop(esp_err_t error, size_t length);
-
-    // Extracts the first complete ';'-terminated frame from m_rxAccum into
-    // m_frameBuffer and returns a sanitized view. Consumes the frame from the
-    // accumulator. An oversized frame (length > FRAME_BUFFER_SIZE) is DISCARDED
-    // (consumed, not emitted) so a truncated terminator-less frame is never
-    // injected. Returns an empty view when no complete usable frame is present.
-    std::string_view extractFrameFromAccum();
 };

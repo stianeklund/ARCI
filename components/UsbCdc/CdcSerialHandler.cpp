@@ -4,7 +4,6 @@
 #include "tinyusb_cdc_acm.h"
 #include "tusb.h"
 
-#include <algorithm>
 #include <cstring>
 #include <string_view>
 
@@ -18,34 +17,18 @@ const char* instanceTag(uint8_t instance) {
     return instance == 0 ? "CDC0" : "CDC1";
 }
 
-bool isTrimChar(unsigned char c) {
-    return c <= 0x1F && c != ';';
-}
-
-std::string_view sanitizeFrameBuffer(uint8_t* buffer, size_t length) {
-    if (buffer == nullptr || length == 0) {
-        return {};
-    }
-
+// Control bytes other than ';' (CR/LF a terminal sends after a frame, NULs)
+// that lead a frame are not part of the command.
+std::string_view trimLeadingControl(const std::string_view frame) {
     size_t start = 0;
-    while (start < length) {
-        const unsigned char c = buffer[start];
-        if (!isTrimChar(c)) {
+    while (start < frame.size()) {
+        const auto c = static_cast<unsigned char>(frame[start]);
+        if (c > 0x1F || c == ';') {
             break;
         }
         ++start;
     }
-
-    size_t end = length;
-    while (end > start && isTrimChar(buffer[end - 1])) {
-        --end;
-    }
-
-    if (start >= end) {
-        return {};
-    }
-
-    return std::string_view{reinterpret_cast<char*>(buffer + start), end - start};
+    return frame.substr(start);
 }
 
 } // namespace
@@ -79,7 +62,6 @@ esp_err_t CdcSerialHandler::sendMessage(const std::string_view message) {
         ESP_LOGI(TAG, "%s TX resumed after %lu dropped frame(s)", instanceTag(m_instance),
                  static_cast<unsigned long>(dropped));
     }
-    UsbCdc::notifyTxMirrored(m_instance, bytes, message.length());
     return ESP_OK;
 }
 
@@ -95,99 +77,43 @@ void CdcSerialHandler::recordDrop(const esp_err_t error, const size_t length) {
 }
 
 std::pair<esp_err_t, std::string> CdcSerialHandler::getMessage() {
-    uint8_t readBuffer[FRAME_BUFFER_SIZE];
-
-    size_t rx_len = 0;
-    const auto itf = toTinyUsbInterface(m_instance);
-    const esp_err_t err = tinyusb_cdcacm_read(itf, readBuffer, sizeof(readBuffer), &rx_len);
-    if (err != ESP_OK || rx_len == 0) {
-        ESP_LOGD(TAG, "%s no data (err=%s, rx_len=%zu)", instanceTag(m_instance), esp_err_to_name(err), rx_len);
-        return {ESP_FAIL, ""};
-    }
-
-    ESP_LOGD(TAG, "%s read %zu bytes", instanceTag(m_instance), rx_len);
-
-    std::string message(reinterpret_cast<char*>(readBuffer), rx_len);
-    ESP_LOGD(TAG, "%s RX (%zu bytes): %.*s", instanceTag(m_instance), rx_len,
-             static_cast<int>(message.length()), message.data());
-
-    return {ESP_OK, message};
-}
-
-std::string_view CdcSerialHandler::extractFrameFromAccum() {
-    for (size_t i = 0; i < m_rxLen; ++i) {
-        if (m_rxAccum[i] != ';') continue;
-        const size_t frameLen = i + 1;
-
-        if (frameLen > FRAME_BUFFER_SIZE) {
-            // Oversized frame: discard rather than truncate-and-emit a frame with
-            // no terminator (CAT frames are <=64 bytes; this is line noise/desync).
-            ESP_LOGW(TAG, "%s RX oversized frame (%zu B): discarded", instanceTag(m_instance), frameLen);
-            const size_t remain = m_rxLen - frameLen;
-            memmove(m_rxAccum, m_rxAccum + frameLen, remain);
-            m_rxLen = remain;
-            i = static_cast<size_t>(-1); // restart scan from the new head
-            continue;
-        }
-
-        memcpy(m_frameBuffer, m_rxAccum, frameLen);
-        const size_t remain = m_rxLen - frameLen;
-        memmove(m_rxAccum, m_rxAccum + frameLen, remain);
-        m_rxLen = remain;
-
-        const std::string_view frameView = sanitizeFrameBuffer(m_frameBuffer, frameLen);
-        if (frameView.empty()) {
-            i = static_cast<size_t>(-1); // sanitized to nothing; keep scanning
-            continue;
-        }
-        return frameView;
-    }
-    return std::string_view{};
+    // Same framing as getMessageView(); a raw read here would steal bytes from
+    // a frame the assembler is building.
+    const auto [err, frame] = getMessageView();
+    return {err, std::string(frame)};
 }
 
 std::pair<esp_err_t, std::string_view> CdcSerialHandler::getMessageView() {
-    // 1) accumulator may already hold a complete frame
-    if (std::string_view f = extractFrameFromAccum(); !f.empty()) {
-        return {ESP_OK, f};
-    }
-
-    // 2) read new bytes, append to accumulator, extract after each read
-    while (true) {
-        uint8_t tmp[FRAME_BUFFER_SIZE / 2];
-        size_t rx_len = 0;
-        const auto itf = toTinyUsbInterface(m_instance);
-        const esp_err_t err = tinyusb_cdcacm_read(itf, tmp, sizeof(tmp), &rx_len);
-        if (err != ESP_OK || rx_len == 0) {
-            break; // nothing more available now
-        }
-        const size_t space = (RX_ACCUM_SIZE > m_rxLen) ? (RX_ACCUM_SIZE - m_rxLen) : 0;
-        const size_t to_copy = rx_len > space ? space : rx_len;
-        if (to_copy > 0) {
-            memcpy(m_rxAccum + m_rxLen, tmp, to_copy);
-            m_rxLen += to_copy;
-        }
-        // If overflow, drop oldest data to keep most recent (unlikely with CAT)
-        if (to_copy < rx_len) {
-            const size_t overflow = rx_len - to_copy;
-            if (overflow < RX_ACCUM_SIZE) {
-                const size_t keep = RX_ACCUM_SIZE - overflow;
-                memmove(m_rxAccum, m_rxAccum + overflow, keep);
-                memcpy(m_rxAccum + keep, tmp + to_copy, overflow);
-                m_rxLen = RX_ACCUM_SIZE;
-            } else {
-                // Unreachable: rx_len <= sizeof(tmp) which is always < RX_ACCUM_SIZE
-                m_rxLen = RX_ACCUM_SIZE;
+    // Feed buffered bytes until one frame completes, reading the next chunk
+    // from TinyUSB only when the current one is used up. Bytes after the
+    // returned frame stay in m_rxChunk (or the TinyUSB FIFO) for the next call.
+    const auto itf = toTinyUsbInterface(m_instance);
+    for (;;) {
+        while (m_rxChunkPos < m_rxChunkLen) {
+            std::string_view frame;
+            const CatFrameEvent event =
+                m_assembler.push(m_rxChunk[m_rxChunkPos++], [this, &frame](const std::string_view complete) {
+                    const std::string_view command = trimLeadingControl(complete);
+                    memcpy(m_frame, command.data(), command.size());
+                    frame = std::string_view(m_frame, command.size());
+                });
+            if (event == CatFrameEvent::Overflow) {
+                ESP_LOGW(TAG, "%s RX frame exceeds %zu bytes: discarded through next ';'",
+                         instanceTag(m_instance), MAX_FRAME_LENGTH);
+            } else if (event == CatFrameEvent::Frame) {
+                return {ESP_OK, frame};
             }
-            ESP_LOGW(TAG, "%s RX accumulator overflow: dropped %zu bytes", instanceTag(m_instance), overflow);
         }
 
-        if (std::string_view f = extractFrameFromAccum(); !f.empty()) {
-            return {ESP_OK, f};
+        m_rxChunkLen = 0;
+        m_rxChunkPos = 0;
+        size_t rx_len = 0;
+        const esp_err_t err = tinyusb_cdcacm_read(itf, m_rxChunk, sizeof(m_rxChunk), &rx_len);
+        if (err != ESP_OK || rx_len == 0) {
+            return {ESP_FAIL, std::string_view{}};  // no full frame yet
         }
+        m_rxChunkLen = rx_len;
     }
-
-    // No full frame yet
-    return {ESP_FAIL, std::string_view{}};
 }
 
 bool CdcSerialHandler::hasMessage() const {

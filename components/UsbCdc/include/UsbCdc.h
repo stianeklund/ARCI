@@ -8,11 +8,11 @@
 #include <cstdint>
 
 /**
- * @brief USB CDC handler for debug output redirection
- * 
- * This class initializes and manages the USB CDC interface for debug logging,
- * redirecting logs from ESP_LOG to USB CDC instead of UART0, which allows
- * UART0 to be used exclusively for application communication.
+ * @brief Dual USB CDC-ACM ports carrying CAT traffic (TinyUSB).
+ *
+ * Static interface: init() installs the driver and both CDC instances,
+ * writeData() queues outbound frames, and the RX callback wakes the reader
+ * (CdcSerialHandler). The host's DTR is mirrored to PIN_USB_DTR.
  */
 class UsbCdc {
 public:
@@ -22,20 +22,6 @@ public:
      * @return ESP_OK on success, otherwise an error code
      */
     static esp_err_t init();
-    
-    /**
-     * @brief Redirect logs to USB CDC
-     * 
-     * @return ESP_OK on success, otherwise an error code
-     */
-    static esp_err_t enableUsbLogs();
-    
-    /**
-     * @brief Redirect logs back to UART
-     * 
-     * @return ESP_OK on success, otherwise an error code
-     */
-    static esp_err_t disableUsbLogs();
     
     /**
      * @brief Write data to USB CDC interface
@@ -53,69 +39,13 @@ public:
     static esp_err_t writeData(const uint8_t* data, size_t length, uint8_t instance = 0);
     
     /**
-     * @brief Write string to USB CDC interface
-     * 
-     * @param str String to write
-     * @param instance CDC instance (0 or 1, default 0)
-     * @return ESP_OK on success, otherwise an error code
-     */
-    static esp_err_t writeString(const char* str, uint8_t instance = 0);
-
-    /**
-     * @brief Initialize DTR, RTS, CTS GPIO pins
-     * 
-     * @return ESP_OK on success, otherwise an error code
-     */
-    static esp_err_t initControlPins();
-    
-    /**
-     * @brief Set DTR (Data Terminal Ready) signal state
-     * 
+     * @brief Drive the DTR mirror pin
+     *
      * @param state true to assert DTR, false to deassert
      * @return ESP_OK on success, otherwise an error code
      */
     static esp_err_t setDTR(bool state);
-    
-    /**
-     * @brief Set RTS (Request To Send) signal state
-     * 
-     * @param state true to assert RTS, false to deassert
-     * @return ESP_OK on success, otherwise an error code
-     */
-    static esp_err_t setRTS(bool state);
-    
-    /**
-     * @brief Get CTS (Clear To Send) signal state
-     * 
-     * @return true if CTS is asserted, false otherwise
-     */
-    static bool getCTS();
-    
-    /**
-     * @brief Get current DTR state
-     * 
-     * @return true if DTR is asserted, false otherwise
-     */
-    static bool getDTR();
-    
-    /**
-     * @brief Get current RTS state
-     * 
-     * @return true if RTS is asserted, false otherwise
-     */
-    static bool getRTS();
 
-    /**
-     * @brief Control whether CDC writes require DTR (host-open) state
-     *
-     * Many CAT apps for TS-590SG do not assert DTR. When disabled, data will be
-     * accepted and buffered even if DTR is not asserted, and sent as the USB
-     * stack allows. When a host app opens or closes the port (DTR edge),
-     * anything still buffered is discarded so no app receives stale frames.
-     */
-    static void setRequireDtr(bool require) { m_require_dtr = require; }
-    static bool getRequireDtr() { return m_require_dtr; }
-    
     /**
      * @brief Check if USB CDC is connected and ready
      * 
@@ -130,12 +60,6 @@ public:
     static void setRxCallback(RxCallback cb);
     // Called by TinyUSB RX callback to notify upper layers
     static void notifyRxAvailable(uint8_t instance);
-
-    // Optional TX mirror callback invoked whenever data is written to CDC.
-    // Allows observers (e.g., TCP bridge) to mirror outbound frames.
-    using TxCallback = void (*)(uint8_t instance, const uint8_t* data, size_t length);
-    static TxCallback setTxCallback(TxCallback cb);
-    static void notifyTxMirrored(uint8_t instance, const uint8_t* data, size_t length);
 
     // TinyUSB-task hooks. A DTR edge (host app opened or closed the port)
     // discards buffered TX; a mount/unmount forgets the host's DTR state.
@@ -190,14 +114,17 @@ private:
     // updates the backoff interval based on progress, and re-arms if residue
     // remains.
     static void txDrainTimerCallback(void* arg);
+    // Configures the DTR mirror GPIO pin (called by init()).
+    static esp_err_t initControlPins();
     static bool m_initialized;
     static bool m_control_pins_initialized;
-    static bool m_dtr_state;
-    static bool m_rts_state;
     // Host DTR as last reported per instance, for edge detection. Read and
     // written only on the TinyUSB task.
     static bool m_host_dtr[2];
     static RxCallback m_rx_callback;
-    static TxCallback m_tx_callback;
-    static bool m_require_dtr;  // if false, don't drop writes when DTR is not asserted
+    // Whether CDC writes require DTR (host-open) state. Many TS-590SG CAT apps
+    // never assert DTR, so writes are accepted and buffered without it and sent
+    // as the USB stack allows. When a host app opens or closes the port (DTR
+    // edge), anything still buffered is discarded so no app gets stale frames.
+    static constexpr bool kRequireDtr = false;
 };

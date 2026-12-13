@@ -39,11 +39,11 @@ The `SerialHandler` class provides an interface for managing UART (Universal Asy
 
 - **uartEventTask(void* pvParameters)**: The task function that handles UART events such as data reception, buffer overflow, etc.
   - This function continuously monitors the UART queue for events and processes them accordingly.
-  - On `UART_FIFO_OVF` / `UART_BUFFER_FULL` it flushes the driver and calls `resyncAfterRxLoss()`.
+  - On `UART_FIFO_OVF` / `UART_BUFFER_FULL` it flushes the driver and calls `markRxLoss()`.
 
-- **resyncAfterRxLoss()**: Drops the partial frame and discards input through the next `;`, so bytes from before a driver-side RX loss never splice onto bytes from after it.
+- **markRxLoss()**: Drops the partial frame and discards input through the next `;`, so bytes from before a driver-side RX loss never splice onto bytes from after it.
 
-- **processReceivedData(const uint8_t* data, size_t len)**: Processes incoming data bytes by appending them to an internal buffer and checking for message termination.
+- **processReceivedData(const uint8_t* data, size_t len)**: Filters incoming bytes and feeds them to a `CatFrameAssembler<64>`; each complete frame is queued. A frame longer than 64 bytes is discarded through the next `;`.
   - `const uint8_t* data`: The received data bytes.
   - `size_t len`: The number of bytes received.
 

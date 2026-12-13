@@ -155,7 +155,8 @@ ESP_LOGI(TAG, "Total TX: %llu bytes", tcpCatBridge->getBytesSent());
 
 - CAT commands are semicolon-delimited (`;`)
 - Control characters (0x00-0x1F except `;`) are stripped
-- Buffer overflow handled by dropping oldest data
+- Frames are assembled by `CatFrameAssembler<128>`: a frame longer than 128
+  bytes is discarded through the next `;`, never truncated or spliced
 
 ### Single Client Policy
 

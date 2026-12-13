@@ -11,18 +11,6 @@ MockSerialHandler::~MockSerialHandler() {
     setOnFrameCallback(nullptr);
 }
 
-esp_err_t MockSerialHandler::setupUart(int baud_rate) {
-    return ESP_OK;
-}
-
-esp_err_t MockSerialHandler::setupUart(int baud_rate, int tx_pin, int rx_pin) {
-    return ESP_OK;
-}
-
-esp_err_t MockSerialHandler::setupUart(int baud_rate, int tx_pin, int rx_pin, int rts_pin, int cts_pin) {
-    return ESP_OK;
-}
-
 bool MockSerialHandler::hasMessage() const {
     return m_nextMessageIndex < m_receivedMessages.size();
 }
