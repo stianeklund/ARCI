@@ -38,8 +38,6 @@ namespace radio {
         }
 
         using RadioManager::sendBackgroundRadioCommand;
-        using RadioManager::TRANSVERTER_SYNC_EX_MENUS;
-        using RadioManager::isTransverterSyncExMenu;
 
         MockSerialHandler &m_mockRadioSerial;
         MockSerialHandler &m_mockUsbSerial;
@@ -2890,13 +2888,14 @@ namespace {
 
     // --- Transverter menus are queried once per power-on ---
     void test_transverter_sync_menus_skipped_in_ex_sweep() {
-        for (const uint8_t menu : TestRadioManager::TRANSVERTER_SYNC_EX_MENUS) {
-            TEST_ASSERT_TRUE(TestRadioManager::isTransverterSyncExMenu(menu));
+        using radio::PowerSession;
+        for (const uint8_t menu : PowerSession::TRANSVERTER_SYNC_EX_MENUS) {
+            TEST_ASSERT_TRUE(PowerSession::isTransverterSyncExMenu(menu));
         }
-        TEST_ASSERT_FALSE(TestRadioManager::isTransverterSyncExMenu(0));
-        TEST_ASSERT_FALSE(TestRadioManager::isTransverterSyncExMenu(55));
-        TEST_ASSERT_FALSE(TestRadioManager::isTransverterSyncExMenu(57));
-        TEST_ASSERT_FALSE(TestRadioManager::isTransverterSyncExMenu(99));
+        TEST_ASSERT_FALSE(PowerSession::isTransverterSyncExMenu(0));
+        TEST_ASSERT_FALSE(PowerSession::isTransverterSyncExMenu(55));
+        TEST_ASSERT_FALSE(PowerSession::isTransverterSyncExMenu(57));
+        TEST_ASSERT_FALSE(PowerSession::isTransverterSyncExMenu(99));
     }
 
     // Test runner function

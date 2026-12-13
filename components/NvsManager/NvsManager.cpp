@@ -53,26 +53,50 @@ void NvsManager::setupPowerStateCallback() {
 void NvsManager::saveWorkerTask(void* arg) {
     auto* self = static_cast<NvsManager*>(arg);
     while (true) {
-        // Block until a power-off event requests a persistent save. Performing the
-        // flash commits here (not in the dispatch-context callback) keeps them off
-        // dispatchMutex_. Wakes promptly on notification (well within ~1 s).
-        ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+        // Block until dispatch context requests a save. Performing the flash commits
+        // here keeps them off dispatchMutex_ and radio_task. All bits clear on exit, so
+        // a request made while the saves below run wakes the worker again.
+        uint32_t pending = 0;
+        xTaskNotifyWait(0, UINT32_MAX, &pending, portMAX_DELAY);
 
-        ESP_LOGI(TAG, "Deferred save: writing radio state + EX menu to NVS");
-        esp_err_t ret = self->saveRadioState();
-        if (ret == ESP_OK) {
-            ESP_LOGI(TAG, "Radio state saved successfully (deferred power-off)");
-        } else {
-            ESP_LOGE(TAG, "Deferred radio state save failed: %s", esp_err_to_name(ret));
+        if ((pending & SAVE_POWER_OFF) != 0) {
+            ESP_LOGI(TAG, "Deferred save: writing radio state + EX menu to NVS");
+            esp_err_t ret = self->saveRadioState();
+            if (ret == ESP_OK) {
+                ESP_LOGI(TAG, "Radio state saved successfully (deferred power-off)");
+            } else {
+                ESP_LOGE(TAG, "Deferred radio state save failed: %s", esp_err_to_name(ret));
+            }
+
+            ret = self->saveExtendedMenu();
+            if (ret == ESP_OK) {
+                ESP_LOGI(TAG, "EX menu saved (deferred power-off)");
+            } else {
+                ESP_LOGW(TAG, "Deferred EX menu save failed: %s", esp_err_to_name(ret));
+            }
         }
 
-        ret = self->saveExtendedMenu();
-        if (ret == ESP_OK) {
-            ESP_LOGI(TAG, "EX menu saved (deferred power-off)");
-        } else {
-            ESP_LOGW(TAG, "Deferred EX menu save failed: %s", esp_err_to_name(ret));
+        if ((pending & SAVE_TUNER_BANDS) != 0) {
+            // Read at save time: the latest masks win over the requests that woke us.
+            const auto& state = self->m_radioManager.getState();
+            const esp_err_t ret = self->saveTunerBandSettings(
+                state.tunerConfiguredBands.load(std::memory_order_relaxed),
+                state.tunerEnabledBands.load(std::memory_order_relaxed));
+            if (ret == ESP_OK) {
+                ESP_LOGD(TAG, "ATU band settings saved (deferred)");
+            } else {
+                ESP_LOGW(TAG, "Deferred ATU band settings save failed: %s", esp_err_to_name(ret));
+            }
         }
     }
+}
+
+void NvsManager::requestTunerBandSave() {
+    if (m_saveTaskHandle == nullptr) {
+        ESP_LOGW(TAG, "Save worker unavailable - ATU band settings kept in RAM until the next power-off save");
+        return;
+    }
+    xTaskNotify(m_saveTaskHandle, SAVE_TUNER_BANDS, eSetBits);
 }
 
 esp_err_t NvsManager::loadAndSyncOnStartup() {
@@ -120,7 +144,7 @@ void NvsManager::onPowerStateChange(bool powerOn, bool oldState) {
         // stall every other interface for the duration of the flash-cache-blocking commit.
         if (s_instance->m_saveTaskHandle != nullptr) {
             ESP_LOGD(s_instance->TAG, "Power turning OFF - signaling deferred NVS save");
-            xTaskNotifyGive(s_instance->m_saveTaskHandle);
+            xTaskNotify(s_instance->m_saveTaskHandle, SAVE_POWER_OFF, eSetBits);
         } else {
             // Worker unavailable (creation failed): fall back to inline save.
             ESP_LOGW(s_instance->TAG, "Save worker unavailable - saving radio state inline");

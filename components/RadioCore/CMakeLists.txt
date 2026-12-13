@@ -6,6 +6,10 @@ idf_component_register(
         "ForwardingPolicy.cpp"
         "PacedRadioChannel.cpp"
         "RadioTxScheduler.cpp"
+        "PowerSession.cpp"
+        "TxSafetyMonitor.cpp"
+        "QueryOriginRouter.cpp"
+        "BandTunerPolicy.cpp"
     INCLUDE_DIRS 
         "include"
     REQUIRES

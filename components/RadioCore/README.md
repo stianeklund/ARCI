@@ -8,6 +8,10 @@ RadioCore contains the core radio control logic:
 
 - **RadioManager** - Central coordinator for state, command dispatch, and serial I/O
 - **RadioTxScheduler** - The only writer of the radio UART (owned by RadioManager)
+- **PowerSession** - Boot sync after power-on, transverter menu sync, paced power-off
+- **BandTunerPolicy** - Current band and the per-band ATU IN/THRU policy
+- **TxSafetyMonitor** - TX timeout recovery, stuck-tuning backstop, IF polling while transmitting
+- **QueryOriginRouter** - Routes a radio answer to the interface that sent the query
 - **CATHandler** - Parses CAT frames and routes to CommandDispatcher
 - **CommandDispatcher** - Routes commands to appropriate handlers based on prefix
 - **ForwardingPolicy** - Determines which responses to forward to which interfaces
@@ -52,6 +56,38 @@ UART while it still holds wire. Every direct write takes wire with enqueue relea
 attributes the radio's `?;`/`E;`/`O;` to that frame and routes the reply to the CAT
 client that requested its prefix (pending-request ring), so a query answered from the
 cache cannot take the blame.
+
+## RadioManager collaborators
+
+`RadioManager` owns each collaborator by value and keeps its public methods as
+one-line forwarders, so handlers and other components still take `RadioManager&`.
+Pure decision logic is in small lock-free classes that unit tests call directly.
+
+- **PowerSession.** `requestBootSync()` starts the `boot_seq` task while powered on;
+  `BootSyncGate` keeps it to one task and turns a request during a sync into one more
+  run. The sync runs the transverter menu sync and the ATU apply first, then queries
+  core state, common menus and all EX menus through `sendBackground`, then saves the EX
+  menu to NVS. `sendPowerOffAsync()` sends PS0; three times, 50 ms apart, from a
+  one-shot task (inline when the task cannot be created).
+  **R14.** A local PS1 sets `powerOn` before the radio is up, so the radio's PS1 answer
+  is no state change. `LocalPowerOnLatch` remembers a local PS1 that turned the
+  interface on; the radio's next PS1 answer runs the boot sync, as for a power-on first
+  noticed from the radio. A local PS0 clears the latch; a PS1 to an interface that is
+  already on does not arm it.
+- **BandTunerPolicy.** Band from VFO A (`bandFromFrequency`, constexpr). The ATU policy
+  is two masks in `RadioState`; `applyCurrentBandTunerSetting()` sends `AC010;`/`AC000;`
+  on a receive-band change and at boot sync (not while powered off).
+  **R5.** An AC set or answer that changes the policy runs on the dispatch path (often
+  radio_task). It only calls `NvsManager::requestTunerBandSave()` (a notification bit);
+  the `nvs_save` worker reads the latest masks and commits. Requests made before the
+  worker runs fold into one commit.
+- **TxSafetyMonitor.** `tx_timeout` (1 s): force-releases a timed-out TX and sends RX
+  through the panel handler, with a direct urgent RX as fallback; clears a stale
+  `isTuning`; polls `IF;` every 500 ms while transmitting. Optional `keepalive`
+  (`CONFIG_RADIOCORE_MANUAL_KEEPALIVE`): PS1; every 5 s while on and not transmitting.
+- **QueryOriginRouter.** One slot per 2-char prefix with the source, exact prefix
+  and a pending count; a burst of same-prefix queries from one source gets one answer
+  each. RadioManager sends the matched answer (`routeMatchedAnswerWithSource`).
 
 ## Key Features
 

@@ -126,7 +126,8 @@ namespace radio
     } // namespace
 
     RadioManager::RadioManager(ISerialChannel &radioSerial, ISerialChannel &usbSerial) :
-        usbSerial_(usbSerial), pacedRadioSerial_(*this, radioSerial), radioTx_(radioSerial, state_)
+        usbSerial_(usbSerial), pacedRadioSerial_(*this, radioSerial), radioTx_(radioSerial, state_),
+        bandTuner_(state_, radioTx_), powerSession_(state_, radioTx_, bandTuner_), txSafety_(*this, radioTx_)
     {
         commandDispatcher_ = std::make_unique<CommandDispatcher>();
 
@@ -165,53 +166,17 @@ namespace radio
 
     esp_err_t RadioManager::startTasks()
     {
-        // Initialize TX timeout monitoring task
-        // ESP-IDF's xTaskCreate takes the stack depth in bytes (not StackType_t words).
-        constexpr uint32_t TX_TIMEOUT_STACK_BYTES = 4096;
-        ESP_LOGD(RadioManager::TAG, "Starting TX timeout monitoring task (stack=%lu bytes)",
-                 static_cast<unsigned long>(TX_TIMEOUT_STACK_BYTES));
-
-        BaseType_t result = xTaskCreate(txTimeoutTask, "tx_timeout", TX_TIMEOUT_STACK_BYTES, this, 5, &txTimeoutTaskHandle_);
-        if (result != pdPASS)
+        // TX timeout monitor and the optional manual keepalive.
+        if (txSafety_.start() != ESP_OK)
         {
-            ESP_LOGE(RadioManager::TAG, "Failed to create TX timeout task");
             return ESP_FAIL;
         }
-
-        // Initialize manual keepalive task if enabled
-#ifdef CONFIG_RADIOCORE_MANUAL_KEEPALIVE
-        ESP_LOGI(RadioManager::TAG, "Starting manual keepalive task (interval: %dms)",
-                 CONFIG_RADIOCORE_MANUAL_KEEPALIVE_TIME);
-        result = xTaskCreate(keepaliveTask, "keepalive", 4096, this, 4, &keepaliveTaskHandle_);
-        if (result != pdPASS)
-        {
-            ESP_LOGE(RadioManager::TAG, "Failed to create keepalive task");
-            // Clean up TX timeout task before returning
-            if (txTimeoutTaskHandle_ != nullptr)
-            {
-                vTaskDelete(txTimeoutTaskHandle_);
-                txTimeoutTaskHandle_ = nullptr;
-            }
-            return ESP_FAIL;
-        }
-#endif
 
         // Radio-TX drainer: paces sends to the radio off every lock (unit-test builds
         // write inline instead, see RadioTxScheduler::start).
         if (radioTx_.start() != ESP_OK)
         {
-#ifdef CONFIG_RADIOCORE_MANUAL_KEEPALIVE
-            if (keepaliveTaskHandle_ != nullptr)
-            {
-                vTaskDelete(keepaliveTaskHandle_);
-                keepaliveTaskHandle_ = nullptr;
-            }
-#endif
-            if (txTimeoutTaskHandle_ != nullptr)
-            {
-                vTaskDelete(txTimeoutTaskHandle_);
-                txTimeoutTaskHandle_ = nullptr;
-            }
+            txSafety_.stop();
             return ESP_FAIL;
         }
 
@@ -221,20 +186,9 @@ namespace radio
 
     RadioManager::~RadioManager()
     {
-        if (txTimeoutTaskHandle_ != nullptr)
-        {
-            ESP_LOGI(RadioManager::TAG, "Terminating TX timeout monitoring task");
-            vTaskDelete(txTimeoutTaskHandle_);
-            txTimeoutTaskHandle_ = nullptr;
-        }
-#ifdef CONFIG_RADIOCORE_MANUAL_KEEPALIVE
-        if (keepaliveTaskHandle_ != nullptr)
-        {
-            ESP_LOGI(RadioManager::TAG, "Terminating manual keepalive task");
-            vTaskDelete(keepaliveTaskHandle_);
-            keepaliveTaskHandle_ = nullptr;
-        }
-#endif
+        // Before any member is destroyed: tx_timeout dispatches through the handlers,
+        // which are destroyed before txSafety_.
+        txSafety_.stop();
     }
 
     void RadioManager::setDisplaySerial(ISerialChannel *display)
@@ -976,369 +930,6 @@ namespace radio
 
     uint64_t RadioManager::getCurrentTimestamp() { return esp_timer_get_time(); }
 
-    // Business logic methods moved from Cat facade
-
-    void RadioManager::bootSequenceTask(void *pvParameters)
-    {
-        auto *self = static_cast<RadioManager *>(pvParameters);
-        do
-        {
-            self->bootSyncGate_.beginRun();
-            runBootSync(self);
-        } while (self->bootSyncGate_.finishRun());
-        vTaskDelete(nullptr); // Self-delete when done
-    }
-
-    void RadioManager::runBootSync(RadioManager *self)
-    {
-        // Pacing: the radio-TX drainer is the rate limiter. It spaces wire writes by
-        // RadioTxScheduler::MIN_GAP_US so the TS-590SG never sees commands faster than it
-        // can process them (otherwise it answers ?;). This task enqueues ~137 commands, far
-        // more than RadioTxScheduler::QUEUE_DEPTH, so every send goes through
-        // sendBackgroundRadioCommand: it waits for queue headroom and always leaves
-        // RadioTxScheduler::INTERACTIVE_RESERVE slots free, so the burst follows the drain rate
-        // instead of filling the queue, and CAT client / panel traffic is not dropped
-        // while the sync is in flight.
-        //
-        // Returns false once the interface has powered off mid-sequence. A drop while
-        // still powered (validation, or a queue filled by a racing producer) does not
-        // abort the sequence.
-        const auto sendWhilePowered = [self](const std::string_view command) {
-            return self->sendBackgroundRadioCommand(command) || self->state_.powerOn.load();
-        };
-        bool poweredOn = true;
-
-        const uint64_t bootStartUs = esp_timer_get_time();
-        ESP_LOGI(TAG, "Boot sync started (%zu core + %zu common + %zu EX queries)", BOOT_SEQUENCE_SIZE,
-                 BOOT_PHASE2_CMD_COUNT, EX_MENU_COUNT);
-
-        // Transverter state first: TX/RX frequency handling depends on it, so it must be
-        // known before the bulk queries below. Its EX menus are skipped in phase 2 when
-        // this sync ran, so each is queried once per power-on.
-        const bool transverterSynced = self->syncTransverterMenuSettings();
-
-        // Apply the saved per-band ATU policy now that the radio is on (it is skipped
-        // while powered off, so the policy reaches the radio on every power-on).
-        self->applyCurrentBandTunerSetting();
-
-        // Phase 1: core state queries
-        for (size_t i = 0; poweredOn && i < BOOT_SEQUENCE_SIZE; i++)
-        {
-            if (*bootSequence_[i] == '\0')
-                break;
-            poweredOn = sendWhilePowered(bootSequence_[i]);
-        }
-
-        // Phase 2: common programmer commands + all 100 EX menu queries
-        for (size_t i = 0; poweredOn && i < BOOT_PHASE2_CMD_COUNT; i++)
-        {
-            poweredOn = sendWhilePowered(bootPhase2Commands_[i]);
-        }
-
-        char exCmd[12]; // "EXnnn0000;" + null
-        for (size_t i = 0; poweredOn && i < EX_MENU_COUNT; i++)
-        {
-            if (transverterSynced && isTransverterSyncExMenu(i))
-                continue; // Already queried by syncTransverterMenuSettings above
-            snprintf(exCmd, sizeof(exCmd), "EX%03u0000;", static_cast<unsigned>(i));
-            poweredOn = sendWhilePowered(exCmd);
-        }
-
-        if (poweredOn)
-        {
-            // Wait for final responses to be processed before saving
-            vTaskDelay(pdMS_TO_TICKS(500));
-
-            // Save verified EX menu state to NVS
-            esp_err_t saveErr = ESP_ERR_INVALID_STATE; // no NvsManager wired
-            if (self->nvsManager_)
-            {
-                auto *nvs = static_cast<NvsManager *>(self->nvsManager_);
-                saveErr = nvs->saveExtendedMenu();
-            }
-
-            const auto elapsedMs = static_cast<unsigned long long>((esp_timer_get_time() - bootStartUs) / 1000);
-            if (saveErr == ESP_OK)
-            {
-                ESP_LOGI(TAG, "Boot sync done in %llu ms; EX menu saved", elapsedMs);
-            }
-            else
-            {
-                ESP_LOGW(TAG, "Boot sync done in %llu ms; EX menu not saved: %s", elapsedMs,
-                         esp_err_to_name(saveErr));
-            }
-        }
-        else
-        {
-            // Stop feeding the RRC-1258 (traffic after a user power-off wakes it back up)
-            // and skip the save: the EX menu was not fully re-read from the radio.
-            ESP_LOGI(TAG, "Boot sequence aborted: interface powered off, skipping EX menu NVS save");
-        }
-    }
-
-    void RadioManager::performBootSequence() const
-    {
-#ifndef CONFIG_RUN_UNIT_TESTS
-        if (state_.powerOn.load())
-        {
-            if (!bootSyncGate_.requestRun())
-            {
-                static uint64_t lastRerunLogUs = 0;
-                const uint64_t nowUs = esp_timer_get_time();
-                if (nowUs - lastRerunLogUs > 1'000'000) // at most once per second
-                {
-                    lastRerunLogUs = nowUs;
-                    ESP_LOGI(TAG, "Boot sequence in progress: re-run requested");
-                }
-                return;
-            }
-
-            // Spawn background task for non-blocking paced command sending
-            const BaseType_t result = xTaskCreate(
-                bootSequenceTask,
-                "boot_seq",
-                4096, // Needs stack for sendRadioCommand + logging + NVS save
-                const_cast<RadioManager *>(this),
-                5, // Lower priority - sync can happen in background
-                nullptr
-            );
-            if (result != pdPASS)
-            {
-                ESP_LOGW(TAG, "Failed to create boot sequence task");
-                bootSyncGate_.abandon();
-            }
-        }
-#endif
-    }
-
-    bool RadioManager::syncTransverterMenuSettings() const
-    {
-        // Only sync when powered on, keepAlive set, and radio connected
-        if (!state_.powerOn.load() || !state_.keepAlive.load() || !isRadioConnected())
-        {
-            ESP_LOGD(RadioManager::TAG, "Skip transverter menu sync: powerOn=%d keepAlive=%d connected=%d",
-                     (int)state_.powerOn.load(), (int)state_.keepAlive.load(), (int)isRadioConnected());
-            return false;
-        }
-        ESP_LOGD(RadioManager::TAG, "Synchronizing transverter-related menu settings with radio");
-
-        // Query critical transverter-related menu settings (EX056 transverter enable,
-        // EX059/EX060 HF/VHF linear amplifier control, EX085 DRV connector function).
-        // The radio-TX drainer paces the wire rate; sendBackgroundRadioCommand keeps this
-        // burst out of the interactive reserve and stops sending if the interface powers off.
-        char exCmd[12]; // "EXnnn0000;" + null
-        for (const uint8_t menu : TRANSVERTER_SYNC_EX_MENUS)
-        {
-            snprintf(exCmd, sizeof(exCmd), "EX%03u0000;", static_cast<unsigned>(menu));
-            sendBackgroundRadioCommand(exCmd);
-        }
-        sendBackgroundRadioCommand("XO;"); // XO: Transverter offset frequency and direction
-        sendBackgroundRadioCommand("AN;"); // AN: Antenna configuration
-
-        ESP_LOGD(RadioManager::TAG, "Transverter menu synchronization commands sent");
-        return true;
-    }
-
-    void RadioManager::powerOffTask(void *pvParameters)
-    {
-        auto *self = static_cast<RadioManager *>(pvParameters);
-        // Send PS0 three times with pacing to ensure the radio actually powers off.
-        // The TS-590SG may drop commands during busy periods.
-        //
-        // These sends intentionally go through RadioManager::sendRadioCommand (the
-        // canonical serialized TX path to radioSerial_) rather than a command handler's
-        // serial parameter. In production both resolve to the same UART, but a test
-        // harness that injects a mock ISerialChannel into the handler will NOT observe
-        // these PS0; frames.
-        for (int i = 0; i < POWER_OFF_REPEATS; ++i)
-        {
-            self->sendRadioCommand("PS0;");
-            if (i < POWER_OFF_REPEATS - 1)
-            {
-                vTaskDelay(pdMS_TO_TICKS(50));
-            }
-        }
-        vTaskDelete(nullptr);
-    }
-
-    void RadioManager::sendPowerOffToRadioAsync() const
-    {
-#ifndef CONFIG_RUN_UNIT_TESTS
-        const BaseType_t result = xTaskCreate(
-            powerOffTask,
-            "ps_off",
-            3072,
-            const_cast<RadioManager *>(this),
-            6, // Slightly above boot pacing so power-off completes promptly
-            nullptr);
-        if (result == pdPASS)
-        {
-            return;
-        }
-        // Never lose the power-off: queue the repeats inline. sendRadioCommand only
-        // enqueues (no sleep under the dispatch lock); the drainer still paces them.
-        ESP_LOGE(TAG, "Failed to create power-off task; queueing PS0 inline");
-#endif
-        // Unit tests send inline without inter-command delays.
-        for (int i = 0; i < POWER_OFF_REPEATS; ++i)
-        {
-            sendRadioCommand("PS0;");
-        }
-    }
-
-    void RadioManager::updateBandFromVfoA()
-    {
-        if (const uint64_t freq = state_.vfoAFrequency.load(); freq > 0)
-        {
-            decodeBandFromFreq(freq);
-        }
-    }
-
-    void RadioManager::decodeBandFromFreq(const uint64_t frequencyHz)
-    {
-        if (frequencyHz == 0)
-            return;
-
-        state_.bandNumber.store(bandFromFrequency(frequencyHz), std::memory_order_relaxed);
-    }
-
-    int RadioManager::bandFromFrequency(const uint64_t frequencyHz)
-    {
-        // Default to general coverage (GENE).
-        int bandNumber = 10;
-        if (frequencyHz >= 1800000 && frequencyHz <= 2000000)
-        {
-            bandNumber = 0;
-        }
-        else if (frequencyHz >= 3500000 && frequencyHz <= 4000000)
-        {
-            bandNumber = 1;
-        }
-        else if (frequencyHz >= 7000000 && frequencyHz <= 7300000)
-        {
-            bandNumber = 2;
-        }
-        else if (frequencyHz >= 10100000 && frequencyHz <= 10150000)
-        {
-            bandNumber = 3;
-        }
-        else if (frequencyHz >= 14000000 && frequencyHz <= 14350000)
-        {
-            bandNumber = 4;
-        }
-        else if (frequencyHz >= 18068000 && frequencyHz <= 18168000)
-        {
-            bandNumber = 5;
-        }
-        else if (frequencyHz >= 21000000 && frequencyHz <= 21450000)
-        {
-            bandNumber = 6;
-        }
-        else if (frequencyHz >= 24890000 && frequencyHz <= 24990000)
-        {
-            bandNumber = 7;
-        }
-        else if (frequencyHz >= 28000000 && frequencyHz <= 29700000)
-        {
-            bandNumber = 8;
-        }
-        else if (frequencyHz >= 50000000 && frequencyHz <= 54000000)
-        {
-            bandNumber = 9;
-        }
-
-        return bandNumber;
-    }
-
-    void RadioManager::setCurrentBandTunerEnabled(const bool enabled)
-    {
-        const uint64_t frequency = state_.getCurrentRxFrequency();
-        if (frequency == 0)
-        {
-            ESP_LOGW(TAG, "Ignoring ATU band preference because the receive frequency is unknown");
-            return;
-        }
-        const int band = bandFromFrequency(frequency);
-        const uint16_t bit = static_cast<uint16_t>(1U << band);
-
-        const uint16_t previousConfigured = state_.tunerConfiguredBands.fetch_or(bit, std::memory_order_relaxed);
-        uint16_t previousEnabled = 0;
-        if (enabled)
-        {
-            previousEnabled = state_.tunerEnabledBands.fetch_or(bit, std::memory_order_relaxed);
-        }
-        else
-        {
-            previousEnabled =
-                state_.tunerEnabledBands.fetch_and(static_cast<uint16_t>(~bit), std::memory_order_relaxed);
-        }
-
-        const bool wasEnabled = (previousEnabled & bit) != 0;
-        if ((previousConfigured & bit) == 0 || wasEnabled != enabled)
-        {
-            persistTunerBandSettings();
-            ESP_LOGI(TAG, "Saved ATU %s for band %d", enabled ? "IN" : "THRU", band);
-        }
-    }
-
-    void RadioManager::applyCurrentBandTunerSetting()
-    {
-        // While the radio is off an AC set cannot take effect, and marking the AC cache
-        // here would suppress the real apply after power-on. bootSequenceTask applies
-        // the policy once the radio reports PS1.
-        if (!state_.powerOn.load())
-        {
-            return;
-        }
-
-        const uint64_t frequency = state_.getCurrentRxFrequency();
-        if (frequency == 0)
-        {
-            return;
-        }
-
-        const int band = bandFromFrequency(frequency);
-        const uint16_t bit = static_cast<uint16_t>(1U << band);
-        const uint16_t configured = state_.tunerConfiguredBands.load(std::memory_order_relaxed);
-        // A band that has never been configured is deliberately bypassed. That lets
-        // enabling the ATU on one band turn it off automatically on every other band.
-        const bool enabled = (configured & bit) != 0 &&
-                             (state_.tunerEnabledBands.load(std::memory_order_relaxed) & bit) != 0;
-        // On boot there is no AC response cached yet. In that case the default false
-        // state is not evidence that the physical tuner is bypassed, so still issue
-        // the command to restore the persisted policy.
-        if (state_.commandCache.get("AC") != 0 &&
-            state_.txAtIn.load(std::memory_order_relaxed) == enabled)
-        {
-            return;
-        }
-
-        state_.txAtIn.store(enabled, std::memory_order_relaxed);
-        // AC...0 explicitly stops a tune operation. Do not infer ATU completion from
-        // RX; which only reports the transmitter state and may arrive independently.
-        state_.atTuning.store(false, std::memory_order_relaxed);
-        state_.commandCache.update("AC", getCurrentTimestamp());
-        sendRadioCommand(enabled ? "AC010;" : "AC000;");
-        ESP_LOGD(TAG, "Applied saved ATU %s for band %d", enabled ? "IN" : "THRU", band);
-    }
-
-    void RadioManager::persistTunerBandSettings() const
-    {
-        if (nvsManager_ == nullptr)
-        {
-            return;
-        }
-
-        auto* nvs = static_cast<NvsManager*>(nvsManager_);
-        const esp_err_t err = nvs->saveTunerBandSettings(
-            state_.tunerConfiguredBands.load(std::memory_order_relaxed),
-            state_.tunerEnabledBands.load(std::memory_order_relaxed));
-        if (err != ESP_OK)
-        {
-            ESP_LOGW(TAG, "Failed to persist ATU band settings: %s", esp_err_to_name(err));
-        }
-    }
-
     bool RadioManager::shouldForwardToUSB(const std::string_view &response) const
     {
         const uint64_t currentTime = esp_timer_get_time();
@@ -1365,26 +956,6 @@ namespace radio
     {
         powerStateChangeCallback_ = callback;
         ESP_LOGD(RadioManager::TAG, "Power state change callback %s", callback ? "registered" : "cleared");
-    }
-
-    bool RadioManager::shouldClearStuckTuning(const RadioState &state, uint64_t nowUs)
-    {
-        if (!state.isTuning.load(std::memory_order_relaxed))
-        {
-            return false;
-        }
-        if (state.isTx.load(std::memory_order_relaxed))
-        {
-            return false; // Actively transmitting (e.g. TX_MODE_TUNE): not stuck
-        }
-        const uint64_t lastActivity = state.lastEncoderActivityTime.load(std::memory_order_relaxed);
-        // The encoder ISR can stamp activity after the caller sampled nowUs; that is
-        // fresh activity, and the unsigned subtraction below would wrap and clear a live tune.
-        if (lastActivity >= nowUs)
-        {
-            return false;
-        }
-        return (nowUs - lastActivity) > STUCK_TUNING_TIMEOUT_US;
     }
 
     bool RadioManager::updateSplitEnabled(const bool enabled)
@@ -1936,276 +1507,28 @@ namespace radio
         // Note: RadioMacroManager is created separately and set via setMacroManager()
     }
 
-    void RadioManager::noteQueryOrigin(std::string_view prefix, CommandSource src, const uint64_t nowUs,
-                                       const bool cacheServed)
-    {
-        if (prefix.size() < 2)
-            return;
-        const uint8_t id = originHash(prefix[0], prefix[1]);
-        const uint16_t pfx = originPrefix(prefix[0], prefix[1]);
-        const uint64_t existingTime = lastOriginTime_[id].load(std::memory_order_relaxed);
-        const uint16_t existingPfx = lastOriginPrefix_[id].load(std::memory_order_relaxed);
-        const int existingSrcVal = lastOriginSrc_[id].load(std::memory_order_relaxed);
-        const bool sameSlotSameSource = existingTime != 0 && (nowUs - existingTime) <= ORIGIN_TTL_US &&
-                                         existingPfx == pfx && (existingSrcVal & 0xFF) == static_cast<int>(src);
-        if (sameSlotSameSource)
-        {
-            // Burst of same-prefix queries from the same source before any
-            // answer arrived (e.g. EX001;EX002;EX003; sent back to back):
-            // accumulate a pending count instead of clobbering the slot, so
-            // each queued query still gets its own answer delivered later
-            // (see routeMatchedAnswerWithSource). Deliberately leave the
-            // cache-served bit untouched here -- it is only (re)established
-            // on the overwrite path below, when the pending count resets to
-            // 1. A mixed burst of cache-served + real queries for the same
-            // prefix/source is a rare edge case and not specially handled
-            // beyond that: only the overwrite path's cacheServed value is
-            // ever applied.
-            const uint8_t prevPending = lastOriginPending_[id].load(std::memory_order_relaxed);
-            const uint8_t newPending = (prevPending < 255) ? static_cast<uint8_t>(prevPending + 1) : 255;
-            lastOriginPending_[id].store(newPending, std::memory_order_relaxed);
-            // Publish the timestamp last so a matcher never observes a
-            // refreshed timestamp before the incremented pending count.
-            lastOriginTime_[id].store(nowUs, std::memory_order_release);
-            ESP_LOGV(RadioManager::TAG, "Accumulated origin for %c%c -> %d, pending=%u at %llu us", prefix[0],
-                     prefix[1], static_cast<int>(src), newPending, static_cast<unsigned long long>(nowUs));
-            return;
-        }
-        lastOriginPrefix_[id].store(pfx, std::memory_order_relaxed);
-        int srcVal = static_cast<int>(src);
-        if (cacheServed)
-            srcVal |= ORIGIN_CACHE_SERVED_BIT;
-        lastOriginSrc_[id].store(srcVal, std::memory_order_relaxed);
-        lastOriginPending_[id].store(1, std::memory_order_relaxed);
-        // Publish the timestamp last so a matcher never observes a new timestamp
-        // with the previous slot's source/prefix/pending metadata.
-        lastOriginTime_[id].store(nowUs, std::memory_order_release);
-        ESP_LOGV(RadioManager::TAG, "Recorded origin for %c%c -> %d%s at %llu us", prefix[0], prefix[1],
-                 static_cast<int>(src), cacheServed ? " (cache-served)" : "",
-                 static_cast<unsigned long long>(nowUs));
-    }
-
     std::optional<CommandSource> RadioManager::routeMatchedAnswerWithSource(std::string_view prefix,
                                                                             std::string_view response,
                                                                             const uint64_t nowUs) const
     {
-        if (prefix.size() < 2)
+        const auto match = queryOrigins_.consume(prefix, nowUs);
+        if (!match)
+        {
             return std::nullopt;
-        const uint8_t id = originHash(prefix[0], prefix[1]);
-        uint64_t t = lastOriginTime_[id].load(std::memory_order_acquire);
-        if (t == 0 || (nowUs - t) > ORIGIN_TTL_US)
-        {
-            return std::nullopt; // stale or no origin
         }
-        if (lastOriginPrefix_[id].load(std::memory_order_relaxed) != originPrefix(prefix[0], prefix[1]))
-        {
-            return std::nullopt; // hash collision: this slot belongs to another command
-        }
-        const int srcInt = lastOriginSrc_[id].load(std::memory_order_relaxed);
-        const bool cacheServed = (srcInt & ORIGIN_CACHE_SERVED_BIT) != 0;
-        const CommandSource src = static_cast<CommandSource>(srcInt & 0xFF);
-
-        // Counted consume: N outstanding same-prefix queries from one source
-        // (see noteQueryOrigin's burst-accumulation path) get N answers
-        // delivered here, one per match -- decrement the pending counter now,
-        // and only release the slot (CAS the timestamp we already read to 0)
-        // once it reaches zero. This lets a burst like EX001;EX002;EX003; get
-        // all three answers routed while still releasing the slot after the
-        // last one, so a later unrelated answer with this prefix within
-        // ORIGIN_TTL_US (e.g. the display polling shortly after) isn't also
-        // delivered here. CAS against the timestamp we already read so a
-        // noteQueryOrigin() that concurrently recorded a *newer* query for this
-        // prefix is not clobbered by this consume.
-        const uint8_t prevPending = lastOriginPending_[id].load(std::memory_order_relaxed);
-        const uint8_t newPending = (prevPending > 0) ? static_cast<uint8_t>(prevPending - 1) : 0;
-        lastOriginPending_[id].store(newPending, std::memory_order_relaxed);
-        if (newPending == 0)
-        {
-            lastOriginTime_[id].compare_exchange_strong(t, 0, std::memory_order_release, std::memory_order_relaxed);
-        }
-
-        if (cacheServed)
+        if (match->cacheServed)
         {
             // Client already received a cached response for this query.
             // Return the source (so AI forwarding is suppressed) but don't send again.
             ESP_LOGD(RadioManager::TAG, "Matched answer %c%c to origin=%d (cache-served, suppressing duplicate)",
-                     prefix[0], prefix[1], static_cast<int>(src));
-            return src;
+                     prefix[0], prefix[1], static_cast<int>(match->source));
+            return match->source;
         }
         ESP_LOGD(RadioManager::TAG, "Routing matched answer %c%c to origin=%d", prefix[0], prefix[1],
-                 static_cast<int>(src));
-        sendToSource(src, response);
-        return src;
+                 static_cast<int>(match->source));
+        sendToSource(match->source, response);
+        return match->source;
     }
-
-    void RadioManager::txTimeoutTask(void *pvParameters)
-    {
-        auto *radioManager = static_cast<RadioManager *>(pvParameters);
-        ESP_LOGD(RadioManager::TAG, "TX timeout monitoring task started (check interval: 1s)");
-
-        const TickType_t interval = pdMS_TO_TICKS(1000); // Check every 1 second for faster recovery
-
-        // Warn only when free stack drops below this floor; new minima above it are diagnostics.
-        constexpr uint32_t TX_TIMEOUT_STACK_WARN_FLOOR_BYTES = 512;
-        uint32_t minWatermark = UINT32_MAX;
-        while (true)
-        {
-            vTaskDelay(interval);
-
-            const uint64_t currentTime = esp_timer_get_time();
-
-#if (INCLUDE_uxTaskGetStackHighWaterMark == 1)
-            if (const uint32_t watermark = uxTaskGetStackHighWaterMark(nullptr); watermark < minWatermark)
-            {
-                minWatermark = watermark;
-                // ESP-IDF's uxTaskGetStackHighWaterMark reports bytes, not StackType_t words.
-                if (watermark < TX_TIMEOUT_STACK_WARN_FLOOR_BYTES)
-                {
-                    ESP_LOGW(RadioManager::TAG, "tx_timeout stack low: %lu bytes free (floor %lu)",
-                             static_cast<unsigned long>(watermark),
-                             static_cast<unsigned long>(TX_TIMEOUT_STACK_WARN_FLOOR_BYTES));
-                }
-                else
-                {
-                    ESP_LOGD(RadioManager::TAG, "tx_timeout stack watermark: %lu bytes",
-                             static_cast<unsigned long>(watermark));
-                }
-            }
-#endif
-
-            // Check for TX timeout and force release if needed
-            if (radioManager->getState().isTxTimedOut(currentTime))
-            {
-                ESP_LOGW(RadioManager::TAG, "TX timeout detected (owner: %d), force releasing TX",
-                         radioManager->getState().getTxOwner());
-                if (radioManager->getState().forceReleaseTx(currentTime))
-                {
-                    ESP_LOGW(RadioManager::TAG, "TX timeout recovery: issuing emergency RX command");
-                    // dispatchMessage runs this through handleRX, which now sends "RX;" via
-                    // sendUrgentRadioCommand (front-of-queue, with a direct-write fallback if
-                    // the paced queue is saturated). A dropped enqueue can therefore no longer
-                    // swallow this emergency RX; the block below only covers dispatch itself
-                    // failing (e.g. no panelHandler_ or the handler rejecting the command).
-                    // It uses the same urgent path, so the RX barrier also cancels queued TX.
-                    bool mirrored = false;
-                    if (radioManager->panelHandler_)
-                    {
-                        mirrored = radioManager->dispatchMessage(*radioManager->panelHandler_, "RX;");
-                    }
-                    if (!mirrored)
-                    {
-                        ESP_LOGW(RadioManager::TAG, "Emergency RX fallback: urgent send");
-                        radioManager->sendUrgentRadioCommand("RX;");
-                        radioManager->sendToSource(CommandSource::UsbCdc0, "RX;");
-                        radioManager->sendToSource(CommandSource::UsbCdc1, "RX;");
-                        radioManager->sendToSource(CommandSource::Display, "RX;");
-                    }
-                    radioManager->forceReleasePrimaryControl();
-                }
-            }
-
-            // Stuck-tuning watchdog (backstop for the RX/TX0/TX1 Answer paths and the IF
-            // P8=RX branch, which normally clear isTuning): runs on this task's existing
-            // 1s tick rather than a dedicated task. Self-limiting -- clearing isTuning
-            // makes shouldClearStuckTuning() false again on the next iteration, so no
-            // separate rate-limit is needed for the warning below.
-            // Fresh timestamp: currentTime was sampled before the TX-timeout handling above.
-            if (shouldClearStuckTuning(radioManager->getState(), esp_timer_get_time()))
-            {
-                ESP_LOGW(RadioManager::TAG, "Stuck isTuning flag cleared (no encoder activity for >1s, not transmitting)");
-                radioManager->getState().isTuning.store(false);
-                radioManager->getState().tuningStopTime.store(0);
-            }
-
-            // Poll IF status frequently while TX is active to detect RX transition promptly
-            // Display expects RX confirmation within ~2s, so poll every 500ms
-            static uint64_t lastTxPollTime = 0;
-            auto &state = radioManager->getState();
-            if (state.isTx.load())
-            {
-                constexpr uint64_t pollIntervalUs = 500000ULL; // 500ms between polls
-                if (currentTime - lastTxPollTime > pollIntervalUs)
-                {
-                    const bool freshIf = state.commandCache.isFresh("IF", currentTime, 400000ULL);
-                    if (!freshIf)
-                    {
-                        ESP_LOGD(RadioManager::TAG, "TX active: polling radio status for RX transition");
-                        // Send straight to the paced radio-TX path, not through dispatch:
-                        // handleLocalQueryStandard's TX-mode optimization would just return
-                        // cached state without querying the radio, so we'd never detect the
-                        // RX transition. The paced path keeps the min gap, the power-off gate
-                        // and wire-time error attribution.
-                        state.queryTracker.recordQuery("IF", currentTime);
-                        radioManager->sendRadioCommand("IF;");
-                    }
-                    lastTxPollTime = currentTime;
-                }
-            }
-            else
-            {
-                lastTxPollTime = 0;
-            }
-        }
-    }
-
-#ifdef CONFIG_RADIOCORE_MANUAL_KEEPALIVE
-    void RadioManager::keepaliveTask(void *pvParameters)
-    {
-        auto *radioManager = static_cast<RadioManager *>(pvParameters);
-        ESP_LOGI(RadioManager::TAG, "Manual keepalive task started (interval: %dms)",
-                 CONFIG_RADIOCORE_MANUAL_KEEPALIVE_TIME);
-
-        const TickType_t interval = pdMS_TO_TICKS(CONFIG_RADIOCORE_MANUAL_KEEPALIVE_TIME);
-
-        uint64_t lastPsKeepalive = 0;
-        while (true)
-        {
-            vTaskDelay(interval);
-
-            const uint64_t currentTime = esp_timer_get_time();
-
-            // Check for TX timeout and force release if needed (redundant check for safety)
-            if (radioManager->getState().isTxTimedOut(currentTime))
-            {
-                ESP_LOGW(RadioManager::TAG, "TX timeout detected in keepalive, force releasing TX");
-                if (radioManager->getState().forceReleaseTx(currentTime))
-                {
-                    ESP_LOGW(RadioManager::TAG, "TX timeout recovery (keepalive): issuing emergency RX command");
-                    bool mirrored = false;
-                    if (radioManager->panelHandler_)
-                    {
-                        mirrored = radioManager->dispatchMessage(*radioManager->panelHandler_, "RX;");
-                    }
-                    if (!mirrored)
-                    {
-                        ESP_LOGW(RadioManager::TAG, "Emergency RX fallback (keepalive): urgent send");
-                        radioManager->sendUrgentRadioCommand("RX;");
-                        radioManager->sendToSource(CommandSource::UsbCdc0, "RX;");
-                        radioManager->sendToSource(CommandSource::UsbCdc1, "RX;");
-                        radioManager->sendToSource(CommandSource::Display, "RX;");
-                    }
-                    radioManager->forceReleasePrimaryControl();
-                }
-            }
-
-            // Only send PS1; if interface is powered on and radio not actively transmitting
-            auto &state = radioManager->getState();
-            if (!state.isTx.load() && state.powerOn.load())
-            {
-                if (currentTime - lastPsKeepalive >= 5000000ULL)
-                { // 5s spacing
-                    ESP_LOGV(RadioManager::TAG, "Sending manual keepalive PS1; to radio");
-                    radioManager->sendRadioCommand("PS1;");
-                    lastPsKeepalive = currentTime;
-                }
-            }
-            else
-            {
-                lastPsKeepalive = currentTime;
-            }
-        }
-    }
-#endif
 
     // =============================================================================
     // UI Mode Methods (Panel-Display Interaction)

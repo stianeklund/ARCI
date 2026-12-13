@@ -51,6 +51,19 @@ Kconfig options in `Kconfig`:
 - `NVS_NAMESPACE`: Default namespace prefix
 - Partition table must include NVS partition
 
+## Deferred saves
+
+Flash commits stall the flash cache for tens to hundreds of ms, so none run on the
+dispatch path. Dispatch context sets a notification bit on the `nvs_save` worker
+(started by `setupPowerStateCallback()`):
+
+- `SAVE_POWER_OFF` (interface powers off): radio state and EX menu.
+- `SAVE_TUNER_BANDS` (`requestTunerBandSave()`, from `BandTunerPolicy`): the per-band
+  ATU masks, read from `RadioState` when the worker runs.
+
+Bits set while a save runs make the worker run once more, so a burst of requests ends
+with the latest state committed.
+
 ## Design Notes
 
 - Lazy write: changes buffered until `commit()`
