@@ -34,6 +34,9 @@ namespace radio {
         // Read EQP1P2; set/answer EQP1P2P3; (P1 = TX/RX, P2 = mode, P3 = curve).
         // The curve is per mode and ARCI does not cache it, so reads go to the radio.
         if (isQuery(command)) {
+            if (!isSpecRead(command)) {
+                return false;
+            }
             if (shouldSendToRadio(command)) {
                 const uint64_t nowUs = esp_timer_get_time();
                 if (command.source != CommandSource::Macro) {

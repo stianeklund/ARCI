@@ -320,19 +320,18 @@ namespace radio
 
         if (isQuery(command))
         {
-            // AS query - forward to radio
+            // AS query (ASP1P2P2;) - forward to radio
+            if (!isSpecRead(command))
+            {
+                return false;
+            }
             if (shouldSendToRadio(command))
             {
                 if (command.isCatClient())
                 {
                     radioManager.getState().queryTracker.recordQuery("AS", esp_timer_get_time());
                 }
-                std::string cmdStr = buildCommand("AS");
-                if (!command.paramsEmpty())
-                {
-                    cmdStr = buildCommand("AS", getStringParam(command, 0));
-                }
-                sendToRadio(radioSerial, cmdStr);
+                sendToRadio(radioSerial, command.originalMessage);  // spec-checked above
             }
             return true;
         }
