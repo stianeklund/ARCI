@@ -4,15 +4,33 @@ Persistent storage for user-defined CAT command macros using ESP-IDF NVS.
 
 ## Overview
 
-MacroStorage is a C++ singleton providing CRUD operations for user-defined macros and F-button slot assignments. It handles NVS persistence with an in-memory cache for fast access.
+MacroStorage is a C++ singleton providing CRUD operations for user-defined macros and F-button slot assignments. The in-memory cache is authoritative; NVS writes run on a background task.
 
 ## Features
 
 - Up to 50 user-defined macros
 - 12 F-button slots (6 buttons × short/long press)
-- Automatic NVS persistence on changes
-- Default macros loaded on first boot
-- Factory reset capability
+- Setters update the cache synchronously, then wake the `macro_persist` task,
+  which writes the blob to NVS off the CAT dispatch lock (several changes
+  before it wakes cost one write)
+- Built-in defaults used whenever nothing usable is stored; `init()` never
+  writes flash
+- Never blocks boot: if NVS cannot be opened, storage runs RAM-only
+  (`isPersistent() == false`) and `init()` still returns `ESP_OK`
+
+## Stored Format
+
+NVS key `macro_data` in namespace `arci_macros` holds `MacroBlobHeader`
+(magic `ARCM`, version, payload size) followed by the raw `MacroStorageData`.
+
+| Stored blob | Behaviour at boot |
+|-------------|-------------------|
+| Current header | Loaded |
+| Unversioned 4,863-byte blob (older firmware) | Loaded (same layout); rewritten with a header on the next change |
+| Anything else (other size, magic, version) | Error logged, defaults used in RAM, flash left untouched until the next MXW/MXA/MXD replaces it (logged again then) |
+
+Changing `MacroStorageData` breaks a `static_assert`: bump `kMacroBlobVersion`
+and add a migration in `decodeMacroBlob()`.
 
 ## API
 
@@ -44,7 +62,7 @@ err = MacroStorage::instance().setMacro(macroId, newMacro);
 err = MacroStorage::instance().deleteMacro(macroId);
 ```
 
-Note: `setMacro()` automatically sets `enabled = true` and persists to NVS.
+Note: `setMacro()` automatically sets `enabled = true`; the NVS write happens in the background.
 
 ### Slot Assignments
 
@@ -61,9 +79,9 @@ err = MacroStorage::instance().setSlotAssignment(slot, macroId);
 
 ```cpp
 bool ready = MacroStorage::instance().isInitialized();   // Check init status
+bool saved = MacroStorage::instance().isPersistent();    // False when running RAM-only
 uint8_t count = MacroStorage::instance().getCount();     // Number of enabled macros
 uint8_t max = MacroStorage::getMaxCount();               // Always 50 (constexpr)
-esp_err_t err = MacroStorage::instance().factoryReset(); // Reset to defaults
 ```
 
 ## Data Structures
@@ -98,7 +116,7 @@ RadioMacroManager splits on `|` and appends `;` terminator if missing.
 
 ## Default Macros
 
-On first boot, these macros are loaded:
+When nothing usable is stored, these built-in macros are used:
 1. "20M FT8": `FA00014074000|MD2|DA1`
 2. "10M FT8": `FA00028074000|MD2|DA1`
 3. "30M CW": `FA00010105000|MD3`
@@ -116,15 +134,6 @@ Common return values:
   - Macro operations: ID must be 1-50
   - Slot assignment: ID 0-50 (0 = clear), slot 0-11
 - `ESP_ERR_INVALID_STATE` - Storage not initialized
-
-## Advanced API
-
-```cpp
-// Bulk load/save (for backup/restore)
-MacroStorageData data{};
-err = MacroStorage::instance().load(data);
-err = MacroStorage::instance().save(data);  // Also updates internal cache
-```
 
 ## Dependencies
 

@@ -2,6 +2,9 @@
 
 #include "BaseCommandHandler.h"
 #include "ISerialChannel.h"
+#include <cstdint>
+#include <optional>
+#include <string_view>
 
 namespace radio {
     // Forward declarations
@@ -19,10 +22,13 @@ namespace radio {
      * - MXR<id>;                          Read macro query
      * - MXR<id>,<name>,<cmd>|<cmd>|...;   Read response
      * - MXA;                              Get all F-key assignments
-     * - MXA<s1>,<s2>,...,<s6>;            Assignments response (00=empty)
-     * - MXA<slot>,<id>;                   Assign slot (1-6) to macro
-     * - MXE<slot>;                        Execute slot
+     * - MXA<s1>,<s2>,...,<s12>;           Assignments response (00=empty)
+     * - MXA<slot>,<id>;                   Assign slot (1-12) to macro
+     * - MXE<slot>;                        Execute slot (1-12, one or two digits)
      * - MXD<id>;                          Delete macro
+     *
+     * MXW/MXA/MXD update the macro cache synchronously; MacroStorage writes
+     * NVS in the background. MXE queues the slot on the macro worker.
      *
      * Key features:
      * - Standard 2-char "MX" prefix (no parser workarounds needed)
@@ -39,6 +45,14 @@ namespace radio {
                           ISerialChannel &radioSerial,
                           ISerialChannel &usbSerial,
                           RadioManager &radioManager) override;
+
+        /**
+         * @brief Parse an MXE frame strictly
+         * @param raw Frame such as "MXE7;" (trailing ';' optional)
+         * @return 0-based slot index (0-11), or nullopt unless the frame is
+         *         "MXE" + one or two decimal digits with value 1-12
+         */
+        static std::optional<uint8_t> parseExecuteSlot(std::string_view raw);
 
     private:
         static constexpr const char *TAG = "MXCommandHandler";
