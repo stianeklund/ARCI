@@ -4,7 +4,10 @@
 #include <cstdlib>
 #include <limits.h>
 #include <limits>
+#include "esp_check.h"
+#include "esp_ipc.h"
 #include "esp_log.h"
+#include <cinttypes>
 
 #include "DisplayLatencyProfiler.h"
 #include "ForwardingPolicy.h"
@@ -43,40 +46,43 @@ static constexpr int64_t LIVE_UPDATE_INTERVAL_US =
     CONFIG_ENCODER_LIVE_UPDATE_INTERVAL_MS * 1000; // Convert ms to microseconds
 
 EncoderHandler::EncoderHandler(const gpio_num_t pinA, const gpio_num_t pinB, radio::RadioManager *radioManager) :
-    m_pinA(pinA), m_pinB(pinB), m_radioManager(radioManager), m_taskHandle(nullptr), m_movementSemaphore(nullptr),
-    m_lastMovementTime(0), m_lastUpdateTime(0), m_isTuning(false), m_cachedTuneVfo(-1), m_edgeRemainder(0),
-    m_accelBand(0), m_lastSampleTimeUs(0)
+    m_pinA(pinA), m_pinB(pinB), m_radioManager(radioManager), m_taskHandle(nullptr),
+    m_movementSemaphore(xSemaphoreCreateBinaryStatic(&m_movementSemaphoreBuffer)), m_lastMovementTime(0),
+    m_lastUpdateTime(0), m_isTuning(false), m_cachedTuneVfo(-1), m_edgeRemainder(0), m_accelBand(0),
+    m_lastSampleTimeUs(0)
 {
-    // Create binary semaphore for event-driven processing
-    m_movementSemaphore = xSemaphoreCreateBinary();
-    if (m_movementSemaphore == nullptr)
-    {
-        ESP_LOGE(TAG, "Failed to create movement semaphore");
-    }
-    // Create semaphore for clean shutdown synchronization
-    m_stopSemaphore = xSemaphoreCreateBinary();
-    if (m_stopSemaphore == nullptr)
-    {
-        ESP_LOGE(TAG, "Failed to create stop semaphore");
-    }
 }
 
 EncoderHandler::~EncoderHandler()
 {
-    stop(); // Ensure task is stopped
-    if (m_movementSemaphore != nullptr)
-    {
-        vSemaphoreDelete(m_movementSemaphore);
-        m_movementSemaphore = nullptr;
-    }
-    if (m_stopSemaphore != nullptr)
-    {
-        vSemaphoreDelete(m_stopSemaphore);
-        m_stopSemaphore = nullptr;
-    }
+    // ISRs first so nothing wakes the task or touches m_radioManager during shutdown;
+    // PCNT after stop() because the task reads the counter.
+    removeWakeIsrs();
+    stop();
+    releasePcnt();
+    vSemaphoreDelete(m_movementSemaphore);
 }
 
-void EncoderHandler::setup()
+esp_err_t EncoderHandler::setup()
+{
+    ESP_RETURN_ON_FALSE(m_radioManager != nullptr, ESP_ERR_INVALID_ARG, TAG, "setup: no RadioManager");
+    ESP_RETURN_ON_FALSE(m_pcntUnit == nullptr, ESP_ERR_INVALID_STATE, TAG, "setup: already set up");
+
+    const esp_err_t err = configureHardware();
+    if (err != ESP_OK)
+    {
+        ESP_LOGE(TAG, "Encoder setup failed, knob disabled: %s", esp_err_to_name(err));
+        removeWakeIsrs();
+        releasePcnt();
+        return err;
+    }
+
+    m_pcntReady = true;
+    ESP_LOGD(TAG, "Encoder setup complete - PCNT mode");
+    return ESP_OK;
+}
+
+esp_err_t EncoderHandler::configureHardware()
 {
     // Configure GPIOs for PCNT input with pull-ups - NO interrupts for PCNT mode
     gpio_config_t io_conf = {};
@@ -85,124 +91,152 @@ void EncoderHandler::setup()
     io_conf.pin_bit_mask = (1ULL << m_pinA) | (1ULL << m_pinB);
     io_conf.pull_up_en = GPIO_PULLUP_ENABLE;
     io_conf.pull_down_en = GPIO_PULLDOWN_DISABLE;
-    ESP_ERROR_CHECK(gpio_config(&io_conf));
+    ESP_RETURN_ON_ERROR(gpio_config(&io_conf), TAG, "GPIO config failed");
 
-    // Configure new PCNT unit
     pcnt_unit_config_t unit_cfg = {};
     unit_cfg.high_limit = INT16_MAX;
     unit_cfg.low_limit = INT16_MIN;
-    esp_err_t unit_err = pcnt_new_unit(&unit_cfg, &m_pcntUnit);
-    if (unit_err != ESP_OK)
-    {
-        ESP_LOGE(TAG, "PCNT unit creation failed: %s", esp_err_to_name(unit_err));
-        return;
-    }
+    ESP_RETURN_ON_ERROR(pcnt_new_unit(&unit_cfg, &m_pcntUnit), TAG, "PCNT unit creation failed");
 
-    // Glitch filter: ignore pulses shorter than 10 us
+    // Glitch filter: ignore pulses shorter than 10 us. Counting still works without it.
     pcnt_glitch_filter_config_t filt = {};
     filt.max_glitch_ns = 10000U;
-    esp_err_t filt_err = pcnt_unit_set_glitch_filter(m_pcntUnit, &filt);
+    const esp_err_t filt_err = pcnt_unit_set_glitch_filter(m_pcntUnit, &filt);
     if (filt_err != ESP_OK)
     {
         ESP_LOGW(TAG, "PCNT glitch filter setup failed: %s", esp_err_to_name(filt_err));
     }
 
-    // Full x4 quadrature decoding with two channels for 1000 edges/rev
-    // Channel 0: A signal as pulse, B signal as level control
-    pcnt_channel_handle_t ch0;
-    pcnt_chan_config_t ch0_cfg = {};
-    ch0_cfg.edge_gpio_num = m_pinA; // A as pulse (edge source)
-    ch0_cfg.level_gpio_num = m_pinB; // B as level (direction control)
-    esp_err_t ch0_err = pcnt_new_channel(m_pcntUnit, &ch0_cfg, &ch0);
-    if (ch0_err != ESP_OK)
-    {
-        ESP_LOGE(TAG, "PCNT channel 0 creation failed: %s", esp_err_to_name(ch0_err));
-        return;
-    }
-    // Channel 0: A edges controlled by B level - CW rotation increments
+    // Full x4 quadrature decoding with two channels for 1000 edges/rev.
+    // Channel A: A edges controlled by B level - CW rotation increments
     // When B=0: A rising decrements, A falling increments
     // When B=1: A rising increments, A falling decrements
-    ESP_ERROR_CHECK(
-        pcnt_channel_set_edge_action(ch0, PCNT_CHANNEL_EDGE_ACTION_DECREASE, PCNT_CHANNEL_EDGE_ACTION_INCREASE));
-    ESP_ERROR_CHECK(
-        pcnt_channel_set_level_action(ch0, PCNT_CHANNEL_LEVEL_ACTION_KEEP, PCNT_CHANNEL_LEVEL_ACTION_INVERSE));
+    pcnt_chan_config_t chA_cfg = {};
+    chA_cfg.edge_gpio_num = m_pinA;
+    chA_cfg.level_gpio_num = m_pinB;
+    ESP_RETURN_ON_ERROR(pcnt_new_channel(m_pcntUnit, &chA_cfg, &m_pcntChannelA), TAG,
+                        "PCNT channel A creation failed");
+    ESP_RETURN_ON_ERROR(pcnt_channel_set_edge_action(m_pcntChannelA, PCNT_CHANNEL_EDGE_ACTION_DECREASE,
+                                                     PCNT_CHANNEL_EDGE_ACTION_INCREASE),
+                        TAG, "PCNT channel A edge action failed");
+    ESP_RETURN_ON_ERROR(pcnt_channel_set_level_action(m_pcntChannelA, PCNT_CHANNEL_LEVEL_ACTION_KEEP,
+                                                      PCNT_CHANNEL_LEVEL_ACTION_INVERSE),
+                        TAG, "PCNT channel A level action failed");
 
-    // Channel 1: B signal as pulse, A signal as level control (enables x4 decoding)
-    pcnt_channel_handle_t ch1;
-    pcnt_chan_config_t ch1_cfg = {};
-    ch1_cfg.edge_gpio_num = m_pinB; // B as pulse (edge source)
-    ch1_cfg.level_gpio_num = m_pinA; // A as level (direction control)
-    esp_err_t ch1_err = pcnt_new_channel(m_pcntUnit, &ch1_cfg, &ch1);
-    if (ch1_err != ESP_OK)
-    {
-        ESP_LOGE(TAG, "PCNT channel 1 creation failed: %s", esp_err_to_name(ch1_err));
-        return;
-    }
-    // Channel 1: B edges controlled by A level - matches Ch0 for proper quadrature
+    // Channel B: B edges controlled by A level - matches channel A for proper quadrature
     // When A=0: B rising increments, B falling decrements
     // When A=1: B rising decrements, B falling increments
-    ESP_ERROR_CHECK(
-        pcnt_channel_set_edge_action(ch1, PCNT_CHANNEL_EDGE_ACTION_INCREASE, PCNT_CHANNEL_EDGE_ACTION_DECREASE));
-    ESP_ERROR_CHECK(
-        pcnt_channel_set_level_action(ch1, PCNT_CHANNEL_LEVEL_ACTION_KEEP, PCNT_CHANNEL_LEVEL_ACTION_INVERSE));
+    pcnt_chan_config_t chB_cfg = {};
+    chB_cfg.edge_gpio_num = m_pinB;
+    chB_cfg.level_gpio_num = m_pinA;
+    ESP_RETURN_ON_ERROR(pcnt_new_channel(m_pcntUnit, &chB_cfg, &m_pcntChannelB), TAG,
+                        "PCNT channel B creation failed");
+    ESP_RETURN_ON_ERROR(pcnt_channel_set_edge_action(m_pcntChannelB, PCNT_CHANNEL_EDGE_ACTION_INCREASE,
+                                                     PCNT_CHANNEL_EDGE_ACTION_DECREASE),
+                        TAG, "PCNT channel B edge action failed");
+    ESP_RETURN_ON_ERROR(pcnt_channel_set_level_action(m_pcntChannelB, PCNT_CHANNEL_LEVEL_ACTION_KEEP,
+                                                      PCNT_CHANNEL_LEVEL_ACTION_INVERSE),
+                        TAG, "PCNT channel B level action failed");
 
-    // Check if GPIOs are actually routed to PCNT - try toggling GPIO direction temporarily
+    ESP_RETURN_ON_ERROR(pcnt_unit_enable(m_pcntUnit), TAG, "PCNT unit enable failed");
+    m_pcntEnabled = true;
+    ESP_RETURN_ON_ERROR(pcnt_unit_clear_count(m_pcntUnit), TAG, "PCNT clear failed");
+    ESP_RETURN_ON_ERROR(pcnt_unit_start(m_pcntUnit), TAG, "PCNT unit start failed");
 
-    esp_err_t enable_err = pcnt_unit_enable(m_pcntUnit);
-    if (enable_err != ESP_OK)
-    {
-        ESP_LOGE(TAG, "PCNT unit enable failed: %s", esp_err_to_name(enable_err));
-        return;
-    }
-
-    esp_err_t clear_err = pcnt_unit_clear_count(m_pcntUnit);
-    if (clear_err != ESP_OK)
-    {
-        ESP_LOGE(TAG, "PCNT clear failed: %s", esp_err_to_name(clear_err));
-    }
-
-    esp_err_t start_err = pcnt_unit_start(m_pcntUnit);
-    if (start_err != ESP_OK)
-    {
-        ESP_LOGE(TAG, "PCNT unit start failed: %s", esp_err_to_name(start_err));
-        return;
-    }
-
-    // Verify PCNT is operational and clear initial state
     int initial_count = 0;
-    esp_err_t rc = pcnt_unit_get_count(m_pcntUnit, &initial_count);
-    if (rc != ESP_OK)
+    ESP_RETURN_ON_ERROR(pcnt_unit_get_count(m_pcntUnit, &initial_count), TAG, "PCNT initial count read failed");
+    m_lastPcntCount = initial_count;
+
+    // Wake ISRs trigger task processing when the encoder moves. PCNT counts the
+    // edges in hardware; these GPIO interrupts exist only to wake the task on the
+    // first edge of a gesture (sub-tick latency) instead of waiting for the 50 ms
+    // semaphore timeout. The GPIO input signal feeds both the PCNT peripheral and
+    // the GPIO interrupt path, so both run on the same pins simultaneously.
+    // gpio_config() left the pins at GPIO_INTR_DISABLE, so the type is armed here;
+    // gpio_isr_handler_add() enables the interrupt itself.
+    ESP_RETURN_ON_ERROR(gpio_set_intr_type(m_pinA, GPIO_INTR_ANYEDGE), TAG, "pin A interrupt type failed");
+    ESP_RETURN_ON_ERROR(gpio_set_intr_type(m_pinB, GPIO_INTR_ANYEDGE), TAG, "pin B interrupt type failed");
+    ESP_RETURN_ON_ERROR(gpio_isr_handler_add(m_pinA, wakeIsrHandler, this), TAG, "pin A wake ISR failed");
+    m_wakeIsrAddedA = true;
+    ESP_RETURN_ON_ERROR(gpio_isr_handler_add(m_pinB, wakeIsrHandler, this), TAG, "pin B wake ISR failed");
+    m_wakeIsrAddedB = true;
+    return ESP_OK;
+}
+
+void EncoderHandler::removeWakeIsrs()
+{
+    if (!m_wakeIsrAddedA && !m_wakeIsrAddedB)
     {
-        ESP_LOGE(TAG, "PCNT initial count read failed: %s", esp_err_to_name(rc));
-        m_lastPcntCount = 0;
+        return;
     }
-    else
+    if (m_wakeIsrAddedA)
     {
-        m_lastPcntCount = initial_count;
+        gpio_isr_handler_remove(m_pinA);
+        m_wakeIsrAddedA = false;
+    }
+    if (m_wakeIsrAddedB)
+    {
+        gpio_isr_handler_remove(m_pinB);
+        m_wakeIsrAddedB = false;
     }
 
-    m_pcntReady = true;
+    // gpio_isr_handler_remove() clears the handler under a spinlock, but the GPIO
+    // ISR service reads fn/args without it: on the core it runs on, an ISR that
+    // already loaded `this` can still be inside wakeIsrHandler(). An IPC call only
+    // runs once no ISR is active on its core, so a no-op on every core is a barrier
+    // after which nothing can still reach this object.
+    for (uint32_t core = 0; core < portNUM_PROCESSORS; ++core)
+    {
+        const esp_err_t err = esp_ipc_call_blocking(core, [](void *) {}, nullptr);
+        if (err != ESP_OK)
+        {
+            ESP_LOGE(TAG, "Wake ISR barrier on core %" PRIu32 " failed: %s", core, esp_err_to_name(err));
+        }
+    }
+}
 
-    // Add wake ISRs to trigger task processing when encoder moves.
-    // PCNT counts the edges in hardware; these GPIO interrupts exist only to wake
-    // the task on the first edge of a gesture (sub-tick latency) instead of waiting
-    // for the 50 ms semaphore timeout. The pins were configured with
-    // GPIO_INTR_DISABLE above for PCNT input, so the interrupt type must be armed
-    // explicitly here or the handlers never fire. The GPIO input signal feeds both
-    // the PCNT peripheral and the GPIO interrupt path, so both can run on the same
-    // pins simultaneously.
-    ESP_ERROR_CHECK(gpio_isr_handler_add(m_pinA, wakeIsrHandler, this));
-    ESP_ERROR_CHECK(gpio_isr_handler_add(m_pinB, wakeIsrHandler, this));
-    ESP_ERROR_CHECK(gpio_set_intr_type(m_pinA, GPIO_INTR_ANYEDGE));
-    ESP_ERROR_CHECK(gpio_set_intr_type(m_pinB, GPIO_INTR_ANYEDGE));
-    ESP_ERROR_CHECK(gpio_intr_enable(m_pinA));
-    ESP_ERROR_CHECK(gpio_intr_enable(m_pinB));
-
-    ESP_LOGD(TAG, "Encoder setup complete - PCNT mode");
+void EncoderHandler::releasePcnt()
+{
+    m_pcntReady = false;
+    if (m_pcntUnit == nullptr)
+    {
+        return;
+    }
+    // Driver order: stop/disable (ENABLE -> INIT), delete channels, then the unit.
+    if (m_pcntEnabled)
+    {
+        pcnt_unit_stop(m_pcntUnit); // Harmless if it was enabled but never started
+        if (const esp_err_t err = pcnt_unit_disable(m_pcntUnit); err != ESP_OK)
+        {
+            ESP_LOGE(TAG, "PCNT disable failed: %s", esp_err_to_name(err));
+        }
+        m_pcntEnabled = false;
+    }
+    for (pcnt_channel_handle_t *channel : {&m_pcntChannelB, &m_pcntChannelA})
+    {
+        if (*channel != nullptr)
+        {
+            if (const esp_err_t err = pcnt_del_channel(*channel); err != ESP_OK)
+            {
+                ESP_LOGE(TAG, "PCNT channel delete failed: %s", esp_err_to_name(err));
+            }
+            *channel = nullptr;
+        }
+    }
+    if (const esp_err_t err = pcnt_del_unit(m_pcntUnit); err != ESP_OK)
+    {
+        ESP_LOGE(TAG, "PCNT unit delete failed: %s", esp_err_to_name(err));
+    }
+    m_pcntUnit = nullptr;
 }
 
 void EncoderHandler::start()
 {
+    if (!m_pcntReady)
+    {
+        ESP_LOGW(TAG, "Encoder not set up; task not started");
+        return;
+    }
     if (m_taskHandle != nullptr)
     {
         ESP_LOGW(TAG, "EncoderHandler task already running");
@@ -225,32 +259,12 @@ void EncoderHandler::stop()
         return;
     }
 
-    // Signal the task to stop
+    // The task waits at most 50 ms on the semaphore; the give wakes it at once.
+    // No timeout and no forced delete: killing it mid-iteration could leave a
+    // RadioManager mutex held forever.
     m_running.store(false, std::memory_order_release);
-
-    // Give the movement semaphore to wake the task if it's waiting
-    if (m_movementSemaphore != nullptr)
-    {
-        xSemaphoreGive(m_movementSemaphore);
-    }
-
-    // Wait for task to signal completion via semaphore (with timeout)
-    if (m_stopSemaphore != nullptr)
-    {
-        constexpr TickType_t stopTimeoutTicks = pdMS_TO_TICKS(500);
-        if (xSemaphoreTake(m_stopSemaphore, stopTimeoutTicks) != pdTRUE)
-        {
-            // Timeout - task didn't respond, force delete
-            ESP_LOGW(TAG, "EncoderHandler task did not exit cleanly, forcing deletion");
-            vTaskDelete(m_taskHandle);
-        }
-    }
-    else
-    {
-        // No semaphore, fall back to delay
-        vTaskDelay(pdMS_TO_TICKS(100));
-    }
-
+    xSemaphoreGive(m_movementSemaphore);
+    m_taskJoin.join(m_taskHandle);
     m_taskHandle = nullptr;
     ESP_LOGI(TAG, "EncoderHandler task stopped");
 }
@@ -266,13 +280,7 @@ void EncoderHandler::encoderTask(void *arg)
         handler->task(movementDetected);
     }
 
-    // Signal stop() that we're exiting cleanly
-    if (handler->m_stopSemaphore != nullptr)
-    {
-        xSemaphoreGive(handler->m_stopSemaphore);
-    }
-
-    vTaskDelete(nullptr);
+    handler->m_taskJoin.park();
 }
 
 void EncoderHandler::task(const bool movementDetected)
