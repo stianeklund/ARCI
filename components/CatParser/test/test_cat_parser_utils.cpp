@@ -318,6 +318,11 @@ void test_spec_parse_set_fields() {
     const auto ky = radio::cat::spec::parseSet("KY0;");  // second KY set form
     TEST_ASSERT_TRUE(ky.has_value());
     TEST_ASSERT_EQUAL_UINT32(1, ky->count);
+
+    const auto sp = radio::cat::spec::parseSet("SP019;");  // Set 2: literal P1 '0' is not a field
+    TEST_ASSERT_TRUE(sp.has_value());
+    TEST_ASSERT_EQUAL_UINT32(2, sp->count);
+    TEST_ASSERT_TRUE((*sp)[0] == "1" && (*sp)[1] == "9");
 }
 
 void test_spec_parse_set_rejects() {
@@ -333,6 +338,9 @@ void test_spec_parse_set_rejects() {
     TEST_ASSERT_FALSE(radio::cat::spec::validateSet("AS0320001407400020;"));      // channel 00-31
     TEST_ASSERT_FALSE(radio::cat::spec::validateSet("AS0310001407400080;"));      // mode 8
     TEST_ASSERT_FALSE(radio::cat::spec::validateSet("SC2;"));                     // 0/1/4/5
+    TEST_ASSERT_FALSE(radio::cat::spec::validateSet("SP110;"));                   // Set 2 P1 is 0
+    TEST_ASSERT_FALSE(radio::cat::spec::validateSet("SP010;"));                   // shift 1-9 kHz
+    TEST_ASSERT_FALSE(radio::cat::spec::validateSet("SP025;"));                   // direction 0/1
     TEST_ASSERT_FALSE(radio::cat::spec::validateSet("EX0060000;"));               // no value
     TEST_ASSERT_FALSE(radio::cat::spec::validateSet("EX1000000005;"));            // menu 000-099
     TEST_ASSERT_FALSE(radio::cat::spec::validateSet("ME0000;"));                  // not in the spec

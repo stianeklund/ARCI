@@ -906,25 +906,24 @@ namespace radio
 
         if (isSet(cmd))
         {
-            // Spec: SPP1; (P1 0=complete, 1=start, 2=cancel) or SPP1P2P3; with
-            // P2 shift direction (0=plus, 1=minus) and P3 shift 1-9 kHz.
-            const std::string_view params = cat::ParserUtils::getParameters(cmd.originalMessage);
-            if (!isValidSplitSetParams(params))
+            // Spec Set 1 SPP1; (P1 0=complete, 1=start, 2=cancel) or Set 2 SP0P2P3;
+            // (P2 0=plus, 1=minus; P3 shift 1-9 kHz). Set 2 has two fields, Set 1 one.
+            const auto fields = cat::spec::parseSet(cmd.originalMessage);
+            const auto frame = fields ? cat::spec::formatSet(*fields) : std::nullopt;
+            if (!frame)
             {
-                ESP_LOGW(TAG, "SP set rejected: invalid parameter '%s'", cmd.originalMessage.c_str());
+                ESP_LOGW(TAG, "SP set rejected by spec: %s", cmd.originalMessage.c_str());
                 return false;
             }
 
-            if (params.size() == 1)
-            {
-                const int split = params[0] - '0';
-                // Cancel ends the setting operation, so the readable status returns to 0.
-                rm.getState().splitSetting.store(static_cast<uint8_t>(split == 1 ? 1 : 0));
-            }
+            // Only Set 1 with P1=1 starts a setting operation. Cancel ends it, and Set 2
+            // confirms the shifted frequency automatically, so the status reads 0 again.
+            const bool settingStarted = fields->count == 1 && fields->number(0) == 1;
+            rm.getState().splitSetting.store(static_cast<uint8_t>(settingStarted ? 1 : 0));
 
             if (shouldSendToRadio(cmd))
             {
-                sendToRadio(radioSerial, buildCommand("SP", params));
+                sendToRadio(radioSerial, frame->view());
             }
 
             ESP_LOGD(TAG, "SP set forwarded: %s", cmd.originalMessage.c_str());
@@ -1760,24 +1759,6 @@ namespace radio
             return false;
         }
         return (vfo == Vfo::A) ? state.vfoAFrequencyPending.load() : state.vfoBFrequencyPending.load();
-    }
-
-    bool FrequencyVfoCommandHandler::isValidSplitSetParams(const std::string_view params)
-    {
-        const auto isDigit = [](const char c) { return c >= '0' && c <= '9'; };
-        if (params.size() != 1 && params.size() != 3)
-        {
-            return false;
-        }
-        if (params[0] < '0' || params[0] > '2')
-        {
-            return false;
-        }
-        if (params.size() == 1)
-        {
-            return true;
-        }
-        return (params[1] == '0' || params[1] == '1') && isDigit(params[2]);
     }
 
     std::optional<int> FrequencyVfoCommandHandler::parseRitXitStepHz(const std::string_view params)

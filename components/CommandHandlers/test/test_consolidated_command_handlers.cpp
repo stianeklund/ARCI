@@ -1891,6 +1891,21 @@ void test_c2_sp_tracks_setting_not_split_enabled() {
                                             *mockRadioSerial, *mockUsbSerial, *testRadioManager));
     TEST_ASSERT_FALSE(handler.handleCommand(c2Command("SP3;", CommandType::Set, CommandSource::UsbCdc0),
                                             *mockRadioSerial, *mockUsbSerial, *testRadioManager));
+
+    // Set 2 (SP0P2P3;): P1 must be 0, P2 0/1, P3 1-9 kHz; it confirms the setting automatically
+    TEST_ASSERT_TRUE(handler.handleCommand(c2Command("SP1;", CommandType::Set, CommandSource::UsbCdc0),
+                                           *mockRadioSerial, *mockUsbSerial, *testRadioManager));
+    TEST_ASSERT_EQUAL_UINT8(1, state.splitSetting.load());
+    TEST_ASSERT_TRUE(handler.handleCommand(c2Command("SP019;", CommandType::Set, CommandSource::UsbCdc0),
+                                           *mockRadioSerial, *mockUsbSerial, *testRadioManager));
+    TEST_ASSERT_TRUE(c2Sent(*mockRadioSerial, "SP019;"));
+    TEST_ASSERT_EQUAL_UINT8(0, state.splitSetting.load());
+    TEST_ASSERT_FALSE(handler.handleCommand(c2Command("SP110;", CommandType::Set, CommandSource::UsbCdc0),
+                                            *mockRadioSerial, *mockUsbSerial, *testRadioManager));
+    TEST_ASSERT_FALSE(handler.handleCommand(c2Command("SP010;", CommandType::Set, CommandSource::UsbCdc0),
+                                            *mockRadioSerial, *mockUsbSerial, *testRadioManager));
+    TEST_ASSERT_FALSE(handler.handleCommand(c2Command("SP025;", CommandType::Set, CommandSource::UsbCdc0),
+                                            *mockRadioSerial, *mockUsbSerial, *testRadioManager));
 }
 
 void test_c2_if_local_frame_fields_are_fixed_width() {
