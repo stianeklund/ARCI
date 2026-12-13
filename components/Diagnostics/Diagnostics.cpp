@@ -292,7 +292,7 @@ int Diagnostics::scanI2CBus(void *busHandle)
         probe_cfg.device_address = addr;
         probe_cfg.scl_speed_hz = 100000;
 
-        i2c_master_dev_handle_t probe_handle;
+        i2c_master_dev_handle_t probe_handle = nullptr;
         esp_err_t ret = i2c_master_bus_add_device(i2cBus, &probe_cfg, &probe_handle);
         if (ret == ESP_OK) {
             ret = i2c_master_probe(i2cBus, addr, 100);
@@ -330,7 +330,7 @@ void Diagnostics::scanTCA9548Channels(void *busHandle, TCA9548Handler &tca9548Ha
                 probe_cfg.device_address = addr;
                 probe_cfg.scl_speed_hz = 100000;
 
-                i2c_master_dev_handle_t probe_handle;
+                i2c_master_dev_handle_t probe_handle = nullptr;
                 ret = i2c_master_bus_add_device(i2cBus, &probe_cfg, &probe_handle);
                 if (ret == ESP_OK) {
                     ret = i2c_master_probe(i2cBus, addr, 100);
@@ -378,7 +378,7 @@ void Diagnostics::runButtonTestMode(gpio_num_t i2cSda, gpio_num_t i2cScl, TCA954
     i2c_mst_config.trans_queue_depth = 0;
     i2c_mst_config.flags.enable_internal_pullup = true;
 
-    i2c_master_bus_handle_t i2c_bus_handle;
+    i2c_master_bus_handle_t i2c_bus_handle = nullptr;
     ESP_ERROR_CHECK(i2c_new_master_bus(&i2c_mst_config, &i2c_bus_handle));
     ESP_LOGI(TAG, "I2C bus initialized");
 

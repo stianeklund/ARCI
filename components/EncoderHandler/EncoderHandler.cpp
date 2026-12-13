@@ -36,10 +36,10 @@ static constexpr uint64_t BASE_MAX_FREQUENCY_HZ = 60000000; // 60 MHz maximum
 
 // Time to wait after the knob stops turning before sending the final frequency (configurable via Kconfig).
 static constexpr int64_t FINAL_UPDATE_DELAY_US =
-    CONFIG_ENCODER_FINAL_UPDATE_DELAY_MS * 1000; // Convert ms to microseconds
+    int64_t{CONFIG_ENCODER_FINAL_UPDATE_DELAY_MS} * 1000; // Convert ms to microseconds
 // Minimum interval between frequency updates while the knob is actively turning (configurable via Kconfig).
 static constexpr int64_t LIVE_UPDATE_INTERVAL_US =
-    CONFIG_ENCODER_LIVE_UPDATE_INTERVAL_MS * 1000; // Convert ms to microseconds
+    int64_t{CONFIG_ENCODER_LIVE_UPDATE_INTERVAL_MS} * 1000; // Convert ms to microseconds
 
 EncoderHandler::EncoderHandler(const gpio_num_t pinA, const gpio_num_t pinB, radio::RadioManager *radioManager)
     : m_pinA(pinA), m_pinB(pinB), m_radioManager(radioManager), m_taskHandle(nullptr),
@@ -522,7 +522,7 @@ void EncoderHandler::task(const bool movementDetected)
         const int64_t frequencyChange = wholeHz;
 
         // Prevent underflow when subtracting from frequency
-        uint64_t requestedFrequency;
+        uint64_t requestedFrequency = 0;
         if (frequencyChange < 0 && static_cast<uint64_t>(-frequencyChange) > workingFrequency) {
             // Would underflow - clamp to minimum frequency
             requestedFrequency = BASE_MIN_FREQUENCY_HZ;

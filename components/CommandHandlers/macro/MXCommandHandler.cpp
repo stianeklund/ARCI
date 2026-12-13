@@ -179,8 +179,8 @@ bool MXCommandHandler::handleMXA(const RadioCommand &command, ISerialChannel &us
     // Two digit slot: MXA10,05; (length 9)
     if (raw.size() >= 8 && raw[3] >= '1' && raw[3] <= '9') {
         // SET command: MXA<slot>,<macro_id>;
-        uint8_t slot;
-        size_t macro_id_pos;
+        uint8_t slot = 0;
+        size_t macro_id_pos = 0;
 
         // Parse slot number (1-2 digits)
         if (raw[4] == ',') {
