@@ -116,15 +116,15 @@ void test_frame_PS_bare_is_read_from_both_sources() {
 // UI meta commands use a 4-character prefix; params start after 4 chars.
 void test_frame_UI_4char_prefix() {
     // UIPC050; -> prefix "UIPC", params "050", SET from a client. "UIPC" has no dedicated
-    // split branch, so parseParameters falls back to the default numeric parse: "050" -> 50.
+    // split branch, so the raw block is kept as one string param with its width.
     const RadioCommand set = parseSingle("UIPC050;", CommandSource::UsbCdc0);
     TEST_ASSERT_TRUE(set.command == "UIPC");
     TEST_ASSERT_EQUAL(CommandType::Set, set.type);
     TEST_ASSERT_EQUAL_INT(1, static_cast<int>(set.getParamCount()));
     const radio::ParamValue* p0 = set.getParamFast(0);
     TEST_ASSERT_NOT_NULL(p0);
-    TEST_ASSERT_TRUE(p0->isInt());
-    TEST_ASSERT_EQUAL_INT(50, p0->asInt());
+    TEST_ASSERT_TRUE(p0->isString());
+    TEST_ASSERT_TRUE(p0->asString() == "050");
 
     // UIXD; (length 5) -> prefix "UIXD" with no params -> READ query.
     const RadioCommand read = parseSingle("UIXD;", CommandSource::UsbCdc0);
@@ -259,26 +259,95 @@ void test_frame_lowercase_prefix_not_aliased() {
 }
 
 // A parameter value >= ParamValue::SSO_CAPACITY (16) chars is truncated to 15 chars and
-// flagged via wasTruncated(). KY (CW keyer text) can carry long payloads; it falls into
-// the default parse branch and is stored as a single string param.
-void test_frame_param_truncation_flag() {
-    // params = "0ABCDEFGHIJKLMNOP" (17 chars, exceeds SSO_CAPACITY).
-    const RadioCommand cmd = parseSingle("KY0ABCDEFGHIJKLMNOP;", CommandSource::UsbCdc0);
+// flagged via wasTruncated(). originalMessage always keeps the whole frame, which is
+// where handlers read long payloads such as KY text (spec: "KY" + ' ' + 24 chars).
+void test_frame_long_param_kept_in_original_message() {
+    const std::string frame = "KY CQ CQ DE LA1ABC LA1ABC K;";
+    const RadioCommand cmd = parseSingle(frame, CommandSource::UsbCdc0);
     TEST_ASSERT_EQUAL(CommandType::Set, cmd.type);
-    TEST_ASSERT_EQUAL_INT(1, static_cast<int>(cmd.getParamCount()));
+    TEST_ASSERT_TRUE(cmd.originalMessage == frame);
     const radio::ParamValue* p0 = cmd.getParamFast(0);
     TEST_ASSERT_NOT_NULL(p0);
-    TEST_ASSERT_TRUE(p0->isString());
     TEST_ASSERT_TRUE(p0->wasTruncated());
-    TEST_ASSERT_EQUAL_INT(radio::ParamValue::SSO_CAPACITY - 1,
-                          static_cast<int>(p0->asStringView().length()));
 
-    // A value that fits (< 16 chars) is stored intact and not flagged.
-    const RadioCommand fits = parseSingle("KY0SHORT;", CommandSource::UsbCdc0);
-    const radio::ParamValue* q0 = fits.getParamFast(0);
-    TEST_ASSERT_NOT_NULL(q0);
-    TEST_ASSERT_FALSE(q0->wasTruncated());
-    TEST_ASSERT_TRUE(q0->asString() == "0SHORT");
+    // The KY stop form is a single '0' (spec "KYP1;"), stored without reformatting.
+    const RadioCommand stop = parseSingle("KY0;", CommandSource::UsbCdc0);
+    TEST_ASSERT_EQUAL(CommandType::Set, stop.type);
+    TEST_ASSERT_TRUE(stop.getParamFast(0)->asString() == "0");
+}
+
+// ============== Audit 2026-12-13 WS-C1: spec read forms and field widths ==============
+
+// Every spec read form that carries a selector is a READ from a client, and the
+// matching SET form (longer) stays a SET. Source: formats.read in the JSON spec.
+void test_frame_parameterized_reads_from_client_are_read() {
+    const char* reads[] = {"SQ0;", "EQ00;", "EQ17;", "MR0 05;", "MR1300;", "SS00;", "SS94;",
+                           "SU0;", "SU1;", "AS005;", "AG0;", "SM0;", "CD0;", "CD1;",
+                           "EX0060000;", "VS0;", "VS3;", "VS4;"};
+    for (const char* frame : reads) {
+        TEST_ASSERT_EQUAL_MESSAGE(CommandType::Read, parseSingle(frame, CommandSource::UsbCdc0).type, frame);
+        TEST_ASSERT_EQUAL_MESSAGE(CommandType::Read, parseSingle(frame, CommandSource::Tcp1).type, frame);
+    }
+    const char* sets[] = {"SQ0050;", "EQ013;", "SS0000014000000;", "SU0000000000000;",
+                          "AS0050001407400020;", "AG0128;", "CD01;", "VS01;", "VS2;"};
+    for (const char* frame : sets) {
+        TEST_ASSERT_EQUAL_MESSAGE(CommandType::Set, parseSingle(frame, CommandSource::UsbCdc0).type, frame);
+    }
+}
+
+// The read selector is kept as one raw string param (e.g. MR's space-padded channel).
+void test_frame_parameterized_read_keeps_selector() {
+    const RadioCommand mr = parseSingle("MR0 05;", CommandSource::UsbCdc0);
+    TEST_ASSERT_EQUAL(CommandType::Read, mr.type);
+    TEST_ASSERT_EQUAL_INT(1, static_cast<int>(mr.getParamCount()));
+    TEST_ASSERT_TRUE(mr.getParamFast(0)->asString() == "0 05");
+
+    const RadioCommand as = parseSingle("AS005;", CommandSource::UsbCdc0);
+    TEST_ASSERT_TRUE(as.getParamFast(0)->asString() == "005");
+}
+
+// From the radio, only the selector reads that were already reads stay Read
+// (AG0;, CD0;, SM0;, EX...0000;). Others are Answers as before.
+void test_frame_remote_selector_classification_unchanged() {
+    TEST_ASSERT_EQUAL(CommandType::Read, parseSingle("AG0;", CommandSource::Remote).type);
+    TEST_ASSERT_EQUAL(CommandType::Read, parseSingle("SM0;", CommandSource::Remote).type);
+    TEST_ASSERT_EQUAL(CommandType::Read, parseSingle("EX0060000;", CommandSource::Remote).type);
+    TEST_ASSERT_EQUAL(CommandType::Answer, parseSingle("SQ0;", CommandSource::Remote).type);
+    TEST_ASSERT_EQUAL(CommandType::Answer, parseSingle("SU0;", CommandSource::Remote).type);
+    TEST_ASSERT_EQUAL(CommandType::Answer, parseSingle("EQ013;", CommandSource::Remote).type);
+    TEST_ASSERT_EQUAL(CommandType::Answer, parseSingle("SQ0050;", CommandSource::Remote).type);
+}
+
+// Out-of-shape selectors are not reads: "AI0;" stays a SET (it must never record a
+// pending query), and selectors outside the spec bounds are not promoted to reads.
+void test_frame_non_spec_selectors_are_not_reads() {
+    TEST_ASSERT_EQUAL(CommandType::Set, parseSingle("AI0;", CommandSource::UsbCdc0).type);
+    TEST_ASSERT_EQUAL(CommandType::Set, parseSingle("EQ80;", CommandSource::UsbCdc0).type);
+    TEST_ASSERT_EQUAL(CommandType::Set, parseSingle("SS05;", CommandSource::UsbCdc0).type);
+    TEST_ASSERT_EQUAL(CommandType::Set, parseSingle("EX0061234;", CommandSource::UsbCdc0).type);
+}
+
+// Fixed-width digit fields keep their width: "AC010;" is "010", not int 10, and a
+// 13-digit SU set is not collapsed to "0".
+void test_frame_fixed_width_digits_keep_width() {
+    const RadioCommand ac = parseSingle("AC010;", CommandSource::Remote);
+    TEST_ASSERT_EQUAL(CommandType::Answer, ac.type);
+    TEST_ASSERT_TRUE(ac.getParamFast(0)->isString());
+    TEST_ASSERT_TRUE(ac.getParamFast(0)->asString() == "010");
+
+    const RadioCommand su = parseSingle("SU0000000000000;", CommandSource::UsbCdc0);
+    TEST_ASSERT_TRUE(su.getParamFast(0)->asString() == "0000000000000");
+
+    const RadioCommand vg = parseSingle("VG005;", CommandSource::UsbCdc0);
+    TEST_ASSERT_TRUE(vg.getParamFast(0)->asString() == "005");
+}
+
+// IS: P1 is a literal space (spec "ISP1P2P2P2P2;"), stored without it so the
+// 4-digit shift still parses as a number.
+void test_frame_IS_drops_literal_space() {
+    const RadioCommand is = parseSingle("IS 0100;", CommandSource::UsbCdc0);
+    TEST_ASSERT_EQUAL(CommandType::Set, is.type);
+    TEST_ASSERT_TRUE(is.getParamFast(0)->asString() == "0100");
 }
 
 extern "C" void run_cat_parser_frame_tests(void) {
@@ -307,5 +376,13 @@ extern "C" void run_cat_parser_frame_tests(void) {
     RUN_TEST(test_frame_no_terminator_rejected);
     RUN_TEST(test_frame_unknown_prefix_still_parses);
     RUN_TEST(test_frame_lowercase_prefix_not_aliased);
-    RUN_TEST(test_frame_param_truncation_flag);
+    RUN_TEST(test_frame_long_param_kept_in_original_message);
+
+    // Audit 2026-12-13 WS-C1
+    RUN_TEST(test_frame_parameterized_reads_from_client_are_read);
+    RUN_TEST(test_frame_parameterized_read_keeps_selector);
+    RUN_TEST(test_frame_remote_selector_classification_unchanged);
+    RUN_TEST(test_frame_non_spec_selectors_are_not_reads);
+    RUN_TEST(test_frame_fixed_width_digits_keep_width);
+    RUN_TEST(test_frame_IS_drops_literal_space);
 }

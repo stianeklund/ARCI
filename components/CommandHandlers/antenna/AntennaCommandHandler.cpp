@@ -185,73 +185,32 @@ bool AntennaCommandHandler::handleAN(const RadioCommand& command,
 
 
 AntennaCommandHandler::ACParams AntennaCommandHandler::parseACParams(const RadioCommand& command) const {
+    // ACP1P2P3: three 1-digit flags. Read from originalMessage so "010" keeps all
+    // three positions.
     ACParams result = {0, 0, 0, false};
-
-    if (command.paramsEmpty()) {
+    const std::string_view params = cat::ParserUtils::getParameters(command.originalMessage);
+    if (params.size() != 3) {
         return result;
     }
 
-    std::string paramStr;
-    if (command.paramCount > 0) {
-        const auto &p = command.inlineParams[0];
-        if (p.isString()) {
-            paramStr = p.asString();
-        } else if (p.isInt()) {
-            paramStr = std::to_string(p.asInt());
-        } else {
-            return result;
-        }
-    } else {
-        return result;
-    }
-    
-    // Handle both single digit and 3-digit formats
-    if (paramStr.length() == 1) {
-        // Single digit - interpret as "00X" format
-        result.rxAt = 0;
-        result.txAt = 0;
-        result.tuning = paramStr[0] - '0';
-    } else if (paramStr.length() == 3) {
-        // 3-digit format: P1P2P3
-        result.rxAt = paramStr[0] - '0';
-        result.txAt = paramStr[1] - '0';  
-        result.tuning = paramStr[2] - '0';
-    } else {
-        return result;
-    }
-    
-    // Validate ranges
+    result.rxAt = params[0] - '0';
+    result.txAt = params[1] - '0';
+    result.tuning = params[2] - '0';
+
     if (result.rxAt >= 0 && result.rxAt <= 1 &&
         result.txAt >= 0 && result.txAt <= 1 &&
         result.tuning >= 0 && result.tuning <= 1) {
         result.valid = true;
     }
-    
+
     return result;
 }
 
 AntennaCommandHandler::ANParams AntennaCommandHandler::parseANParams(const RadioCommand& command) const {
     ANParams result = {1, 0, 0, false};
 
-    if (command.paramsEmpty()) {
-        return result;
-    }
-
-    std::string paramStr;
-    if (command.paramCount > 0) {
-        const auto &p = command.inlineParams[0];
-        if (p.isString()) {
-            paramStr = p.asString();
-        } else if (p.isInt()) {
-            paramStr = std::to_string(p.asInt());
-        } else {
-            return result;
-        }
-    } else {
-        return result;
-    }
-    
     // Expect 3-digit format: P1P2P3
+    const std::string_view paramStr = cat::ParserUtils::getParameters(command.originalMessage);
     if (paramStr.length() != 3) {
         return result;
     }

@@ -256,46 +256,40 @@ bool ToneSquelchCommandHandler::handleCT(const RadioCommand& command,
 bool ToneSquelchCommandHandler::handleSQ(const RadioCommand& cmd,
                                         ISerialChannel& radioSerial,
                                         ISerialChannel& usbSerial,
-                                        RadioManager& rm) const {
-    // SQ - Squelch level
+                                        RadioManager& rm) {
+    // SQ - Squelch level. Read SQP1; (P1 = 0), set/answer SQP1P2P2P2;
     if (isQuery(cmd)) {
-        // Squelch changes occasionally - use 5s TTL
-        return handleLocalQueryStandard(
-            cmd, radioSerial, usbSerial, rm,
-            "SQ", TTL_STATUS,
-            [](const RadioState& st) {
-                // Return default mid-level (state not tracked)
-                return buildCommand("SQ", "0050");
-            },
-            "0"  // Query parameter required by SQ
-        );
+        // The squelch level is not kept in RadioState, so every local read goes to
+        // the radio and its answer is routed back to the interface that asked.
+        if (shouldSendToRadio(cmd)) {
+            const uint64_t nowUs = esp_timer_get_time();
+            if (cmd.source != CommandSource::Macro) {
+                rm.getState().queryTracker.recordQuery("SQ", nowUs);
+                rm.noteQueryOrigin("SQ", cmd.source, nowUs);
+            }
+            sendToRadio(radioSerial, "SQ0;");
+        }
+        return true;
     }
 
+    const std::optional<int> squelchLevel = parseSquelchLevel(cmd);
+
     if (isSet(cmd)) {
-        int squelchLevel = parseSquelchLevel(cmd);
-        if (squelchLevel < MIN_SQUELCH_LEVEL || squelchLevel > MAX_SQUELCH_LEVEL) {
-            ESP_LOGW(TAG, "Invalid squelch level in SQ command: %d", squelchLevel);
+        if (!squelchLevel) {
+            ESP_LOGW(TAG, "Invalid SQ set: %s", cmd.originalMessage.c_str());
             return false;
         }
-
         if (shouldSendToRadio(cmd)) {
-            // SQ read format (SQ0;) has P1 param, so parser classifies it as Set.
-            // Record query so the response gets forwarded in AI0 mode.
-            if (cmd.isCatClient()) {
-                rm.getState().queryTracker.recordQuery("SQ", esp_timer_get_time());
-            }
-            sendToRadio(radioSerial, formatResponseSub3D("SQ", 0, squelchLevel));
+            sendToRadio(radioSerial, formatResponseSub3D("SQ", 0, *squelchLevel));
         }
-
-        ESP_LOGD(TAG, "Squelch level set to %d", squelchLevel);
+        ESP_LOGD(TAG, "Squelch level set to %d", *squelchLevel);
         return true;
     }
 
     if (cmd.type == CommandType::Answer) {
-        int squelchLevel = parseSquelchLevel(cmd);
-        if (squelchLevel >= MIN_SQUELCH_LEVEL && squelchLevel <= MAX_SQUELCH_LEVEL) {
+        if (squelchLevel) {
             rm.getState().commandCache.update("SQ", esp_timer_get_time());
-            routeAnswerResponse(cmd, formatResponseSub3D("SQ", 0, squelchLevel), usbSerial, rm);
+            routeAnswerResponse(cmd, formatResponseSub3D("SQ", 0, *squelchLevel), usbSerial, rm);
         }
         return true;
     }
@@ -395,8 +389,16 @@ int ToneSquelchCommandHandler::parseToneNumber(const RadioCommand& command) cons
     return getIntParam(command, 0, -1);
 }
 
-int ToneSquelchCommandHandler::parseSquelchLevel(const RadioCommand& command) const {
-    return getIntParam(command, 0, -1);
+std::optional<int> ToneSquelchCommandHandler::parseSquelchLevel(const RadioCommand& command) {
+    const std::string_view params = cat::ParserUtils::getParameters(command.originalMessage);
+    if (params.size() != 4 || params.front() != '0') {
+        return std::nullopt;
+    }
+    const auto level = cat::ParserUtils::parseNumber<int>(params.substr(1));
+    if (!level || *level < MIN_SQUELCH_LEVEL || *level > MAX_SQUELCH_LEVEL) {
+        return std::nullopt;
+    }
+    return level;
 }
 
 int ToneSquelchCommandHandler::parseDcsCode(const RadioCommand& command) const {

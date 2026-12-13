@@ -32,17 +32,26 @@ private:
                   ISerialChannel& usbSerial,
                   RadioManager& radioManager);
     
-    bool handleSS(const RadioCommand& command,
-                  ISerialChannel& radioSerial,
-                  ISerialChannel& usbSerial,
-                  RadioManager& radioManager);
-    
-    bool handleSU(const RadioCommand& command,
-                  ISerialChannel& radioSerial,
-                  ISerialChannel& usbSerial,
-                  RadioManager& radioManager);
-    
-    // No extra helpers; parameters forwarded as-is to radio for SS/SU
+    static bool handleSS(const RadioCommand& command,
+                         ISerialChannel& radioSerial,
+                         ISerialChannel& usbSerial,
+                         RadioManager& radioManager);
+
+    static bool handleSU(const RadioCommand& command,
+                         ISerialChannel& radioSerial,
+                         ISerialChannel& usbSerial,
+                         RadioManager& radioManager);
+
+    /// Shared SS/SU flow: forward reads with query origin, validate + forward sets,
+    /// route answers. Frames are taken from originalMessage verbatim.
+    static bool handleForwardedEntry(const RadioCommand& command,
+                                     ISerialChannel& radioSerial,
+                                     ISerialChannel& usbSerial,
+                                     RadioManager& radioManager,
+                                     bool (*isValidSet)(std::string_view));
+
+    static bool isValidScanGroupSet(std::string_view params);
+    static bool isValidSlowScanSet(std::string_view params);
 };
 
 } // namespace radio

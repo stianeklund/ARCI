@@ -1958,7 +1958,8 @@ namespace {
         tearDownTestRadioManager();
     }
 
-    // Test: MR0000; is synthesized locally (not forwarded to radio)
+    // Test: MR0 05; (spec read MRP1P2P2P2;, space-padded channel) is forwarded to the
+    // radio verbatim and the radio's answer is routed back to CDC0 in AI0 mode.
     void test_MR_AI0_forwards_query_response() {
         setUpTestRadioManager();
 
@@ -1967,37 +1968,37 @@ namespace {
         mockRadioSerial.sentMessages.clear();
         mockUsbSerial.sentMessages.clear();
 
-        // Programmer sends MR0000; (memory read channel 0)
-        testRadioManager->getLocalCATHandler().parseMessage("MR0000;");
+        testRadioManager->getLocalCATHandler().parseMessage("MR0 05;");
 
-        // MR should NOT be forwarded to radio (synthesized locally)
         bool sentToRadio = false;
         for (const auto& msg : mockRadioSerial.sentMessages) {
-            if (msg.find("MR0") != std::string::npos) {
+            if (msg == "MR0 05;") {
                 sentToRadio = true;
                 break;
             }
         }
-        TEST_ASSERT_FALSE_MESSAGE(sentToRadio, "MR0000; should be synthesized locally, not sent to radio");
+        TEST_ASSERT_TRUE_MESSAGE(sentToRadio, "MR0 05; must be forwarded to the radio unchanged");
 
-        // Synthesized response MUST be sent to CDC0 immediately
-        bool foundMRResponse = false;
+        bool answeredLocally = false;
         for (const auto& msg : mockUsbSerial.sentMessages) {
-            if (msg.find("MR0000") != std::string::npos) {
-                foundMRResponse = true;
-                // Verify response has correct spec format (42 chars for empty channel)
-                TEST_ASSERT_TRUE_MESSAGE(msg.length() >= 42,
-                    "MR response must have full spec format (>= 42 chars)");
-                // Verify P1=0 (simplex), P2P3=000 (channel 0)
-                TEST_ASSERT_EQUAL_MESSAGE('0', msg[2], "P1 should be '0' (simplex)");
-                TEST_ASSERT_EQUAL_MESSAGE('0', msg[3], "P2 should be '0' (hundreds)");
-                TEST_ASSERT_EQUAL_MESSAGE('0', msg[4], "P3[0] should be '0' (tens)");
-                TEST_ASSERT_EQUAL_MESSAGE('0', msg[5], "P3[1] should be '0' (ones)");
+            if (msg.starts_with("MR")) {
+                answeredLocally = true;
                 break;
             }
         }
-        TEST_ASSERT_TRUE_MESSAGE(foundMRResponse,
-            "Synthesized MR response must be sent to CDC0 immediately");
+        TEST_ASSERT_FALSE_MESSAGE(answeredLocally, "MR must not be answered before the radio replies");
+
+        const std::string answer = "MR0 0500014074000200000000000000000000000;";
+        testRadioManager->getRemoteCATHandler().parseMessage(answer);
+
+        bool foundMRResponse = false;
+        for (const auto& msg : mockUsbSerial.sentMessages) {
+            if (msg == answer) {
+                foundMRResponse = true;
+                break;
+            }
+        }
+        TEST_ASSERT_TRUE_MESSAGE(foundMRResponse, "Radio MR answer must be routed to CDC0");
         tearDownTestRadioManager();
     }
 

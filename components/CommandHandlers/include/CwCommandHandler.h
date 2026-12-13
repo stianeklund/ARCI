@@ -60,7 +60,6 @@ public:
     int parseSpeed(const RadioCommand& command) const;
     int parseDelay(const RadioCommand& command) const;
     int parseThreshold(const RadioCommand& command) const;
-    std::string parseText(const RadioCommand& command) const;
     bool isValidSpeed(int speed) const;
     bool isValidDelay(int delay) const;
     bool isValidThreshold(int threshold) const;

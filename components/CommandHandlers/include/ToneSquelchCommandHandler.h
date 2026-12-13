@@ -1,6 +1,7 @@
 #pragma once
 
 #include "BaseCommandHandler.h"
+#include <optional>
 
 namespace radio {
 
@@ -45,10 +46,10 @@ private:
                   ISerialChannel& usbSerial,
                   RadioManager& radioManager);
     
-    bool handleSQ(const RadioCommand& cmd,
-                  ISerialChannel& radioSerial,
-                  ISerialChannel& usbSerial,
-                  RadioManager& rm) const;
+    static bool handleSQ(const RadioCommand& cmd,
+                         ISerialChannel& radioSerial,
+                         ISerialChannel& usbSerial,
+                         RadioManager& rm);
     
     bool handleDQ(const RadioCommand& command,
                   ISerialChannel& radioSerial,
@@ -62,8 +63,10 @@ private:
     
     // Helper functions
     int parseToneNumber(const RadioCommand& command) const;
-    int parseSquelchLevel(const RadioCommand& command) const;
     int parseDcsCode(const RadioCommand& command) const;
+
+    /// SQP1P2P2P2: P1 must be 0, P2 a 3-digit level in range. nullopt otherwise.
+    static std::optional<int> parseSquelchLevel(const RadioCommand& command);
     
     // Constants
     static constexpr int MIN_TONE_NUMBER = 0;   // TN command accepts 00-42 per JSON spec

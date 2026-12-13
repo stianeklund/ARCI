@@ -1,4 +1,5 @@
 #include "CatParser.h"
+#include "CatReadForms.h"
 #include "esp_log.h"
 #include <algorithm>
 
@@ -106,8 +107,13 @@ namespace radio {
         // Create RadioCommand with original message
         RadioCommand command(std::string(prefix), type, source, std::string(frame));
 
-        // Parse parameters if present (uses SSO inline storage for zero-allocation)
-        if (type == CommandType::Set || type == CommandType::Answer || prefix == "EX") {
+        if (type == CommandType::Read) {
+            // A parameterised read keeps its selector block intact as one string
+            // param (e.g. "0" for SQ0;, "005" for AS005;, "0 05" for MR0 05;).
+            if (!params.empty()) {
+                command.addParam(params);
+            }
+        } else {
             parseParameters(command, params, prefix);
         }
 
@@ -128,31 +134,6 @@ namespace radio {
 
         ESP_LOGV(CatParser::TAG, "Parsed command: %s", command.describe().c_str());
         return command;
-    }
-
-    CommandType CatParser::determineSetCommandType(const CommandSource source, const std::string_view prefix,
-                                                   const std::string_view params) {
-        if (RadioCommand::isLocalSource(source) && setOnlyCommandPrefixes(prefix) == CommandType::Set) {
-            return CommandType::Set;
-        }
-
-        // if local origin & params, it's a SET, we don't send ANSWER's
-        if (RadioCommand::isLocalSource(source) && !params.empty()) {
-            return CommandType::Set;
-        }
-
-        // Remote source with parameters is typically an ANSWER
-        if (source == CommandSource::Remote && !params.empty()) {
-            return CommandType::Answer;
-        }
-        
-        // Remote source with empty parameters (shouldn't happen for AG commands but handle gracefully)
-        if (source == CommandSource::Remote && params.empty()) {
-            ESP_LOGI(CatParser::TAG, "Received CAT command prefix: %.*s with CommandSource::Remote with empty params",
-                     static_cast<int>(prefix.size()), prefix.data());
-        }
-
-        return CommandType::Unknown;
     }
 
     /**
@@ -206,46 +187,18 @@ namespace radio {
             return CommandType::Answer;
         }
 
-        // Special cases where a minimal selector parameter still indicates a Read query
-        // CD0; / CD1; / CD2; are queries selecting sub-function, not sets
-        if (prefix == "CD" && params.length() == 1u) {
+        // Spec read forms that carry a selector (SQ0;, EQ00;, MR0 05;, EX0060000;, ...).
+        // From the radio only the selector reads that were already reads (AG0;, CD0;,
+        // SM0;, EX...0000;) stay Read; every other Remote frame remains an Answer.
+        if (cat::isParameterizedRead(prefix, params, source == CommandSource::Remote)) {
             return CommandType::Read;
         }
 
-        if (prefix == "SM" && params == "0") {
-            return CommandType::Read;
-        }
-
-        // EX commands: 7 chars = READ (menu + "0000"), 8+ chars depends on source
-        if (prefix == "EX") {
-            if (params.length() == 7) {
-                return CommandType::Read;
-            }
-            // 8+ chars: Usb/Display=SET, Remote=ANSWER (radio response)
-            if (RadioCommand::isLocalSource(source)) {
-                return CommandType::Set;
-            }
-            return CommandType::Answer;
-        }
-
-        // Special handling for AG commands based on CAT specification
-        if (prefix == "AG") {
-            // AG with single parameter (AG0;) = read command
-            // AG with multiple parameters (AG0123;) = set command
-            if (params.length() == 1) {
-                return CommandType::Read;
-            }
-            return determineSetCommandType(source, prefix, params);
-        }
-
-        // Frame has parameters - determine if it's Set or Answer based on source and context
+        // Any other frame with parameters is a SET from a local source and an ANSWER
+        // from the radio.
         if (RadioCommand::isLocalSource(source)) {
-            // Commands that arrive from USB CDC, the display or our panel interface are likely set commands
             return CommandType::Set;
         }
-
-        // Check if this might be an unsolicited update from radio
-        // For now, treat all remote frames with parameters as Answer
         return CommandType::Answer;
     }
 
@@ -258,13 +211,11 @@ namespace radio {
             return;
         }
 
-        // Commands that preserve string format (frequencies, multi-field data)
-        if (commandPrefix == "FA" || commandPrefix == "FB" || commandPrefix == "SP" || commandPrefix == "RU" ||
-            commandPrefix == "RD" || commandPrefix == "XO" || commandPrefix == "EX" || commandPrefix == "AN" ||
-            commandPrefix == "EQ" || commandPrefix == "SS") {
-            // Frequency/extended parameters - keep as string to preserve leading zeros
-            command.addParam(paramStr);
-        } else if (commandPrefix == "SM" || commandPrefix == "RM") {
+        // Every parameter is stored as the raw wire text so fixed-width digit fields
+        // keep their width ("010" stays "010"). Handlers that need a number use
+        // getIntParam(), which parses the string. Prefixes listed here split the block
+        // into the spec's fields; all others keep it as a single string param.
+        if (commandPrefix == "SM" || commandPrefix == "RM") {
             // SM/RM answers have fixed-width P1(1) + P2(4) fields. Preserve
             // P2 as a string so its four-digit wire width is not lost.
             command.addParam(paramStr.substr(0, 1));
@@ -276,14 +227,6 @@ namespace radio {
             command.addParam(paramStr.substr(0, 1)); // Selector ('0','1','2')
             if (paramStr.length() > 1) {
                 command.addParam(paramStr.substr(1));
-            }
-        } else if (commandPrefix == "MD" || commandPrefix == "DA" ||
-                   commandPrefix == "AG" || commandPrefix == "RG") {
-            // Numeric parameters - try to parse as int
-            if (const int value = cat::ParserUtils::parseInt(paramStr); value >= 0) {
-                command.addParam(value);
-            } else {
-                command.addParam(paramStr);
             }
         } else if (commandPrefix == "LM") {
             // LM: VGS-1 recorder - LMP1P2; (P1=mode, P2=channel)
@@ -311,16 +254,10 @@ namespace radio {
             } else if (paramStr.length() >= 2) {
                 command.addParam(paramStr); // SET format
             }
-        } else if (commandPrefix == "MC") {
-            // MC: Memory channel - preserve space for 100-series channels
-            command.addParam(paramStr);
-        } else if (commandPrefix == "PR") {
-            // PR: Speech Processor enable - try int first
-            if (const int value = cat::ParserUtils::parseInt(paramStr); value >= 0) {
-                command.addParam(value);
-            } else {
-                command.addParam(paramStr);
-            }
+        } else if (commandPrefix == "IS") {
+            // IS: ISP1P2P2P2P2; P1 is a literal space, P2 the 4-digit shift.
+            // Store P2 alone so getIntParam() can parse it.
+            command.addParam(paramStr.front() == ' ' ? paramStr.substr(1) : paramStr);
         } else if (commandPrefix == "AS") {
             // AS: Auto Mode channel - SET(16 chars) or READ(3 chars) format
             if (paramStr.length() >= 16) {
@@ -351,12 +288,7 @@ namespace radio {
             // we intentionally store nothing for IF and leave the fields to the
             // zero-allocation, on-demand parse in the handler.
         } else {
-            // Default: try int first, fall back to string
-            if (const int value = cat::ParserUtils::parseInt(paramStr); value >= 0) {
-                command.addParam(value);
-            } else {
-                command.addParam(paramStr);
-            }
+            command.addParam(paramStr);
         }
     }
 
