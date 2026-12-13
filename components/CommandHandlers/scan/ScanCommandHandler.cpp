@@ -84,6 +84,9 @@ bool ScanCommandHandler::handleForwardedEntry(const RadioCommand& command,
     // ARCI keeps no copy of these tables: reads go to the radio with the query
     // origin recorded, sets are checked against the spec and rebuilt, answers routed.
     if (isQuery(command)) {
+        if (!isSpecRead(command)) {
+            return false;
+        }
         if (shouldSendToRadio(command)) {
             const uint64_t nowUs = esp_timer_get_time();
             if (command.source != CommandSource::Macro) {

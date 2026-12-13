@@ -172,6 +172,9 @@ bool MemoryCommandHandler::handleMR(const RadioCommand& command,
     // MR - Memory read. Spec has no set form: read MRP1P2P2P2; (P1 = simplex/split,
     // P2 = space-padded channel), answer is the full channel record.
     if (isQuery(command)) {
+        if (!isSpecRead(command)) {
+            return false;
+        }
         // ARCI keeps no memory-channel records, so the read always goes to the radio.
         // The query origin routes the answer back to the interface that asked.
         if (shouldSendToRadio(command)) {
