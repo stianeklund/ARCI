@@ -224,7 +224,7 @@ int TcpCatBridge::acceptClient() {
             clients_[i].acceptTick = now;
             clients_[i].bytesRx = 0;
             clients_[i].bytesTx = 0;
-            clients_[i].pendingLen = 0;
+            clients_[i].rxFrames.reset();
             clients_[i].txPending = 0;
 
             // Disable Nagle's algorithm to minimize latency for small CAT frames
@@ -321,8 +321,8 @@ void TcpCatBridge::processClientInput(int clientIdx, const uint8_t* data, size_t
 
     // Process one frame at a time: lock → extract one complete frame → unlock → dispatch.
     // This prevents ABBA deadlock (clientsMutex_ → dispatchMutex_ vs reverse order)
-    // while keeping stack usage minimal (~128 bytes vs ~2KB+ for batching).
-    static constexpr size_t MAX_FRAME_LEN = 128; // CAT commands are <=64 bytes; generous limit
+    // while keeping stack usage minimal (one frame copy vs ~2KB+ for batching).
+    // The client's assembler is only touched under clientsMutex_.
     char frameData[MAX_FRAME_LEN];
     size_t inputPos = 0;
 
@@ -342,51 +342,21 @@ void TcpCatBridge::processClientInput(int clientIdx, const uint8_t* data, size_t
             while (inputPos < length) {
                 const unsigned char ch = data[inputPos++];
 
-                // Strip all control characters except ';' (matches USB CDC sanitization)
+                // Strip all control characters except ';'
                 if (isControlChar(ch)) {
                     continue;
                 }
 
-                // Handle buffer overflow: drop oldest data, keep newest (matches USB CDC behavior)
-                if (client.pendingLen >= COMMAND_BUFFER_SIZE) {
-                    size_t lastDelim = 0;
-                    for (size_t j = 0; j < client.pendingLen; ++j) {
-                        if (client.pendingBuffer[j] == ';') {
-                            lastDelim = j + 1;
-                        }
-                    }
-
-                    if (lastDelim > 0 && lastDelim < client.pendingLen) {
-                        const size_t keep = client.pendingLen - lastDelim;
-                        memmove(client.pendingBuffer.data(), client.pendingBuffer.data() + lastDelim, keep);
-                        client.pendingLen = keep;
-                        ESP_LOGW(TAG, "Client %d buffer overflow: dropped %zu bytes, kept %zu",
-                                 clientIdx, lastDelim, keep);
-                    } else {
-                        const size_t drop = COMMAND_BUFFER_SIZE / 2;
-                        const size_t keep = client.pendingLen - drop;
-                        memmove(client.pendingBuffer.data(), client.pendingBuffer.data() + drop, keep);
-                        client.pendingLen = keep;
-                        ESP_LOGW(TAG, "Client %d buffer overflow: dropped %zu bytes, kept %zu",
-                                 clientIdx, drop, keep);
-                    }
-                }
-
-                client.pendingBuffer[client.pendingLen++] = static_cast<char>(ch);
-
-                if (ch == ';') {
-                    if (client.pendingLen > MAX_FRAME_LEN) {
-                        // Oversized frame (> MAX_FRAME_LEN before terminator): discard
-                        // rather than truncate-and-emit a terminator-less frame, which
-                        // would desync the client stream. CAT frames are <=64 bytes.
-                        ESP_LOGW(TAG, "Client %d oversized frame (%zu B): discarded",
-                                 clientIdx, client.pendingLen);
-                        client.pendingLen = 0;
-                        continue; // keep scanning remaining input for the next frame
-                    }
-                    memcpy(frameData, client.pendingBuffer.data(), client.pendingLen);
-                    frameLen = client.pendingLen;   // <= MAX_FRAME_LEN, no truncation
-                    client.pendingLen = 0;
+                const CatFrameEvent event = client.rxFrames.push(ch, [&](const std::string_view complete) {
+                    memcpy(frameData, complete.data(), complete.size());
+                    frameLen = complete.size();
+                });
+                if (event == CatFrameEvent::Overflow) {
+                    // Discard rather than truncate-and-emit a terminator-less frame,
+                    // which would desync the client stream.
+                    ESP_LOGW(TAG, "Client %d frame exceeds %zu bytes: discarded through next ';'",
+                             clientIdx, MAX_FRAME_LEN);
+                } else if (event == CatFrameEvent::Frame) {
                     gotFrame = true;
                     break; // Exit inner loop to dispatch this frame
                 }
@@ -581,7 +551,7 @@ void TcpCatBridge::requestCloseLocked(int clientIdx) {
 
     client.closePending = true;
     client.authenticated = false;  // stop routing radio output to it
-    client.pendingLen = 0;
+    client.rxFrames.reset();
     client.txPending = 0;
     // lwIP treats SHUT_RDWR as a close of the TCP connection but keeps the fd
     // allocated, and signals the socket's select() waiters, so the bridge task
@@ -607,7 +577,7 @@ void TcpCatBridge::releaseClientLocked(int clientIdx) {
     client.connected = false;
     client.closePending = false;
     client.authenticated = false;
-    client.pendingLen = 0;
+    client.rxFrames.reset();
     client.txPending = 0;
     clientCount_.fetch_sub(1);
 }

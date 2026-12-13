@@ -10,6 +10,7 @@
 #include <functional>
 #include <string_view>
 #include "rtos_mutex.h"
+#include "CatFrameAssembler.h"
 
 // Fallback defaults so the unit compiles before sdkconfig is regenerated from
 // Kconfig. The build system force-includes sdkconfig.h, which overrides these.
@@ -252,7 +253,10 @@ private:
     static constexpr int MAX_CLIENTS = CONFIG_TCP_CAT_BRIDGE_MAX_CLIENTS;
     static constexpr int BUFFER_SIZE = CONFIG_TCP_CAT_BRIDGE_BUFFER_SIZE;
     static constexpr int SELECT_TIMEOUT_MS = CONFIG_TCP_CAT_BRIDGE_SELECT_TIMEOUT_MS;
-    static constexpr size_t COMMAND_BUFFER_SIZE = BUFFER_SIZE * 2;
+    // Longest client frame accepted (';' included, control characters
+    // stripped). CAT commands are <= 64 bytes; longer frames are discarded
+    // through the next ';'.
+    static constexpr size_t MAX_FRAME_LEN = 128;
     static constexpr int MIN_STACK_DEPTH = 6144;
 
     // Minimum interval between accepted connections (blunts reconnect-loop DoS)
@@ -289,8 +293,7 @@ private:
         TickType_t acceptTick = 0;    // tick at accept, for the auth deadline
         uint64_t bytesRx = 0;
         uint64_t bytesTx = 0;
-        std::array<char, COMMAND_BUFFER_SIZE> pendingBuffer{};
-        size_t pendingLen = 0;
+        CatFrameAssembler<MAX_FRAME_LEN> rxFrames;    // partial inbound frame
         std::array<char, PENDING_TX_SIZE> txBuffer{}; // unsent frame remainder (would-block)
         size_t txPending = 0;                          // bytes queued in txBuffer
     };

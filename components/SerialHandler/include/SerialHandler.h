@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ISerialChannel.h"
+#include "CatFrameAssembler.h"
 #include "driver/uart.h"
 #include "esp_err.h"
 #include "esp_timer.h"
@@ -36,21 +37,22 @@ public:
     void processReceivedData(const uint8_t* data, size_t len);
     // Called after the driver dropped RX bytes (hw FIFO overflow / ring buffer
     // full): drops the partial frame and discards input through the next ';'.
-    void resyncAfterRxLoss();
+    void markRxLoss();
 
 private:
     uart_port_t m_uart_num;
-    char m_accum[MAX_MESSAGE_LENGTH]{};
-    size_t m_accum_len{0};
-    // Set when an over-length, terminator-less frame overflowed the accumulator
-    // at end-of-chunk (buffer full, no ';' seen yet), or when the driver dropped
-    // RX bytes (resyncAfterRxLoss). While set, every subsequent byte is
-    // discarded until the next END_MARKER so the tail of a broken frame can
-    // never be mistaken for, or spliced into, a fresh, valid command.
-    bool m_discardUntilTerminator{false};
+    // Frames of up to MAX_MESSAGE_LENGTH bytes (';' included). Longer frames and
+    // RX gaps are discarded through the next ';', never truncated or spliced.
+    CatFrameAssembler<MAX_MESSAGE_LENGTH> m_assembler;
     // Last byte of the previous RX chunk, so error-frame detection can tell a
     // bare "O;" from the tail of "TO;" split across chunks. ';' = stream start.
     uint8_t m_lastRxByte{';'};
+
+    // Byte filter applied before the assembler: drops control characters and,
+    // on the radio UART, bytes that cannot start a CAT response.
+    bool acceptRxByte(uint8_t byte, size_t pos) const;
+    // Sink for complete frames: locates the command start, queues it, wakes the consumer.
+    void queueFrame(std::string_view frame);
 
     static constexpr size_t QUEUE_CAPACITY = 64;  // Increased to handle high traffic in AI2/AI4 modes
     struct MsgSlot {

@@ -25,6 +25,15 @@ class ISerialChannel {
 - **UsbCdc**: USB CDC-ACM implementation
 - **TcpCatBridge**: TCP socket implementation (internal)
 
+## CatFrameAssembler
+
+`CatFrameAssembler<N>` (header-only) splits a byte stream into `;`-terminated
+frames in a fixed N-byte buffer. All three transports use it: UART (N = 64),
+USB CDC (N = 256) and TCP (N = 128). One rule everywhere: a frame longer than
+N bytes, or an input gap reported with `markRxLoss()`, is discarded through
+the next `;`; frames are never truncated or spliced. Byte filtering (control
+characters, start-of-frame checks) stays with each transport.
+
 ## Usage
 
 Used by `CATHandler` and `RadioManager` for source-agnostic serial communication.

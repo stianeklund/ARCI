@@ -14,11 +14,6 @@ public:
     explicit MockSerialHandler(uart_port_t uart_num = UART_NUM_0);
     ~MockSerialHandler() override;
 
-    // Mock-specific UART setup methods (not part of interface)
-    esp_err_t setupUart(int baud_rate);
-    esp_err_t setupUart(int baud_rate, int tx_pin, int rx_pin);
-    esp_err_t setupUart(int baud_rate, int tx_pin, int rx_pin, int rts_pin, int cts_pin);
-
     // ISerialChannel interface implementation
     bool hasMessage() const override;
     std::pair<esp_err_t, std::string> getMessage() override;

@@ -399,207 +399,152 @@ void SerialHandler::processReceivedData(const uint8_t *data, const size_t len) {
     }
 
     for (size_t i = 0; i < len; i++) {
-        const char inChar = static_cast<char>(data[i]);
-
-        // A previous chunk overflowed the accumulator without finding a ';'.
-        // The remainder of that oversized frame is garbage until the next
-        // terminator - discard every byte (control chars included) up to and
-        // including it, rather than risk splicing a suffix like "junkTX1;"
-        // into a fresh, valid-looking command.
-        if (m_discardUntilTerminator) {
-            if (inChar == END_MARKER) {
-                m_discardUntilTerminator = false;
-                m_accum_len = 0;
-            }
+        if (!acceptRxByte(data[i], i)) {
             continue;
         }
-
-        // Skip non-printable control characters except ';' which is our frame marker
-        if (inChar != ';' && (inChar < 32 || inChar > 126)) {
-            if (inChar == '\r' || inChar == '\n') {
-                // Carriage return / newline often appear on WAN/TCP bridges; ignore quietly
-                ESP_LOGD(TAG, "UART %d: Ignoring CR/LF at pos %zu", m_uart_num, i);
-            } else {
-                const char* device_name = (m_uart_num == UART_NUM_1) ? "Radio" : "Display";
-                ESP_LOGV(TAG, "%s UART %d: Skipping invalid char 0x%02X at pos %zu", device_name, m_uart_num,
-                         (uint8_t)inChar, i);
-            }
-            continue;
+        const CatFrameEvent event =
+            m_assembler.push(data[i], [this](const std::string_view frame) { queueFrame(frame); });
+        if (event == CatFrameEvent::Overflow) {
+            ESP_LOGW(TAG, "UART %d: Frame exceeds %zu bytes without terminator, discarding until next ';'",
+                     m_uart_num, MAX_MESSAGE_LENGTH);
         }
-
-        // Append to accumulator if space remains
-        bool appended = false;
-        if (m_accum_len < MAX_MESSAGE_LENGTH) {
-            // On Radio UART, valid CAT responses start with uppercase letter or '?'
-            // Reject lowercase/garbage start chars that would just fill the accumulator
-            if (m_accum_len == 0 && m_uart_num == UART_NUM_1 &&
-                !(inChar >= 'A' && inChar <= 'Z') && inChar != '?') {
-                continue;
-            }
-            m_accum[m_accum_len++] = inChar;
-            appended = true;
-        }
-
-        // If end marker, attempt to process accumulated data
-        if (inChar == END_MARKER) {
-            if (!appended) {
-                // The accumulator was already at MAX_MESSAGE_LENGTH, so this
-                // terminator could not be stored. The bytes collected so far form
-                // an over-length, terminator-less frame - far longer than any valid
-                // CAT command. Discard the whole thing so the next ';' resynchronizes
-                // a fresh frame. Never queue a frame that doesn't end in ';'.
-                ESP_LOGW(TAG, "UART %d: Frame exceeds %zu bytes without terminator, discarding overflow",
-                         m_uart_num, MAX_MESSAGE_LENGTH);
-                m_accum_len = 0;
-                continue;
-            }
-            if (m_accum_len <= 1) {
-                // Only ';' in buffer - this is likely a wakeup command or framing artifact
-                ESP_LOGD(TAG, "UART %d: Standalone semicolon (wakeup/framing)", m_uart_num);
-                m_accum_len = 0; // Reset and continue
-                continue;
-            }
-
-            // Check if we have a complete valid CAT command
-            const std::string_view msg_view(m_accum, m_accum_len);
-
-            // Try to find the start of a valid CAT command in the buffer
-            // This handles cases where we have fragments like "006;SM00007;"
-            size_t cmd_start = 0;
-            bool found_valid_cmd = false;
-
-            // Scan backwards from the semicolon to find a valid command start
-            for (size_t search_pos = 0; search_pos < m_accum_len - 1; search_pos++) {
-                // Check if this position starts a valid CAT command
-                size_t remaining = m_accum_len - search_pos;
-                std::string_view test_view(m_accum + search_pos, remaining);
-
-                // Check for known short responses
-                if (test_view == "?;" || test_view == "O;" || test_view == "E;") {
-                    cmd_start = search_pos;
-                    found_valid_cmd = true;
-                    break;
-                }
-
-                // Check for standard CAT command (2+ letters followed by data and ';')
-                if (remaining >= 3 &&
-                    std::isalpha(static_cast<unsigned char>(m_accum[search_pos])) &&
-                    std::isalpha(static_cast<unsigned char>(m_accum[search_pos + 1]))) {
-                    cmd_start = search_pos;
-                    found_valid_cmd = true;
-                    break;
-                }
-            }
-
-            if (!found_valid_cmd) {
-                // No valid command start precedes this ';'. The accumulated bytes
-                // are a malformed fragment (line noise or a mid-frame splice). Drop
-                // the whole fragment through this terminator so the next frame starts
-                // clean on a real boundary. Retaining the remnant and shifting by an
-                // arbitrary offset lets later bytes splice onto mid-frame data, which
-                // the two-letter heuristic can then bless as a bogus command.
-                ESP_LOGD(TAG, "UART %d: No valid command before ';', discarding fragment: '%.*s' (len=%zu)",
-                         m_uart_num, static_cast<int>(m_accum_len), m_accum, m_accum_len);
-                m_accum_len = 0;
-                continue;
-            }
-
-            // Extract the valid command
-            size_t cmd_len = m_accum_len - cmd_start;
-
-            // '?;' frames are queued like any other valid response.
-            // Routing/suppression is handled by the CommandDispatcher which
-            // has query context to decide whether to forward or drop.
-
-            // Capture data needed for queue operation
-            const size_t copyLen = cmd_len > MAX_MESSAGE_LENGTH ? MAX_MESSAGE_LENGTH : cmd_len;
-            const int64_t timestamp = esp_timer_get_time();
-            bool droppedOldest = false;
-
-            // Queue operation under spinlock
-            portENTER_CRITICAL(&m_queueSpinlock);
-
-            // If queue is full, drop oldest to make room
-            if (m_count == QUEUE_CAPACITY) {
-                m_head = (m_head + 1) % QUEUE_CAPACITY;
-                m_count--;
-                droppedOldest = true;
-                totalOverflowDrops_.fetch_add(1, std::memory_order_relaxed);
-            }
-
-            // Copy the valid command into tail slot
-            auto &slot = m_queue[m_tail];
-            memcpy(slot.data, m_accum + cmd_start, copyLen);
-            slot.len = copyLen;
-            slot.timestamp = timestamp;
-
-            m_tail = (m_tail + 1) % QUEUE_CAPACITY;
-            m_count++;
-            const size_t queueCount = m_count;
-
-            portEXIT_CRITICAL(&m_queueSpinlock);
-
-            // Update high watermark (lock-free, relaxed)
-            uint32_t prevHW = queueHighWatermark_.load(std::memory_order_relaxed);
-            while (queueCount > prevHW &&
-                   !queueHighWatermark_.compare_exchange_weak(prevHW, static_cast<uint32_t>(queueCount),
-                                                              std::memory_order_relaxed)) {
-            }
-
-            // Logging outside critical section
-            if (droppedOldest) {
-                ESP_LOGV(TAG, "UART %d: Message queue full, dropping oldest", m_uart_num);
-            }
-            // Log radio UART (UART1) non-periodic messages at INFO; skip SM/PS noise
-            if (m_uart_num == UART_NUM_1) {
-                const bool periodic = (copyLen >= 2 &&
-                    ((slot.data[0] == 'S' && slot.data[1] == 'M') ||
-                     (slot.data[0] == 'P' && slot.data[1] == 'S')));
-                if (!periodic) {
-                    ESP_LOGV(TAG, "UART1 RX queued: '%.*s' (len=%zu)",
-                             static_cast<int>(copyLen), slot.data, copyLen);
-                }
-            } else {
-                ESP_LOGD(TAG, "UART %d: Queued valid message: '%.*s' (len=%zu, q=%zu)",
-                         m_uart_num, static_cast<int>(copyLen), slot.data, copyLen, queueCount);
-            }
-
-            // Remove processed command from accumulator
-            // If there's data before the command (fragments), discard it
-            if (cmd_start > 0) {
-                ESP_LOGD(TAG, "UART %d: Discarding %zu bytes of fragments before valid command",
-                         m_uart_num, cmd_start);
-            }
-
-            // Clear entire accumulator since we've processed the command ending with ';'
-            m_accum_len = 0;
-
-            // Notify higher level (if registered) that a complete frame is available
-            if (onFrameCallback_) {
-                onFrameCallback_();
-            }
-        }
-    }
-
-    if (m_accum_len >= MAX_MESSAGE_LENGTH) {
-        // Chunk ended with the buffer full and no terminator seen: the frame is
-        // over-length and its remainder (arriving in a later chunk) must not be
-        // parsed as a fresh command, so discard until the next ';' resyncs us.
-        const size_t showLen = std::min(m_accum_len, size_t{32});
-        ESP_LOGW(TAG, "UART %d: Message accumulator overflow (%zu bytes), discarding until next ';'. Data (first %zu): '%.*s'",
-                 m_uart_num, m_accum_len, showLen, static_cast<int>(showLen), m_accum);
-        m_accum_len = 0;
-        m_discardUntilTerminator = true;
     }
 }
 
-void SerialHandler::resyncAfterRxLoss() {
+bool SerialHandler::acceptRxByte(const uint8_t byte, const size_t pos) const {
+    const char inChar = static_cast<char>(byte);
+
+    // Skip non-printable control characters except ';' which is our frame marker
+    if (inChar != END_MARKER && (inChar < 32 || inChar > 126)) {
+        if (inChar == '\r' || inChar == '\n') {
+            // Carriage return / newline often appear on WAN/TCP bridges; ignore quietly
+            ESP_LOGD(TAG, "UART %d: Ignoring CR/LF at pos %zu", m_uart_num, pos);
+        } else {
+            const char* device_name = (m_uart_num == UART_NUM_1) ? "Radio" : "Display";
+            ESP_LOGV(TAG, "%s UART %d: Skipping invalid char 0x%02X at pos %zu", device_name, m_uart_num,
+                     byte, pos);
+        }
+        return false;
+    }
+
+    // On Radio UART, valid CAT responses start with uppercase letter or '?'.
+    // Reject lowercase/garbage start chars (and a bare ';') that would only
+    // fill the frame buffer.
+    if (m_uart_num == UART_NUM_1 && m_assembler.atFrameStart() &&
+        !(inChar >= 'A' && inChar <= 'Z') && inChar != '?') {
+        return false;
+    }
+    return true;
+}
+
+namespace {
+// Offset of the first valid CAT command start in a ';'-terminated frame, or
+// npos. Handles fragments like "006;SM00007;" whose head is a broken frame.
+size_t findCommandStart(const std::string_view frame) {
+    for (size_t pos = 0; pos + 1 < frame.size(); pos++) {
+        const std::string_view rest = frame.substr(pos);
+        // Known short responses
+        if (rest == "?;" || rest == "O;" || rest == "E;") {
+            return pos;
+        }
+        // Standard CAT command (2+ letters followed by data and ';')
+        if (rest.size() >= 3 &&
+            std::isalpha(static_cast<unsigned char>(frame[pos])) &&
+            std::isalpha(static_cast<unsigned char>(frame[pos + 1]))) {
+            return pos;
+        }
+    }
+    return std::string_view::npos;
+}
+} // namespace
+
+void SerialHandler::queueFrame(const std::string_view frame) {
+    if (frame.size() <= 1) {
+        // Only ';' - this is likely a wakeup command or framing artifact
+        ESP_LOGD(TAG, "UART %d: Standalone semicolon (wakeup/framing)", m_uart_num);
+        return;
+    }
+
+    const size_t cmd_start = findCommandStart(frame);
+    if (cmd_start == std::string_view::npos) {
+        // No valid command start precedes this ';'. The bytes are a malformed
+        // fragment (line noise or a mid-frame splice): drop the whole fragment
+        // so the next frame starts clean on a real boundary.
+        ESP_LOGD(TAG, "UART %d: No valid command before ';', discarding fragment: '%.*s' (len=%zu)",
+                 m_uart_num, static_cast<int>(frame.size()), frame.data(), frame.size());
+        return;
+    }
+    if (cmd_start > 0) {
+        ESP_LOGD(TAG, "UART %d: Discarding %zu bytes of fragments before valid command",
+                 m_uart_num, cmd_start);
+    }
+
+    // '?;' frames are queued like any other valid response.
+    // Routing/suppression is handled by the CommandDispatcher which
+    // has query context to decide whether to forward or drop.
+    // The assembler caps frames at MAX_MESSAGE_LENGTH, so the slot always fits.
+    const std::string_view cmd = frame.substr(cmd_start);
+    const size_t copyLen = cmd.size();
+    const int64_t timestamp = esp_timer_get_time();
+    bool droppedOldest = false;
+
+    // Queue operation under spinlock
+    portENTER_CRITICAL(&m_queueSpinlock);
+
+    // If queue is full, drop oldest to make room
+    if (m_count == QUEUE_CAPACITY) {
+        m_head = (m_head + 1) % QUEUE_CAPACITY;
+        m_count--;
+        droppedOldest = true;
+        totalOverflowDrops_.fetch_add(1, std::memory_order_relaxed);
+    }
+
+    // Copy the valid command into tail slot
+    auto &slot = m_queue[m_tail];
+    memcpy(slot.data, cmd.data(), copyLen);
+    slot.len = copyLen;
+    slot.timestamp = timestamp;
+
+    m_tail = (m_tail + 1) % QUEUE_CAPACITY;
+    m_count++;
+    const size_t queueCount = m_count;
+
+    portEXIT_CRITICAL(&m_queueSpinlock);
+
+    // Update high watermark (lock-free, relaxed)
+    uint32_t prevHW = queueHighWatermark_.load(std::memory_order_relaxed);
+    while (queueCount > prevHW &&
+           !queueHighWatermark_.compare_exchange_weak(prevHW, static_cast<uint32_t>(queueCount),
+                                                      std::memory_order_relaxed)) {
+    }
+
+    // Logging outside critical section (from the local view: the slot may be
+    // overwritten once the spinlock is released)
+    if (droppedOldest) {
+        ESP_LOGV(TAG, "UART %d: Message queue full, dropping oldest", m_uart_num);
+    }
+    // Log radio UART (UART1) non-periodic messages; skip SM/PS noise
+    if (m_uart_num == UART_NUM_1) {
+        const bool periodic = cmd.substr(0, 2) == "SM" || cmd.substr(0, 2) == "PS";
+        if (!periodic) {
+            ESP_LOGV(TAG, "UART1 RX queued: '%.*s' (len=%zu)",
+                     static_cast<int>(copyLen), cmd.data(), copyLen);
+        }
+    } else {
+        ESP_LOGD(TAG, "UART %d: Queued valid message: '%.*s' (len=%zu, q=%zu)",
+                 m_uart_num, static_cast<int>(copyLen), cmd.data(), copyLen, queueCount);
+    }
+
+    // Notify higher level (if registered) that a complete frame is available
+    if (onFrameCallback_) {
+        onFrameCallback_();
+    }
+}
+
+void SerialHandler::markRxLoss() {
     // Bytes before the gap must never splice onto bytes after it ("FA000140" +
-    // "71000;" would read as a frequency the radio never sent). The next byte
-    // is mid-frame as far as we know, even if the gap fell on a boundary, so
-    // drop everything through the next ';'.
-    m_accum_len = 0;
-    m_discardUntilTerminator = true;
+    // "71000;" would read as a frequency the radio never sent).
+    m_assembler.markRxLoss();
     m_lastRxByte = kRxGapByte;
 }
 
@@ -680,13 +625,13 @@ void SerialHandler::uartEventTask(void *pvParameters) {
                     ESP_LOGW(TAG, "UART %d hw fifo overflow", handler->m_uart_num);
                     uart_flush_input(handler->m_uart_num);
                     xQueueReset(handler->m_uartQueue);
-                    handler->resyncAfterRxLoss();
+                    handler->markRxLoss();
                     break;
                 case UART_BUFFER_FULL:
                     ESP_LOGW(TAG, "UART %d ring buffer full", handler->m_uart_num);
                     uart_flush_input(handler->m_uart_num);
                     xQueueReset(handler->m_uartQueue);
-                    handler->resyncAfterRxLoss();
+                    handler->markRxLoss();
                     break;
                 case UART_BREAK: {
                     const char* device_name = (handler->m_uart_num == UART_NUM_1) ? "Radio" : "Display";

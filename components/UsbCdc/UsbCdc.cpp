@@ -5,7 +5,6 @@
 #include "tinyusb.h"
 #include "tinyusb_default_config.h"
 #include "tinyusb_cdc_acm.h"
-#include "tinyusb_console.h"
 #include "tusb.h"
 #include "../../include/pin_definitions.h"
 #include "sdkconfig.h"
@@ -46,11 +45,8 @@ private:
 
 bool UsbCdc::m_initialized = false;
 bool UsbCdc::m_control_pins_initialized = false;
-bool UsbCdc::m_dtr_state = false;
-bool UsbCdc::m_rts_state = false;
 bool UsbCdc::m_host_dtr[2] = {false, false};
 UsbCdc::RxCallback UsbCdc::m_rx_callback = nullptr;
-UsbCdc::TxCallback UsbCdc::m_tx_callback = nullptr;
 uint8_t UsbCdc::m_tx_buf[2][UsbCdc::TX_BUFFER_SIZE] = {};
 size_t UsbCdc::m_tx_head[2] = {0, 0};
 size_t UsbCdc::m_tx_tail[2] = {0, 0};
@@ -70,7 +66,6 @@ tinyusb_cdcacm_itf_t toCdcItf(uint8_t instance) {
 
 esp_timer_handle_t UsbCdc::m_tx_drain_timer[2] = {nullptr, nullptr};
 uint32_t UsbCdc::m_tx_drain_interval_us[2] = {kTxDrainRetryUs, kTxDrainRetryUs};
-bool UsbCdc::m_require_dtr = false; // default: be lenient for TS-590SG apps
 
 // ESP-IDF CDC-ACM callback for RX events
 static void cdc_rx_callback(int itf, cdcacm_event_t *event) {
@@ -235,7 +230,7 @@ esp_err_t UsbCdc::init() {
 
     ESP_LOGI(TAG, "Registered all callbacks for both CDC instances");
 
-    // Initialize control pins (DTR, RTS, CTS)
+    // Initialize the DTR mirror pin
     err = initControlPins();
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "Failed to initialize control pins: %s", esp_err_to_name(err));
@@ -277,38 +272,6 @@ esp_err_t UsbCdc::init() {
     return ESP_OK;
 }
 
-esp_err_t UsbCdc::enableUsbLogs() {
-    if (!m_initialized) {
-        ESP_LOGE(TAG, "USB CDC not initialized");
-        return ESP_ERR_INVALID_STATE;
-    }
-
-    ESP_LOGD(TAG, "Redirecting logs to USB CDC");
-    esp_err_t err = tinyusb_console_init(TINYUSB_CDC_ACM_0);
-    if (err != ESP_OK) {
-        ESP_LOGE(TAG, "Failed to redirect logs to USB: %s", esp_err_to_name(err));
-        return err;
-    }
-
-    return ESP_OK;
-}
-
-esp_err_t UsbCdc::disableUsbLogs() {
-    if (!m_initialized) {
-        ESP_LOGE(TAG, "USB CDC not initialized");
-        return ESP_ERR_INVALID_STATE;
-    }
-
-    ESP_LOGD(TAG, "Redirecting logs back to UART");
-    esp_err_t err = tinyusb_console_deinit(TINYUSB_CDC_ACM_0);
-    if (err != ESP_OK) {
-        ESP_LOGE(TAG, "Failed to redirect logs back to UART: %s", esp_err_to_name(err));
-        return err;
-    }
-
-    return ESP_OK;
-}
-
 esp_err_t UsbCdc::writeData(const uint8_t* data, size_t length, uint8_t instance) {
     if (!m_initialized) {
         return ESP_ERR_INVALID_STATE;
@@ -329,7 +292,7 @@ esp_err_t UsbCdc::writeData(const uint8_t* data, size_t length, uint8_t instance
         return ESP_OK;
     }
     const bool connected = tud_cdc_n_connected(instance);
-    if (!connected && m_require_dtr) {
+    if (!connected && kRequireDtr) {
         ESP_LOGV(TAG, "CDC%d not connected (DTR=0), dropping %zu bytes (require_dtr)", instance, length);
         return ESP_OK;
     }
@@ -385,15 +348,6 @@ esp_err_t UsbCdc::writeData(const uint8_t* data, size_t length, uint8_t instance
     // The flush may have freed FIFO space; move more residue across.
     (void)txDequeueToUsbLocked(instance);
     return ESP_OK;
-}
-
-esp_err_t UsbCdc::writeString(const char* str, uint8_t instance) {
-    if (!str) {
-        return ESP_ERR_INVALID_ARG;
-    }
-    
-    size_t length = strlen(str);
-    return writeData(reinterpret_cast<const uint8_t*>(str), length, instance);
 }
 
 void UsbCdc::onLineStateChanged(uint8_t instance, bool dtr) {
@@ -493,7 +447,7 @@ size_t UsbCdc::txDequeueToUsbLocked(uint8_t instance) {
     // Gate on connection only when DTR is required; in lenient mode (the
     // TS-590SG default) TinyUSB itself does not gate IN transfers on DTR, so
     // hosts that never assert DTR must still get the ring drained.
-    if (!tud_cdc_n_connected(instance) && m_require_dtr) return 0;
+    if (!tud_cdc_n_connected(instance) && kRequireDtr) return 0;
     size_t moved = 0;
     const tinyusb_cdcacm_itf_t cdc_itf = toCdcItf(instance);
     while (m_tx_tail[instance] != m_tx_head[instance]) {
@@ -589,7 +543,6 @@ esp_err_t UsbCdc::initControlPins() {
 
     // Initialize DTR to inactive state (low)
     gpio_set_level(static_cast<gpio_num_t>(PIN_USB_DTR), 0);
-    m_dtr_state = false;
 
     m_control_pins_initialized = true;
     ESP_LOGI(TAG, "USB CDC control pins initialized successfully");
@@ -609,53 +562,11 @@ esp_err_t UsbCdc::setDTR(bool state) {
 #if defined(CONFIG_IDF_TARGET_ESP32S3)
     ESP_LOGD(TAG, "Setting DTR to %s", state ? "HIGH" : "LOW");
     gpio_set_level(static_cast<gpio_num_t>(PIN_USB_DTR), state ? 1 : 0);
-    m_dtr_state = state;
     return ESP_OK;
 #else
     ESP_LOGW(TAG, "DTR control only supported on ESP32-S3");
     return ESP_ERR_NOT_SUPPORTED;
 #endif
-}
-
-esp_err_t UsbCdc::setRTS(bool state) {
-    if (!m_control_pins_initialized) {
-        ESP_LOGE(TAG, "Control pins not initialized");
-        return ESP_ERR_INVALID_STATE;
-    }
-
-#if defined(CONFIG_IDF_TARGET_ESP32S3)
-    ESP_LOGD(TAG, "Setting RTS to %s", state ? "HIGH" : "LOW");
-    gpio_set_level(static_cast<gpio_num_t>(PIN_USB_RTS), state ? 1 : 0);
-    m_rts_state = state;
-    return ESP_OK;
-#else
-    ESP_LOGW(TAG, "RTS control only supported on ESP32-S3");
-    return ESP_ERR_NOT_SUPPORTED;
-#endif
-}
-
-bool UsbCdc::getCTS() {
-    if (!m_control_pins_initialized) {
-        ESP_LOGE(TAG, "Control pins not initialized");
-        return false;
-    }
-
-#if defined(CONFIG_IDF_TARGET_ESP32S3)
-    int level = gpio_get_level(static_cast<gpio_num_t>(PIN_USB_CTS));
-    ESP_LOGD(TAG, "CTS level: %d", level);
-    return level == 1;
-#else
-    ESP_LOGW(TAG, "CTS reading only supported on ESP32-S3");
-    return false;
-#endif
-}
-
-bool UsbCdc::getDTR() {
-    return m_dtr_state;
-}
-
-bool UsbCdc::getRTS() {
-    return m_rts_state;
 }
 
 bool UsbCdc::isConnected() { return tud_mounted() && tud_cdc_n_connected(0); }
@@ -665,20 +576,8 @@ void UsbCdc::setRxCallback(RxCallback cb) {
     m_rx_callback = cb;
 }
 
-UsbCdc::TxCallback UsbCdc::setTxCallback(TxCallback cb) {
-    TxCallback previous = m_tx_callback;
-    m_tx_callback = cb;
-    return previous;
-}
-
 void UsbCdc::notifyRxAvailable(uint8_t instance) {
     if (m_rx_callback) {
         m_rx_callback(instance);
-    }
-}
-
-void UsbCdc::notifyTxMirrored(uint8_t instance, const uint8_t* data, size_t length) {
-    if (m_tx_callback && data != nullptr && length > 0) {
-        m_tx_callback(instance, data, length);
     }
 }
