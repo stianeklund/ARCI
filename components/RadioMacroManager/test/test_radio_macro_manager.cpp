@@ -352,6 +352,51 @@ void test_macro_cannot_requeue_itself(void)
     radioMacroManagerTearDown();
 }
 
+// =============================================================================
+// MX replies: macro IDs are always two digits on the wire
+// =============================================================================
+
+static constexpr auto kHighestMacroId = static_cast<uint8_t>(storage::kMacroCountMax);
+static constexpr auto kLastSlotIndex = static_cast<uint8_t>(storage::kMacroSlotCount - 1);
+
+static storage::MacroStorage &registerMxHandlerWithRamStorage()
+{
+    auto &macroStorage = radioManager->getMacroStorage();
+    macroStorage.initRamOnly();
+    commandDispatcher->registerHandler(std::make_unique<MXCommandHandler>(macroStorage));
+    return macroStorage;
+}
+
+void test_mxa_query_lists_every_slot_as_two_digits(void)
+{
+    radioMacroManagerSetUp();
+    auto &macroStorage = registerMxHandlerWithRamStorage();
+
+    // Built-in defaults assign F1-F5 to macros 01-05; put the highest valid ID in the last slot.
+    TEST_ASSERT_EQUAL(ESP_OK, macroStorage.setSlotAssignment(kLastSlotIndex, kHighestMacroId));
+
+    TEST_ASSERT_TRUE(catHandler->parseMessage("MXA;"));
+    TEST_ASSERT_TRUE(wasSent(mockUsbSerial->sentMessages, "MXA01,02,03,04,05,00,00,00,00,00,00,50;"));
+    radioMacroManagerTearDown();
+}
+
+void test_mxr_reply_uses_two_digit_id(void)
+{
+    radioMacroManagerSetUp();
+    auto &macroStorage = registerMxHandlerWithRamStorage();
+
+    storage::MacroDefinition macro{};
+    std::strncpy(macro.name, "top", storage::kMacroNameMaxLength - 1);
+    std::strncpy(macro.command, "MD2", storage::kMacroCommandMaxLength - 1);
+    TEST_ASSERT_EQUAL(ESP_OK, macroStorage.setMacro(kHighestMacroId, macro));
+
+    TEST_ASSERT_TRUE(catHandler->parseMessage("MXR50;"));
+    TEST_ASSERT_TRUE(catHandler->parseMessage("MXR49;")); // not among the built-in defaults (01-05)
+    TEST_ASSERT_TRUE(wasSent(mockUsbSerial->sentMessages, "MXR50,top,MD2;"));
+    TEST_ASSERT_TRUE(wasSent(mockUsbSerial->sentMessages, "MXR49,,;"));
+    radioMacroManagerTearDown();
+}
+
 extern "C" void run_radio_macro_manager_tests(void)
 {
     RUN_TEST(test_transverter_macro_enable);
@@ -365,4 +410,6 @@ extern "C" void run_radio_macro_manager_tests(void)
     RUN_TEST(test_macro_storage_ram_only_writes_are_visible_immediately);
     RUN_TEST(test_execute_slot_async_rejects_invalid_slot);
     RUN_TEST(test_macro_cannot_requeue_itself);
+    RUN_TEST(test_mxa_query_lists_every_slot_as_two_digits);
+    RUN_TEST(test_mxr_reply_uses_two_digit_id);
 }
