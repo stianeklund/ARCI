@@ -2546,14 +2546,14 @@
   },
   "IS": {
     "command": "IS",
-    "name": "IF shift (CW/CW-R only)",
+    "name": "DSP filter shift (CW/CW-R only)",
     "availability": "TS-590S/TS-590SG",
     "supports": [
       "set",
       "read",
       "answer"
     ],
-    "notes": "",
+    "notes": "CW/CW-R values: 0300-1000 in 50 Hz steps. 0299 or lower sets 0300, 1001 or higher sets 1000, and any other unlisted value sets the closest lower step (0633 sets 0600). IS cannot be used in any mode other than CW/CW-R; SH/SL adjust the slope tune in SSB/AM/FM/DATA modes.",
     "formats": {
       "set": "ISP1P2P2P2P2;",
       "read": "IS;",
@@ -2573,7 +2573,7 @@
         "min": 0,
         "max": 9999,
         "unit": "Hz",
-        "description": "Shift amount; valid only in CW/CW-R"
+        "description": "Shift in Hz; the field takes 0000-9999, the radio applies 0300-1000 (see notes)"
       }
     ]
   },

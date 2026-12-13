@@ -1,4 +1,5 @@
 #include "ReceiverProcessingCommandHandler.h"
+#include "CwIfShift.h"
 #include "RadioManager.h"
 #include "esp_log.h"
 #include <string_view>
@@ -177,17 +178,21 @@ bool ReceiverProcessingCommandHandler::handleIS(const RadioCommand& command,
             ESP_LOGW(TAG, "Invalid IF shift value: %d", shift);
             return false;
         }
-        
-        // Update local state
-        state.ifShiftValue.store(shift);
-        ESP_LOGD(TAG, "Set IF shift to %d", shift);
-        
-        // Update cache timestamp
-        radioManager.getState().commandCache.update("IS", esp_timer_get_time());
-        
-        // Forward to radio if from local source
+        // The radio rejects IS outside CW/CW-R. An unknown mode (-1) is left to the radio.
+        if (const int mode = state.mode.load(); mode >= 0 && !cat::cw_if_shift::appliesInMode(mode)) {
+            ESP_LOGW(TAG, "IF shift rejected: mode %d is not CW/CW-R", mode);
+            return false;
+        }
+
+        // Store and send the shift the radio applies (300-1000 Hz, 50 Hz steps), so
+        // a cached IS; matches the radio rather than the value as typed.
+        const int effective = cat::cw_if_shift::effectiveHz(shift);
+        state.ifShiftValue.store(effective);
+        state.commandCache.update("IS", esp_timer_get_time());
+        ESP_LOGD(TAG, "Set IF shift to %d Hz (requested %d)", effective, shift);
+
         if (shouldSendToRadio(command)) {
-            sendToRadio(radioSerial, formatResponse4D("IS ", shift));
+            sendToRadio(radioSerial, formatResponse4D("IS ", effective));
         }
         return true;
     }
