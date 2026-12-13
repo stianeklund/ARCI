@@ -5,6 +5,7 @@
 #include "CatSetFrame.h"
 #include <cstddef>
 #include <cstdint>
+#include <span>
 #include <string>
 #include <string_view>
 
@@ -247,6 +248,23 @@ void test_spec_validate_accepts_spec_quirks() {
     TEST_ASSERT_FALSE(radio::cat::spec::validate("IF00014074000     +00100000000000000;", FrameKind::Answer));
 }
 
+// Literal parameters per the manual: KY Set 1 P1 is a space and Set 2 P1 is '0', while
+// the answer P1 is 0/1; bare TX; is a set (defaults to SEND); IS P1 is a space.
+void test_spec_literal_forms_per_manual() {
+    TEST_ASSERT_TRUE(radio::cat::spec::validate("KY0;", FrameKind::Answer));
+    TEST_ASSERT_TRUE(radio::cat::spec::validate("KY1;", FrameKind::Answer));       // no buffer space
+    TEST_ASSERT_FALSE(radio::cat::spec::validate("KY ;", FrameKind::Answer));
+    TEST_ASSERT_FALSE(radio::cat::spec::validate("KY ;", FrameKind::Set));         // space without text
+    TEST_ASSERT_FALSE(radio::cat::spec::validate("KY1;", FrameKind::Set));         // Set 2 takes 0 only
+    TEST_ASSERT_FALSE(radio::cat::spec::validate("KY0CQ CQ DE LA1ABC LA1ABC K;", FrameKind::Set));
+    TEST_ASSERT_TRUE(radio::cat::spec::validate("TX;", FrameKind::Set));
+    TEST_ASSERT_TRUE(radio::cat::spec::validate("TX2;", FrameKind::Set));
+    TEST_ASSERT_FALSE(radio::cat::spec::validate("TX;", FrameKind::Answer));
+    TEST_ASSERT_TRUE(radio::cat::spec::validate("IS 0100;", FrameKind::Set));
+    TEST_ASSERT_FALSE(radio::cat::spec::validate("IS!0100;", FrameKind::Set));
+    TEST_ASSERT_FALSE(radio::cat::spec::validate("IS00100;", FrameKind::Answer));
+}
+
 void test_spec_lookups() {
     TEST_ASSERT_EQUAL_INT(3, static_cast<int>(radio::cat::spec::commandsWithPrefix("CD").size()));
     TEST_ASSERT_EQUAL_INT(5, static_cast<int>(radio::cat::spec::commandsWithPrefix("VS").size()));
@@ -315,9 +333,9 @@ void test_spec_parse_set_fields() {
     TEST_ASSERT_EQUAL_STRING("VS2", std::string(vs->command->key).c_str());
     TEST_ASSERT_EQUAL_INT(3, static_cast<int>(vs->number(0)));
 
-    const auto ky = radio::cat::spec::parseSet("KY0;");  // second KY set form
+    const auto ky = radio::cat::spec::parseSet("KY0;");  // Set 2: the literal '0' is not a field
     TEST_ASSERT_TRUE(ky.has_value());
-    TEST_ASSERT_EQUAL_UINT32(1, ky->count);
+    TEST_ASSERT_EQUAL_UINT32(0, ky->count);
 
     const auto sp = radio::cat::spec::parseSet("SP019;");  // Set 2: literal P1 '0' is not a field
     TEST_ASSERT_TRUE(sp.has_value());
@@ -358,7 +376,7 @@ void test_spec_format_set_from_values() {
     TEST_ASSERT_TRUE(radio::cat::spec::formatSet("AS", {"0", 5, 7'100'000ULL, 3, 0})->view() ==
                      "AS0050000710000030;");
     TEST_ASSERT_TRUE(radio::cat::spec::formatSet("EX", {"085", "0000", "DRO"})->view() == "EX0850000DRO;");
-    TEST_ASSERT_TRUE(radio::cat::spec::formatSet("KY", {"0"})->view() == "KY0;");
+    TEST_ASSERT_TRUE(radio::cat::spec::formatSet("KY", std::span<const radio::cat::spec::Field>{})->view() == "KY0;");
     TEST_ASSERT_TRUE(radio::cat::spec::formatSet("SS", {1, 2, 14'074'000})->view() == "SS1200014074000;");
 }
 
@@ -394,6 +412,7 @@ extern "C" void run_cat_parser_utils_tests(void) {
     RUN_TEST(test_spec_validate_rejects_wrong_type);
     RUN_TEST(test_spec_validate_rejects_wrong_kind_and_framing);
     RUN_TEST(test_spec_validate_accepts_spec_quirks);
+    RUN_TEST(test_spec_literal_forms_per_manual);
     RUN_TEST(test_spec_lookups);
 
     RUN_TEST(test_spec_every_set_form_round_trips);
