@@ -259,11 +259,13 @@ bool TCA8418Handler::configureKeypadEngine() {
 
     // Configure rows: K0-K7 based on instance configuration
     uint8_t row_mask = (1 << m_numRows) - 1;
+    // No settle delays between the KP_GPIO writes: each I2C register write takes
+    // effect when it completes (the readback below confirms it). The former
+    // vTaskDelay(pdMS_TO_TICKS(5)) calls were 0 ticks at CONFIG_FREERTOS_HZ=100.
     if (!writeRegister(REG_KP_GPIO1, row_mask)) {
         ESP_LOGE(TAG, "Failed to configure KP_GPIO1 for %d rows", m_numRows);
         return false;
     }
-    vTaskDelay(pdMS_TO_TICKS(5));
 
     // Configure columns: K8-K17 (REG_KP_GPIO2 = K8-K15, REG_KP_GPIO3 = K16-K17)
     uint8_t col_mask_1 = 0;
@@ -280,13 +282,11 @@ bool TCA8418Handler::configureKeypadEngine() {
         ESP_LOGE(TAG, "Failed to configure KP_GPIO2 for columns");
         return false;
     }
-    vTaskDelay(pdMS_TO_TICKS(5));
 
     if (!writeRegister(REG_KP_GPIO3, col_mask_2)) {
         ESP_LOGE(TAG, "Failed to configure KP_GPIO3 for columns");
         return false;
     }
-    vTaskDelay(pdMS_TO_TICKS(5));
 
     // Verify configuration by reading back
     uint8_t kp_gpio1, kp_gpio2, kp_gpio3;
@@ -408,77 +408,52 @@ void IRAM_ATTR TCA8418Handler::keyInterruptHandler(void *arg) {
 void TCA8418Handler::keyTask(void *param) {
     TCA8418Handler *handler = static_cast<TCA8418Handler *>(param);
 
-    uint32_t healthCheckCounter = 0;
-    const uint32_t HEALTH_CHECK_INTERVAL = handler->m_usePolling ? 200 : 600; // Every 10s in polling, 30s in interrupt mode
-    uint32_t stackLogCounter = 0;
+    handler->m_lastHealthCheck = static_cast<uint32_t>(esp_timer_get_time() / 1000);
 
     while (true) {
-        if (++stackLogCounter >= 200) { // roughly every 10 seconds in polling mode
-            stackLogCounter = 0;
-            UBaseType_t watermark = uxTaskGetStackHighWaterMark(nullptr);
-            ESP_LOGD(TAG, "tca8418_task stack watermark: %lu words", static_cast<unsigned long>(watermark));
-        }
-
         if (handler->m_usePolling) {
             // Polling mode: check for events every 50ms
             handler->handleKeyEvents();
-
-            // Periodic health check
-            healthCheckCounter++;
-            if (healthCheckCounter >= HEALTH_CHECK_INTERVAL) {
-                healthCheckCounter = 0;
-                if (!handler->checkDeviceHealth()) {
-                    ESP_LOGW(TAG, "Device health check failed, attempting recovery");
-                    // CRITICAL FIX: Try recovery before full reset
-                    handler->recoverFromStuckState();
-                    if (handler->m_consecutiveFailures >= 3) {
-                        ESP_LOGE(TAG, "Multiple consecutive failures, resetting device");
-                        handler->resetDevice();
-                    }
-                }
-            }
-
             vTaskDelay(pdMS_TO_TICKS(50));
+        } else if (xSemaphoreTake(handler->m_keySemaphore, pdMS_TO_TICKS(500)) == pdTRUE) {
+            // Interrupt mode: woken by the ISR. The 500 ms timeout covers missed
+            // edges (below) and keeps the health check running while idle.
+            handler->m_consecutiveTimeouts = 0;
+            handler->handleKeyEvents();
+        } else if (gpio_get_level(handler->m_interruptPin) == 0) {
+            // Timeout fallback: INT is asserted but its edge was missed.
+            handler->handleKeyEvents();
+            handler->m_consecutiveTimeouts = 0;
         } else {
-            // MACRO DIAGNOSTIC: Track consecutive timeouts to detect task starvation.
-            // Per-instance member (was a function-local static shared across both
-            // keypad instances, which corrupted the diagnostic when two exist).
-
-            // Interrupt mode: wait for semaphore from ISR with timeout for health checks
-            if (xSemaphoreTake(handler->m_keySemaphore, pdMS_TO_TICKS(500)) == pdTRUE) {
-                // Reset timeout counter when we successfully process events
+            // Starvation diagnostic (per instance: two keypads run this task).
+            handler->m_consecutiveTimeouts++;
+            if (handler->m_consecutiveTimeouts >= 3) {
+                ESP_LOGV(TAG, "TCA8418 task timeout %lu times - possible CPU starvation during macro execution", handler->m_consecutiveTimeouts);
                 handler->m_consecutiveTimeouts = 0;
-                handler->handleKeyEvents();
-            } else {
-                // Timeout fallback: if INT is asserted but edge was missed, process events
-                if (gpio_get_level(handler->m_interruptPin) == 0) {
-                    handler->handleKeyEvents();
-                    handler->m_consecutiveTimeouts = 0;
-                    continue;
-                }
-
-                handler->m_consecutiveTimeouts++;
-                if (handler->m_consecutiveTimeouts >= 3) {
-                    ESP_LOGV(TAG, "TCA8418 task timeout %lu times - possible CPU starvation during macro execution", handler->m_consecutiveTimeouts);
-                    handler->m_consecutiveTimeouts = 0;
-                }
-
-                // Timeout occurred - perform health check
-                healthCheckCounter++;
-                if (healthCheckCounter >= HEALTH_CHECK_INTERVAL) {
-                    healthCheckCounter = 0;
-                    if (!handler->checkDeviceHealth()) {
-                        ESP_LOGW(TAG, "Device health check failed, attempting recovery");
-                        // CRITICAL FIX: Try recovery before full reset
-                        handler->recoverFromStuckState();
-                        if (handler->m_consecutiveFailures >= 3) {
-                            ESP_LOGE(TAG, "Multiple consecutive failures, resetting device");
-                            handler->resetDevice();
-                        }
-                    }
-                }
             }
         }
+
+        // Time-based, so the interval does not depend on the wake-up pattern.
+        // Unsigned subtraction stays correct across the 32-bit ms wrap.
+        const uint32_t nowMs = static_cast<uint32_t>(esp_timer_get_time() / 1000);
+        if (nowMs - handler->m_lastHealthCheck >= HEALTH_CHECK_INTERVAL_MS) {
+            handler->m_lastHealthCheck = nowMs;
+            handler->runHealthCheck();
+            ESP_LOGD(TAG, "tca8418_task stack watermark: %lu words",
+                     static_cast<unsigned long>(uxTaskGetStackHighWaterMark(nullptr)));
+        }
+    }
+}
+
+void TCA8418Handler::runHealthCheck() {
+    if (checkDeviceHealth()) {
+        return;
+    }
+    ESP_LOGW(TAG, "Device health check failed, attempting recovery");
+    recoverFromStuckState();
+    if (m_consecutiveFailures >= 3) {
+        ESP_LOGE(TAG, "Multiple consecutive failures, resetting device");
+        resetDevice();
     }
 }
 
@@ -489,8 +464,7 @@ void TCA8418Handler::handleKeyEvents() {
     // m_lastIntTime is refreshed only when INT is observed HIGH (in
     // checkStuckInterruptPin) or after events are actually processed (below).
     if (checkStuckInterruptPin()) {
-        ESP_LOGW(TAG, "Stuck interrupt pin detected, forcing recovery");
-        return;
+        return; // Already drained, processed and cleared; the line itself is stuck.
     }
 
     // Drain all events to empty in one pass - prevents interrupt storms
@@ -761,6 +735,7 @@ TCA8418Handler::EventBatch TCA8418Handler::drainEventsToEmpty() {
         
         if (eventsInFifo == 0) {
             fifoEmpty = true;
+            batch.drained = true;
             break;
         }
         
@@ -859,24 +834,33 @@ bool TCA8418Handler::checkStuckInterruptPin() {
         return false;
     }
 
-    if (currentTime - m_lastIntTime > INT_STUCK_TIMEOUT_MS) {
-        ESP_LOGW(TAG, "INT pin stuck low for %lu ms - forcing recovery",
-                 currentTime - m_lastIntTime);
-
-        // Force a complete drain and clear
-        EventBatch emergencyBatch = drainEventsToEmpty();
-        if (emergencyBatch.hasOverflow) handleOverflowRecovery();
-        if (emergencyBatch.hasKeyLock) handleKeyLockRecovery();
-
-        // Clear interrupt status aggressively
-        writeRegister(REG_INT_STAT, 0xFF);
-
-        // Restart the clock after recovery so we don't immediately re-trigger.
-        m_lastIntTime = currentTime;
-
-        ESP_LOGI(TAG, "Forced recovery completed, drained %d events", emergencyBatch.count);
-        return true;
+    if (currentTime - m_lastIntTime <= INT_STUCK_TIMEOUT_MS) {
+        return false;
     }
 
-    return false;
+    // INT has been low past the timeout. A late drain (task starved) looks the
+    // same as a stuck line, and the FIFO then holds real key presses/releases, so
+    // service it exactly like a normal drain: the events must reach the callbacks
+    // (a dropped release would leave a key, e.g. MOX, logically held).
+    const uint32_t lowForMs = currentTime - m_lastIntTime;
+    const EventBatch batch = drainEventsToEmpty();
+    if (batch.hasOverflow) handleOverflowRecovery();
+    if (batch.hasKeyLock) handleKeyLockRecovery();
+    processBatchedEvents(batch);
+    const bool cleared = writeRegister(REG_INT_STAT, 0xFF);
+
+    // Restart the clock so the next check measures a fresh low period.
+    m_lastIntTime = esp_timer_get_time() / 1000;
+
+    // Only a line that stays low after a complete drain and a successful clear is
+    // stuck. A failed drain/clear is an I2C problem for the health check instead.
+    if (!batch.drained || !cleared || gpio_get_level(m_interruptPin) != 0) {
+        m_intPrevLow = false;
+        ESP_LOGD(TAG, "INT low for %lu ms serviced late: %d events processed", lowForMs, batch.count);
+        return false;
+    }
+
+    ESP_LOGW(TAG, "INT pin stuck low for %lu ms after drain-and-clear (%d events processed)", lowForMs,
+             batch.count);
+    return true;
 }

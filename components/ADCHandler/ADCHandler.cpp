@@ -39,7 +39,11 @@ ADCHandler::~ADCHandler() {
 }
 
 void ADCHandler::start() {
-    xTaskCreate(adcTaskFunction, "ADC_Task", 4096, this, 5, &adcTaskHandle); // Priority 5 for reliable sampling
+    // Priority 5 for reliable sampling. Fail fast like main.cpp createTaskOrAbort.
+    if (xTaskCreate(adcTaskFunction, "ADC_Task", 4096, this, 5, &adcTaskHandle) != pdPASS) {
+        ESP_LOGE(TAG, "Boot failure: task 'ADC_Task' creation failed (out of heap) - aborting");
+        abort();
+    }
 }
 
 bool ADCHandler::hasChanged() const {

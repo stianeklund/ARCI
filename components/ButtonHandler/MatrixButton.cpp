@@ -1,12 +1,9 @@
 #include "include/MatrixButton.h"
 
 #include "esp_log.h"
-#include "esp_timer.h"
 #include "soc/gpio_num.h"
 
 static const char* TAG = "MatrixButton";
-
-class TCA8418Handler; // Forward declaration
 
 MatrixButton::MatrixButton(const TCA8418Handler::MatrixKey key, const uint32_t debounceTime, const uint32_t longPressTime)
     : m_button(GPIO_NUM_NC, debounceTime, longPressTime)  // Use dummy GPIO pin
@@ -15,40 +12,32 @@ MatrixButton::MatrixButton(const TCA8418Handler::MatrixKey key, const uint32_t d
 {
 }
 
-void MatrixButton::updateState(const bool pressed) {
-    updateState(pressed, esp_timer_get_time() / 1000);
-}
-
-void MatrixButton::updateState(const bool pressed, const int64_t pressTimeMs) {
-    // TCA8418 logic: pressed=false means button down, pressed=true means button up
-    // Button class logic: true means pressed, false means released
-    // So we need to invert the TCA8418 state
+void MatrixButton::updateState(const bool pressed, const int64_t eventTimeMs) {
+    // TCA8418 logic: pressed=false means button down, pressed=true means button up.
+    // Button logic is the inverse. No long-press evaluation here: that would use
+    // the processing time, and a queued press drained late would turn a tap into
+    // a long press. Long presses come from the release timestamp or update(nowMs).
+    if (pressed == m_lastTcaState) {
+        return;
+    }
+    m_lastTcaState = pressed;
 
     const bool buttonPressed = !pressed;
-
-    // Only update if state actually changed
-    if (pressed != m_lastTcaState) {
-        m_lastTcaState = pressed;
-
-        ESP_LOGD(TAG, "MatrixButton state change: TCA pressed=%s -> buttonPressed=%s",
-                 pressed ? "true" : "false", buttonPressed ? "true" : "false");
-
-        // Use Button's new event-driven methods
-        if (buttonPressed) {
-            m_button.handlePress(pressTimeMs);
-            ESP_LOGD(TAG, "Called handlePress()");
-        } else {
-            m_button.handleRelease();
-            ESP_LOGD(TAG, "Called handleRelease()");
-        }
+    ESP_LOGD(TAG, "Key 0x%02X %s at %lld ms", static_cast<uint8_t>(m_key), buttonPressed ? "down" : "up",
+             static_cast<long long>(eventTimeMs));
+    if (buttonPressed) {
+        m_button.handlePress(eventTimeMs);
+    } else {
+        m_button.handleRelease(eventTimeMs);
     }
-
-    // Always call update to handle timing logic (for long press detection)
-    m_button.update();
 }
 
-void MatrixButton::update() {
-    m_button.update();
+void MatrixButton::update(const int64_t nowMs) {
+    m_button.update(nowMs);
+}
+
+void MatrixButton::discardEvents() {
+    m_button.discardEvents();
 }
 
 bool MatrixButton::wasPressed() {
@@ -89,20 +78,4 @@ bool MatrixButton::wasShortReleased() {
 
 bool MatrixButton::wasLongReleased() {
     return m_button.wasLongReleased();
-}
-
-#ifdef CONFIG_RUN_UNIT_TESTS
-void MatrixButton::simulatePress() {
-    // Delegate to the internal button for state management
-    m_button.simulatePress();
-}
-
-void MatrixButton::simulateRelease() {
-    // Delegate to the internal button for state management
-    m_button.simulateRelease();
-}
-#endif
-
-inline int64_t getMillis() {
-    return esp_timer_get_time() / 1000;
 }

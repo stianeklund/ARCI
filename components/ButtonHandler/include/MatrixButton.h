@@ -15,21 +15,17 @@ public:
     explicit MatrixButton(TCA8418Handler::MatrixKey key, uint32_t debounceTime = 50, uint32_t longPressTime = 500);
 
     /**
-     * @brief Update the button state based on TCA8418 key event
+     * @brief Apply a TCA8418 key edge
      * @param pressed The raw pressed state from TCA8418 (false = pressed, true = released)
+     * @param eventTimeMs Timestamp (ms) of the physical key event (press or release).
+     *        Long vs short is decided from these timestamps, not from when the
+     *        queued event is processed.
      */
-    void updateState(bool pressed);
+    void updateState(bool pressed, int64_t eventTimeMs);
 
-    /**
-     * @brief Update the button state using a caller-supplied press instant
-     * @param pressed The raw pressed state from TCA8418 (false = pressed, true = released)
-     * @param pressTimeMs Timestamp (ms) of the physical key event. Used so a queued
-     *        event records the true press instant instead of the drain time.
-     */
-    void updateState(bool pressed, int64_t pressTimeMs);
-    
     // Delegate to Button class methods
-    void update();             // Update timing logic (for long press detection)
+    void update(int64_t nowMs); // Long-press detection for a key known to be held at nowMs
+    void discardEvents();       // Consume pending one-shot events without acting (gated input)
     bool wasPressed();
     bool wasReleased(); 
     [[nodiscard]] bool isPressed() const;
@@ -47,12 +43,6 @@ public:
     
     // Allow access to TCA state for transition detection
     [[nodiscard]] bool getLastTcaState() const { return m_lastTcaState; }
-
-#ifdef CONFIG_RUN_UNIT_TESTS
-    // Test methods for unit testing
-    void simulatePress();
-    void simulateRelease();
-#endif
 
 private:
     Button m_button;

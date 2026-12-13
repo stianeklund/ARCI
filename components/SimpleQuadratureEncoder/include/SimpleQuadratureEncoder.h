@@ -7,6 +7,8 @@
 #include <functional>
 #include <atomic>
 
+#include "QuadratureDetentFilter.h"
+
 /**
  * @brief Lightweight quadrature encoder using GPIO ISR (no PCNT)
  *
@@ -84,7 +86,6 @@ private:
 
     // State tracking
     std::atomic<int32_t> m_count;
-    std::atomic<uint8_t> m_lastState;
     std::atomic<bool> m_hasChange;
     std::atomic<bool> m_lastSwitchState;
 
@@ -100,15 +101,6 @@ private:
     gpio_glitch_filter_handle_t m_filterB;
     gpio_glitch_filter_handle_t m_filterSW;
 
-    // Burst suppression - reject alternating +1/-1 EMI noise
-    std::atomic<int8_t> m_lastDelta{0};
-    std::atomic<uint8_t> m_burstCount{0};
-
-    // Rate limiting - reject impossibly fast transitions (EMI)
-    std::atomic<uint64_t> m_lastTransitionTime{0};
-
-    // Detent accumulator - require multiple transitions before reporting (filters mechanical bounce)
-    std::atomic<int8_t> m_detentAccumulator{0};
     std::atomic<uint64_t> m_lastSwitchPressTime{0};  // For rotation lockout after switch press
 
     // Diagnostics - track ISR activity
@@ -123,9 +115,16 @@ private:
 
     // Debounce constants optimized for KY-040 mechanical encoder
     static constexpr uint32_t SWITCH_DEBOUNCE_MS = 20;  // Increased from 5ms for mechanical switch
-    static constexpr uint8_t BURST_THRESHOLD = 3;  // Reject if alternating direction 3+ times
-    static constexpr uint32_t MIN_TRANSITION_US = 500;  // Increased from 200μs for mechanical encoder
-    static constexpr int8_t DETENT_THRESHOLD = 2;  // Require 2 transitions (1 detent) - encoder has 2 transitions per physical click
     static constexpr uint32_t SWITCH_ROTATION_LOCKOUT_MS = 50;  // Ignore rotation for 50ms after switch press
+    static constexpr quadrature::DetentFilter::Config FILTER_CONFIG{
+        .minTransitionUs = 500,   // Faster than a hand-turned knob: EMI
+        .burstThreshold = 3,      // Reject from the 3rd consecutive direction reversal
+        .burstWindowUs = 10000,   // 10 ms without edges ends a burst (a real reversal is slower)
+        .detentThreshold = 2,     // 2 transitions per physical click
+    };
+
+    // Rotation filter state. Written only by encoderISR (both A/B edges run in the
+    // one GPIO ISR service, so there is a single writer); set before ISRs are enabled.
+    quadrature::DetentFilter m_filter{FILTER_CONFIG, 0};
     uint64_t m_lastSwitchTime;
 };

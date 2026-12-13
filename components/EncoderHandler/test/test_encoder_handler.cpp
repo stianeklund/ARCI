@@ -2,6 +2,7 @@
 
 #include "../include/EncoderHandler.h"
 #include "../../RadioCore/include/RadioManager.h"
+#include "../../SimpleQuadratureEncoder/include/QuadratureDetentFilter.h"
 #include "freertos/FreeRTOS.h"
 #include <memory>
 #include <stdio.h>
@@ -167,6 +168,107 @@ void test_encoder_tuning_state(void) {
 }
 
 // **************************************************************
+// quadrature::DetentFilter (SimpleQuadratureEncoder multi-knob filter, I2a)
+//
+// CW Gray sequence 00 -> 10 -> 11 -> 01 -> 00 (states 0, 2, 3, 1); two
+// transitions per detent. Times in microseconds.
+// **************************************************************
+
+static constexpr quadrature::DetentFilter::Config kKnobFilter{
+    .minTransitionUs = 500,
+    .burstThreshold = 3,
+    .burstWindowUs = 10000,
+    .detentThreshold = 2,
+};
+
+struct FilterEdge {
+    uint8_t state;
+    uint64_t timeUs;
+    bool lockedOut;
+};
+
+template <size_t N>
+static int feedEdges(quadrature::DetentFilter &filter, const FilterEdge (&edges)[N]) {
+    int detents = 0;
+    for (const auto &edge : edges) {
+        detents += filter.step(edge.state, edge.timeUs, edge.lockedOut).detents;
+    }
+    return detents;
+}
+
+void test_detent_filter_counts_clean_rotation(void) {
+    quadrature::DetentFilter cw(kKnobFilter, 0);
+    const FilterEdge cwEdges[] = {{2, 1000, false}, {3, 2000, false}, {1, 3000, false}, {0, 4000, false}};
+    TEST_ASSERT_EQUAL_INT(2, feedEdges(cw, cwEdges));
+
+    quadrature::DetentFilter ccw(kKnobFilter, 0);
+    const FilterEdge ccwEdges[] = {{1, 1000, false}, {3, 2000, false}, {2, 3000, false}, {0, 4000, false}};
+    TEST_ASSERT_EQUAL_INT(-2, feedEdges(ccw, ccwEdges));
+}
+
+// Old code stored the rate-limited glitch state, so the glitch's return edge was
+// counted as a reverse step and the knob lost a transition (count drift).
+void test_detent_filter_rate_limited_glitch_cancels(void) {
+    quadrature::DetentFilter filter(kKnobFilter, 0);
+    const FilterEdge edges[] = {
+        {2, 1000, false},  // real CW step
+        {3, 1200, false},  // glitch 200 us later: rejected, accepted state stays 2
+        {2, 1900, false},  // glitch returns: no change
+        {3, 3000, false},  // real CW steps continue
+        {1, 4000, false},
+        {0, 5000, false},
+    };
+    TEST_ASSERT_EQUAL_INT(2, feedEdges(filter, edges));
+    TEST_ASSERT_EQUAL_UINT8(0, filter.state());
+}
+
+// Old code stored the burst-rejected state, so the burst's next edge was counted
+// as a fresh same-direction step: a spurious detent from a knob at rest.
+void test_detent_filter_emi_burst_on_idle_knob_reports_nothing(void) {
+    quadrature::DetentFilter filter(kKnobFilter, 0);
+    const FilterEdge edges[] = {
+        {2, 10000, false}, {0, 11000, false}, {2, 12000, false},  // accepted alternations
+        {0, 13000, false},                                         // 3rd reversal: rejected
+        {2, 14000, false}, {0, 15000, false},                      // burst continues
+    };
+    TEST_ASSERT_EQUAL_INT(0, feedEdges(filter, edges));
+}
+
+// After a burst the filter must not stay stuck rejecting one direction.
+void test_detent_filter_burst_ends_after_quiet_gap(void) {
+    quadrature::DetentFilter filter(kKnobFilter, 0);
+    const FilterEdge burst[] = {{2, 1000, false}, {0, 2000, false}, {2, 3000, false}, {0, 4000, false}};
+    TEST_ASSERT_EQUAL_INT(0, feedEdges(filter, burst));
+
+    // User turns CCW two detents, well after the burst.
+    const FilterEdge ccw[] = {
+        {1, 30000, false}, {3, 31000, false}, {2, 32000, false}, {0, 33000, false},
+        {1, 34000, false}, {3, 35000, false}, {2, 36000, false}, {0, 37000, false},
+    };
+    TEST_ASSERT_LESS_THAN_INT(0, feedEdges(filter, ccw));
+}
+
+// Old code skipped the state update during the switch lockout, so the first edge
+// after it decoded from a stale state (wrong direction).
+void test_detent_filter_follows_pins_during_lockout(void) {
+    quadrature::DetentFilter filter(kKnobFilter, 0);
+    const auto locked = filter.step(2, 1000, true);
+    TEST_ASSERT_TRUE(locked.rejected);
+    TEST_ASSERT_EQUAL_INT8(0, locked.detents);
+    filter.step(3, 2000, true);
+    TEST_ASSERT_EQUAL_UINT8(3, filter.state());
+
+    const FilterEdge afterLockout[] = {{1, 3000, false}, {0, 4000, false}};
+    TEST_ASSERT_EQUAL_INT(1, feedEdges(filter, afterLockout));
+}
+
+void test_detent_filter_resyncs_on_missed_edge(void) {
+    quadrature::DetentFilter filter(kKnobFilter, 0);
+    const FilterEdge edges[] = {{3, 1000, false}, {1, 2000, false}, {0, 3000, false}};
+    TEST_ASSERT_EQUAL_INT(1, feedEdges(filter, edges));
+}
+
+// **************************************************************
 // Run EncoderHandler Tests
 // **************************************************************
 
@@ -176,4 +278,11 @@ extern "C" void run_encoder_handler_tests(void) {
     RUN_TEST(test_encoder_multiple_tasks);
     RUN_TEST(test_encoder_repeated_calls);
     RUN_TEST(test_encoder_tuning_state);
+
+    RUN_TEST(test_detent_filter_counts_clean_rotation);
+    RUN_TEST(test_detent_filter_rate_limited_glitch_cancels);
+    RUN_TEST(test_detent_filter_emi_burst_on_idle_knob_reports_nothing);
+    RUN_TEST(test_detent_filter_burst_ends_after_quiet_gap);
+    RUN_TEST(test_detent_filter_follows_pins_during_lockout);
+    RUN_TEST(test_detent_filter_resyncs_on_missed_edge);
 }
