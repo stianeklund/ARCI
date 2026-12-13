@@ -3,7 +3,9 @@
 #include <array>
 #include <cstdio>
 #include <cstdlib>
+#include "CwIfShift.h"
 #include "DisplaySink.h"
+#include "ParserUtils.h"
 #include "RadioManager.h"
 #include "UICommandHandler.h"
 #include "esp_log.h"
@@ -390,7 +392,7 @@ namespace radio
             return;
         }
 
-        const int value = std::clamp(valueHz, 0, 9999);
+        const int value = cat::cw_if_shift::effectiveHz(valueHz);
         char cmd[16];
         std::snprintf(cmd, sizeof(cmd), "IS %04d;", value);
         dispatchPanel(cmd);
@@ -405,7 +407,8 @@ namespace radio
         }
         else
         {
-            enter(UIControl::IfShift, value, 0, 9999, 100, UIState::UI_TIMEOUT_SHORT_US);
+            enter(UIControl::IfShift, value, cat::cw_if_shift::kMinHz, cat::cw_if_shift::kMaxHz,
+                  cat::cw_if_shift::kStepHz, UIState::UI_TIMEOUT_SHORT_US);
         }
     }
 
@@ -416,10 +419,21 @@ namespace radio
         {
             return;
         }
-        if (isCw(state_.mode.load()))
+        if (!isCw(state_.mode.load()))
         {
-            dispatchPanel("IS 0000;");
+            return;
         }
+        // Centre the passband on the CW pitch (EX040, cached by the EX sweep). Before
+        // the sweep has read it, use the middle of the shift range.
+        int targetHz = cat::cw_if_shift::kMidHz;
+        const std::string_view pitchSetting = rm_.getExtendedMenuState().getValue("040");
+        if (const auto setting = cat::ParserUtils::parseNumber<int>(pitchSetting))
+        {
+            targetHz = cat::cw_if_shift::pitchHzFromMenu040(*setting).value_or(targetHz);
+        }
+        char cmd[16];
+        std::snprintf(cmd, sizeof(cmd), "IS %04d;", targetHz);
+        dispatchPanel(cmd);
     }
 
     void PanelUiController::setHighCut(const int delta)

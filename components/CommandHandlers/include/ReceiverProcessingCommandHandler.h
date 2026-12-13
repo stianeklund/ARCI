@@ -89,8 +89,9 @@ private:
     static void setNoiseReductionMode(RadioState& state, int nrMode);
 
     // Constants
-    static constexpr int MIN_IF_SHIFT = 0;      // Hz (per TS-590SG spec: 0-9999)
-    static constexpr int MAX_IF_SHIFT = 9999;   // Hz (per TS-590SG spec)
+    static constexpr int MIN_IF_SHIFT = 0;      // Hz: the IS wire field (0000-9999); the radio
+                                                // applies 300-1000 in CW, see CwIfShift.h
+    static constexpr int MAX_IF_SHIFT = 9999;   // Hz
 
     static constexpr int FW_FM_NORMAL = 0;
     static constexpr int FW_FM_NARROW = 1;
