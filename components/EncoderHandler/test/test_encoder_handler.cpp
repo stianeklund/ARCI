@@ -91,7 +91,8 @@ void encoderHandlerSetUp(void) {
 
     // Create an instance of TestEncoderHandler
     encoderHandler = std::make_unique<TestEncoderHandler>(GPIO_NUM_0, GPIO_NUM_1);
-    encoderHandler->setup();
+    // A leaked PCNT unit from an earlier test shows up here as ESP_ERR_NOT_FOUND.
+    TEST_ASSERT_EQUAL(ESP_OK, encoderHandler->setup());
 }
 
 void encoderHandlerTearDown(void) {
@@ -287,6 +288,43 @@ void test_detent_filter_resyncs_on_missed_edge(void) {
     TEST_ASSERT_EQUAL_INT(1, feedEdges(filter, edges));
 }
 
+// The S3 has 4 PCNT units; more set-up/destroy cycles than that only succeed
+// if the destructor gives the unit and its channels back.
+void test_encoder_releases_pcnt_on_destroy(void) {
+    TestEncoderHandler::mockRadioSerial = std::make_unique<MockSerialHandler>();
+    TestEncoderHandler::mockUsbSerial = std::make_unique<MockSerialHandler>();
+    TestEncoderHandler::mockRadioManager = std::make_unique<radio::RadioManager>(
+        *TestEncoderHandler::mockRadioSerial, *TestEncoderHandler::mockUsbSerial);
+
+    for (int cycle = 0; cycle < 6; ++cycle) {
+        TestEncoderHandler handler(GPIO_NUM_0, GPIO_NUM_1);
+        TEST_ASSERT_EQUAL_MESSAGE(ESP_OK, handler.setup(), "PCNT unit not released by previous instance");
+    }
+    encoderHandlerTearDown();
+}
+
+void test_encoder_setup_twice_rejected(void) {
+    encoderHandlerSetUp();
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_STATE, encoderHandler->setup());
+    encoderHandlerTearDown();
+}
+
+void test_encoder_setup_without_radio_manager_rejected(void) {
+    EncoderHandler handler(GPIO_NUM_0, GPIO_NUM_1, nullptr);
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_ARG, handler.setup());
+}
+
+// Destroying a running handler must join the task, not leave it on freed memory.
+void test_encoder_destroy_while_running(void) {
+    encoderHandlerSetUp();
+    encoderHandler->start();
+    vTaskDelay(pdMS_TO_TICKS(120)); // a few 50 ms wake cycles
+    encoderHandler->stop();
+    encoderHandler->start(); // restart after a join must work
+    vTaskDelay(pdMS_TO_TICKS(60));
+    encoderHandlerTearDown(); // destructor stops the running task
+}
+
 // **************************************************************
 // Run EncoderHandler Tests
 // **************************************************************
@@ -297,6 +335,10 @@ extern "C" void run_encoder_handler_tests(void) {
     RUN_TEST(test_encoder_multiple_tasks);
     RUN_TEST(test_encoder_repeated_calls);
     RUN_TEST(test_encoder_tuning_state);
+    RUN_TEST(test_encoder_releases_pcnt_on_destroy);
+    RUN_TEST(test_encoder_setup_twice_rejected);
+    RUN_TEST(test_encoder_setup_without_radio_manager_rejected);
+    RUN_TEST(test_encoder_destroy_while_running);
 
     RUN_TEST(test_detent_filter_counts_clean_rotation);
     RUN_TEST(test_detent_filter_rate_limited_glitch_cancels);
