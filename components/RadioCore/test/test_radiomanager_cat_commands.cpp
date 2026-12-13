@@ -742,7 +742,7 @@ namespace {
         testRadioManager->getLocalCATHandler().parseMessage("BY;");
 
         // Simulate radio busy response
-        testRadioManager->getRemoteCATHandler().parseMessage("BY1;");
+        testRadioManager->getRemoteCATHandler().parseMessage("BY10;");
         tearDownTestRadioManager();
     }
 
@@ -963,7 +963,7 @@ namespace {
         setUpTestRadioManager();
 
         testRadioManager->getLocalCATHandler().parseMessage("GT;");
-        testRadioManager->getLocalCATHandler().parseMessage("GT003;");
+        testRadioManager->getLocalCATHandler().parseMessage("GT03;");
         tearDownTestRadioManager();
     }
 
@@ -973,7 +973,7 @@ namespace {
         testRadioManager->getLocalCATHandler().parseMessage("ID;");
 
         // Simulate radio response
-        testRadioManager->getRemoteCATHandler().parseMessage("ID020;");
+        testRadioManager->getRemoteCATHandler().parseMessage("ID023;");
         tearDownTestRadioManager();
     }
 
@@ -1038,8 +1038,8 @@ namespace {
     void test_KY_keying_commands() {
         setUpTestRadioManager();
 
-        testRadioManager->getLocalCATHandler().parseMessage("KY TEST;");
-        testRadioManager->getLocalCATHandler().parseMessage("KY1;");
+        testRadioManager->getLocalCATHandler().parseMessage("KY TEST                    ;");
+        testRadioManager->getLocalCATHandler().parseMessage("KY0;");
         tearDownTestRadioManager();
     }
 
@@ -1047,7 +1047,7 @@ namespace {
         setUpTestRadioManager();
 
         testRadioManager->getLocalCATHandler().parseMessage("LK;");
-        testRadioManager->getLocalCATHandler().parseMessage("LK1;");
+        testRadioManager->getLocalCATHandler().parseMessage("LK10;");
         tearDownTestRadioManager();
     }
 
@@ -1086,17 +1086,17 @@ namespace {
     void test_MR_memory_read_commands() {
         setUpTestRadioManager();
 
-        testRadioManager->getLocalCATHandler().parseMessage("MR001;");
+        testRadioManager->getLocalCATHandler().parseMessage("MR0 01;");
 
         // Simulate complex memory response
-        testRadioManager->getRemoteCATHandler().parseMessage("MR00100014150000000000002000000020000000;");
+        testRadioManager->getRemoteCATHandler().parseMessage("MR0 0100014150000200000000000000000000000;");
         tearDownTestRadioManager();
     }
 
     void test_MW_memory_write_commands() {
         setUpTestRadioManager();
 
-        testRadioManager->getLocalCATHandler().parseMessage("MW00100014150000000000002000000020000000;");
+        testRadioManager->getLocalCATHandler().parseMessage("MW000100014150000200000000000000000000000;");
         tearDownTestRadioManager();
     }
 
@@ -1427,9 +1427,9 @@ namespace {
     void test_SQ_squelch_commands() {
         setUpTestRadioManager();
 
-        testRadioManager->getLocalCATHandler().parseMessage("SQ;");
-        testRadioManager->getLocalCATHandler().parseMessage("SQ050;");
-        testRadioManager->getLocalCATHandler().parseMessage("SQ255;");
+        testRadioManager->getLocalCATHandler().parseMessage("SQ0;");
+        testRadioManager->getLocalCATHandler().parseMessage("SQ0050;");
+        testRadioManager->getLocalCATHandler().parseMessage("SQ0255;");
         tearDownTestRadioManager();
     }
 
@@ -1437,7 +1437,7 @@ namespace {
         setUpTestRadioManager();
 
         testRadioManager->getLocalCATHandler().parseMessage("TC;");
-        testRadioManager->getLocalCATHandler().parseMessage("TC1;");
+        testRadioManager->getLocalCATHandler().parseMessage("TC 1;");
         tearDownTestRadioManager();
     }
 
@@ -1461,7 +1461,7 @@ namespace {
         setUpTestRadioManager();
 
         testRadioManager->getLocalCATHandler().parseMessage("TS;");
-        testRadioManager->getLocalCATHandler().parseMessage("TS2;");
+        testRadioManager->getLocalCATHandler().parseMessage("TS1;");
         tearDownTestRadioManager();
     }
 
@@ -1496,7 +1496,7 @@ namespace {
         setUpTestRadioManager();
 
         testRadioManager->getLocalCATHandler().parseMessage("VG;");
-        testRadioManager->getLocalCATHandler().parseMessage("VG050;");
+        testRadioManager->getLocalCATHandler().parseMessage("VG005;");
         tearDownTestRadioManager();
     }
 
@@ -1745,7 +1745,7 @@ namespace {
         // testRadioManager->clearCommandCache(); // might need to clear cache first?
         testRadioManager->getLocalCATHandler().parseMessage("FA00014150000;");
         testRadioManager->getLocalCATHandler().parseMessage("MD2;");
-        testRadioManager->getLocalCATHandler().parseMessage("AG100;");
+        testRadioManager->getLocalCATHandler().parseMessage("AG0100;");
         testRadioManager->getLocalCATHandler().parseMessage("RG200;");
 
         // All commands should be sent to radio
@@ -1773,13 +1773,13 @@ namespace {
 
         // Test memory channel operations
         testRadioManager->getLocalCATHandler().parseMessage("MC001;"); // Select memory 1
-        testRadioManager->getLocalCATHandler().parseMessage("MR001;"); // Read memory 1
+        testRadioManager->getLocalCATHandler().parseMessage("MR0 01;"); // Read memory 1
 
         // Simulate memory data response
-        testRadioManager->getRemoteCATHandler().parseMessage("MR00100014150000000000002000000020000000;");
+        testRadioManager->getRemoteCATHandler().parseMessage("MR0 0100014150000200000000000000000000000;");
 
         // Test memory write
-        testRadioManager->getLocalCATHandler().parseMessage("MW00200007100000000000001000000010000000;");
+        testRadioManager->getLocalCATHandler().parseMessage("MW000200007100000100000000000000000000000;");
 
         TEST_ASSERT_TRUE(mockRadioSerial.sentMessages.size() >= 3);
         tearDownTestRadioManager();
@@ -1897,18 +1897,18 @@ namespace {
 
         // Simulate radio response
         mockUsbSerial.sentMessages.clear();
-        testRadioManager->getRemoteCATHandler().parseMessage("SC0;");
+        testRadioManager->getRemoteCATHandler().parseMessage("SC00;");
 
         // Response MUST be forwarded to USB even though AI mode is 0
         bool foundSCResponse = false;
         for (const auto& msg : mockUsbSerial.sentMessages) {
-            if (msg == "SC0;") {
+            if (msg == "SC00;") {
                 foundSCResponse = true;
                 break;
             }
         }
         TEST_ASSERT_TRUE_MESSAGE(foundSCResponse,
-            "SC0; response must be forwarded to CDC0 in AI0 mode when recently queried");
+            "SC00; response must be forwarded to CDC0 in AI0 mode when recently queried");
         tearDownTestRadioManager();
     }
 
@@ -1991,16 +1991,16 @@ namespace {
 
         // Simulate radio response
         mockUsbSerial.sentMessages.clear();
-        testRadioManager->getRemoteCATHandler().parseMessage("SC0;");
+        testRadioManager->getRemoteCATHandler().parseMessage("SC00;");
         bool foundSC = false;
         for (const auto& msg : mockUsbSerial.sentMessages) {
-            if (msg == "SC0;") {
+            if (msg == "SC00;") {
                 foundSC = true;
                 break;
             }
         }
         TEST_ASSERT_TRUE_MESSAGE(foundSC,
-            "Programmer must receive SC0; response after AI0 + SC; query");
+            "Programmer must receive SC00; response after AI0 + SC; query");
 
         // Step 5: Programmer queries EX menu item — must get a response
         testRadioManager->clearCommandCache();
@@ -2193,7 +2193,7 @@ namespace {
 
         // Simulate radio response (SU answer has many params)
         mockUsbSerial.sentMessages.clear();
-        testRadioManager->getRemoteCATHandler().parseMessage("SU000014000000000140740001000;");
+        testRadioManager->getRemoteCATHandler().parseMessage("SU0100000000000;");
 
         bool foundSUResponse = false;
         for (const auto& msg : mockUsbSerial.sentMessages) {
@@ -2332,27 +2332,27 @@ namespace {
         // mode defaults to 0 and no real SC; query was issued from CDC0, so the
         // ordinary AI-forwarding policy (localQueryTracker) would NOT deliver
         // this on its own -- only the manually-recorded origin can.
-        testRadioManager->getRemoteCATHandler().parseMessage("SC0;");
+        testRadioManager->getRemoteCATHandler().parseMessage("SC00;");
         const int firstCount = static_cast<int>(std::count(mockUsbSerial.sentMessages.begin(),
                                                              mockUsbSerial.sentMessages.end(),
-                                                             std::string("SC0;")));
+                                                             std::string("SC00;")));
         TEST_ASSERT_EQUAL_MESSAGE(1, firstCount, "First matched answer must reach CDC0 via strict pairing");
 
         // Assert the mechanism directly, not just the end-to-end symptom:
-        // ForwardingPolicy has its own dedup (identical repeated SC0; values)
+        // ForwardingPolicy has its own dedup (identical repeated SC00; values)
         // that could independently swallow the second dispatch below and make
         // this test pass even without the Fix 7 CAS. Calling
         // routeMatchedAnswerWithSource() again proves the origin slot itself
         // is gone.
-        const auto reMatch = testRadioManager->routeMatchedAnswerWithSource("SC", "SC0;", esp_timer_get_time());
+        const auto reMatch = testRadioManager->routeMatchedAnswerWithSource("SC", "SC00;", esp_timer_get_time());
         TEST_ASSERT_FALSE_MESSAGE(reMatch.has_value(), "Origin slot must be consumed by the first match");
 
         // Second identical remote answer, still within ORIGIN_TTL_US: the origin
         // slot must already be consumed, so this must NOT reach CDC0 again.
         mockUsbSerial.sentMessages.clear();
-        testRadioManager->getRemoteCATHandler().parseMessage("SC0;");
+        testRadioManager->getRemoteCATHandler().parseMessage("SC00;");
         const bool foundSecond = std::find(mockUsbSerial.sentMessages.begin(), mockUsbSerial.sentMessages.end(),
-                                            std::string("SC0;")) != mockUsbSerial.sentMessages.end();
+                                            std::string("SC00;")) != mockUsbSerial.sentMessages.end();
         TEST_ASSERT_FALSE_MESSAGE(foundSecond,
             "Origin slot must be consumed after first match; a second answer must not be re-routed to CDC0");
         tearDownTestRadioManager();
