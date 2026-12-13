@@ -1414,8 +1414,8 @@ void test_stuck_tx_timeout_requires_activation_time()
     auto &state = testRadioManager->getState();
 
     // Use synthetic time values to avoid issues with small esp_timer_get_time() values during tests
-    constexpr uint64_t TX_TIMEOUT_US = 30 * 1000 * 1000;     // 30 seconds
-    const uint64_t syntheticCurrentTime = TX_TIMEOUT_US * 2; // 60 seconds - well past timeout
+    constexpr uint64_t TX_TIMEOUT_US = uint64_t{30} * 1000 * 1000; // 30 seconds
+    const uint64_t syntheticCurrentTime = TX_TIMEOUT_US * 2;       // 60 seconds - well past timeout
 
     // Simulate buggy state: isTx=true but txActivationTime=0
     state.isTx.store(true);
