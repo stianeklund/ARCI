@@ -21,9 +21,7 @@ public:
 
 public:
     static constexpr size_t MAX_MESSAGE_LENGTH = 64;
-    esp_err_t setupUart(int baud_rate);
     esp_err_t setupUart(int baud_rate, int tx_pin, int rx_pin);
-    esp_err_t setupUart(int baud_rate, int tx_pin, int rx_pin, int rts_pin, int cts_pin);
 
     // ISerialChannel interface implementation
     bool hasMessage() const override;
@@ -33,18 +31,22 @@ public:
     uint32_t getSendFailureCount() const override { return sendFailures_.load(); }
     void setOnFrameCallback(std::function<void()> cb) override { onFrameCallback_ = std::move(cb); }
 
-    // UART-specific methods (not part of ISerialChannel interface)
+    // UART-specific methods (not part of ISerialChannel interface).
+    // Both run only on the UART event task (or a test standing in for it).
     void processReceivedData(const uint8_t* data, size_t len);
+    // Called after the driver dropped RX bytes (hw FIFO overflow / ring buffer
+    // full): drops the partial frame and discards input through the next ';'.
+    void resyncAfterRxLoss();
 
 private:
     uart_port_t m_uart_num;
     char m_accum[MAX_MESSAGE_LENGTH]{};
     size_t m_accum_len{0};
     // Set when an over-length, terminator-less frame overflowed the accumulator
-    // at end-of-chunk (buffer full, no ';' seen yet). While set, every
-    // subsequent byte is discarded until the next END_MARKER so the garbage
-    // suffix of the oversized frame can never be mistaken for the start of a
-    // fresh, valid command.
+    // at end-of-chunk (buffer full, no ';' seen yet), or when the driver dropped
+    // RX bytes (resyncAfterRxLoss). While set, every subsequent byte is
+    // discarded until the next END_MARKER so the tail of a broken frame can
+    // never be mistaken for, or spliced into, a fresh, valid command.
     bool m_discardUntilTerminator{false};
     // Last byte of the previous RX chunk, so error-frame detection can tell a
     // bare "O;" from the tail of "TO;" split across chunks. ';' = stream start.

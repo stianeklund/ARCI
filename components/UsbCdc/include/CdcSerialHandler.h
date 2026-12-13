@@ -40,6 +40,12 @@ private:
     uint8_t m_instance;
     mutable uint8_t m_frameBuffer[FRAME_BUFFER_SIZE] = {};
     std::atomic<uint32_t> sendFailures_{0};
+    // Frames dropped since the last successful send (sendMessage runs on
+    // several tasks, hence atomic). Used only to log once per run of drops.
+    std::atomic<uint32_t> m_dropStreak{0};
+
+    // Counts a dropped frame; logs the first drop of each run.
+    void recordDrop(esp_err_t error, size_t length);
 
     // Extracts the first complete ';'-terminated frame from m_rxAccum into
     // m_frameBuffer and returns a sanitized view. Consumes the frame from the

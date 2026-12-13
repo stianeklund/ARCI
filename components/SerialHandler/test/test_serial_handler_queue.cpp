@@ -295,6 +295,62 @@ void test_oversized_frame_suffix_not_parsed_as_command(void) {
     ESP_LOGI(TAG, "Oversized frame suffix correctly discarded, real frame preserved: %s", message.c_str());
 }
 
+static void feed(const char* s) {
+    testHandler->processReceivedData(reinterpret_cast<const uint8_t*>(s), strlen(s));
+}
+
+// T4 regression: the driver dropped bytes mid-frame (UART_FIFO_OVF /
+// UART_BUFFER_FULL). The partial "FA000140" must not splice onto the post-gap
+// tail "71000;" into a frequency the radio never sent; the next whole frame
+// after the gap must parse normally.
+void test_rx_loss_mid_frame_does_not_splice(void) {
+    TEST_ASSERT_NOT_NULL(testHandler);
+
+    feed("FA000140");
+    testHandler->resyncAfterRxLoss();
+    feed("71000;");
+    TEST_ASSERT_FALSE(testHandler->hasMessage());
+
+    feed("FA00014074000;");
+    auto [status, message] = testHandler->getMessage();
+    TEST_ASSERT_EQUAL(ESP_OK, status);
+    TEST_ASSERT_EQUAL_STRING("FA00014074000;", message.c_str());
+    TEST_ASSERT_FALSE(testHandler->hasMessage());
+}
+
+// The gap tail and the next frame often arrive in one chunk.
+void test_rx_loss_tail_and_next_frame_in_one_chunk(void) {
+    TEST_ASSERT_NOT_NULL(testHandler);
+
+    feed("IF0001407");
+    testHandler->resyncAfterRxLoss();
+    feed("0000000;FB00007074000;");
+
+    auto [status, message] = testHandler->getMessage();
+    TEST_ASSERT_EQUAL(ESP_OK, status);
+    TEST_ASSERT_EQUAL_STRING("FB00007074000;", message.c_str());
+    TEST_ASSERT_FALSE(testHandler->hasMessage());
+}
+
+// Bytes lost exactly on a frame boundary still leave the next byte's position
+// unknown, so the first ';'-terminated run after the gap is dropped too. Frames
+// queued before the gap are kept.
+void test_rx_loss_on_boundary_drops_first_post_gap_frame(void) {
+    TEST_ASSERT_NOT_NULL(testHandler);
+
+    feed("FA00014074000;");
+    testHandler->resyncAfterRxLoss();
+    feed("SM00007;FB00007074000;");
+
+    auto [s1, m1] = testHandler->getMessage();
+    TEST_ASSERT_EQUAL(ESP_OK, s1);
+    TEST_ASSERT_EQUAL_STRING("FA00014074000;", m1.c_str());
+    auto [s2, m2] = testHandler->getMessage();
+    TEST_ASSERT_EQUAL(ESP_OK, s2);
+    TEST_ASSERT_EQUAL_STRING("FB00007074000;", m2.c_str());
+    TEST_ASSERT_FALSE(testHandler->hasMessage());
+}
+
 static CatErrorScan scanCat(const char* s, uint8_t prevByte = ';') {
     return scanCatErrorFrames(reinterpret_cast<const uint8_t*>(s), strlen(s), prevByte);
 }
@@ -345,6 +401,9 @@ void run_serial_handler_queue_tests(void) {
     RUN_QUEUE_TEST(test_mixed_age_message_clearing);
     RUN_QUEUE_TEST(test_high_traffic_queue_behavior);
     RUN_QUEUE_TEST(test_oversized_frame_suffix_not_parsed_as_command);
+    RUN_QUEUE_TEST(test_rx_loss_mid_frame_does_not_splice);
+    RUN_QUEUE_TEST(test_rx_loss_tail_and_next_frame_in_one_chunk);
+    RUN_QUEUE_TEST(test_rx_loss_on_boundary_drops_first_post_gap_frame);
     RUN_TEST(test_cat_error_scan_bare_error_frames);
     RUN_TEST(test_cat_error_scan_ignores_frames_ending_in_e_or_o);
     RUN_TEST(test_cat_error_scan_uses_previous_chunk_byte);

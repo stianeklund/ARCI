@@ -11,7 +11,6 @@
 #include "sdkconfig.h"
 #include "esp_timer.h"
 #include <cstdint>
-#include <algorithm>
 #include <cstring>
 
 // Using ESP-IDF complete default descriptors for dual CDC
@@ -49,10 +48,7 @@ bool UsbCdc::m_initialized = false;
 bool UsbCdc::m_control_pins_initialized = false;
 bool UsbCdc::m_dtr_state = false;
 bool UsbCdc::m_rts_state = false;
-std::atomic<uint64_t> UsbCdc::m_writeBlockUntilUs[2] = {};
-std::atomic<uint8_t> UsbCdc::m_backpressureLevel[2] = {};
-bool UsbCdc::m_last_cdc_connected[2] = {false, false};
-bool UsbCdc::m_last_usb_mounted[2] = {false, false};
+bool UsbCdc::m_host_dtr[2] = {false, false};
 UsbCdc::RxCallback UsbCdc::m_rx_callback = nullptr;
 UsbCdc::TxCallback UsbCdc::m_tx_callback = nullptr;
 uint8_t UsbCdc::m_tx_buf[2][UsbCdc::TX_BUFFER_SIZE] = {};
@@ -62,6 +58,14 @@ SemaphoreHandle_t UsbCdc::m_tx_mutex[2] = {nullptr, nullptr};
 namespace {
 constexpr uint32_t kTxDrainRetryUs = 2000;     // initial/reset re-arm interval
 constexpr uint32_t kTxDrainRetryMaxUs = 64000; // backoff cap while no progress is made
+// Bound on how long the TinyUSB task waits for the TX lock when a host opens
+// the port. Holders only do non-blocking FIFO work, so this is never reached
+// in practice; it keeps the USB stack task from hanging if that ever changes.
+constexpr TickType_t kPortOpenLockWait = pdMS_TO_TICKS(20);
+
+tinyusb_cdcacm_itf_t toCdcItf(uint8_t instance) {
+    return instance == 0 ? TINYUSB_CDC_ACM_0 : TINYUSB_CDC_ACM_1;
+}
 } // namespace
 
 esp_timer_handle_t UsbCdc::m_tx_drain_timer[2] = {nullptr, nullptr};
@@ -95,17 +99,7 @@ static void cdc_line_state_callback(int itf, cdcacm_event_t *event) {
 
         // Mirror only DTR to a physical pin; RTS/CTS handling removed
         UsbCdc::setDTR(dtr);
-
-        // If DTR is set, the host is ready to communicate
-        // This is a good signal that CAT clients have opened the port
-        if (dtr) {
-            const auto inst = static_cast<uint8_t>(itf);
-            ESP_LOGD("UsbCdc", "Host ready for communication on CDC%d (DTR asserted)", inst);
-            // Reset backpressure so writes resume immediately
-            UsbCdc::resetBackpressure(inst);
-            // Flush any buffered data when host opens the port
-            UsbCdc::flush(inst);
-        }
+        UsbCdc::onLineStateChanged(static_cast<uint8_t>(itf), dtr);
     }
 }
 
@@ -123,10 +117,12 @@ static void tinyusb_device_event_handler(tinyusb_event_t *event, void *arg) {
         case TINYUSB_EVENT_ATTACHED:
             ESP_LOGI("UsbCdc", "USB device mounted");
             UsbCdc::setDTR(true);
+            UsbCdc::onBusStateChanged();
             break;
         case TINYUSB_EVENT_DETACHED:
             ESP_LOGI("UsbCdc", "USB device unmounted");
             UsbCdc::setDTR(false);
+            UsbCdc::onBusStateChanged();
             break;
         default:
             break;
@@ -322,138 +318,71 @@ esp_err_t UsbCdc::writeData(const uint8_t* data, size_t length, uint8_t instance
         return ESP_ERR_INVALID_ARG;
     }
 
-    // Validate instance
     if (instance > 1) {
         ESP_LOGE(TAG, "Invalid CDC instance: %d", instance);
         return ESP_ERR_INVALID_ARG;
     }
 
-    // Check if USB is mounted and CDC is connected
-    const bool mounted = tud_mounted();
-    const bool connected = tud_cdc_n_connected(instance);
-    const bool suspended = tud_suspended();
-    
-    // Track connection state changes per-instance
-    if (connected != m_last_cdc_connected[instance] || mounted != m_last_usb_mounted[instance]) {
-        ESP_LOGI(TAG, "CDC%d connection changed: mounted=%d, connected=%d, suspended=%d",
-                 instance, mounted, connected, suspended);
-
-        // If we just disconnected, clear the TX buffer to prevent overflow buildup
-        if (!connected && mounted && m_last_cdc_connected[instance]) {
-            ESP_LOGI(TAG, "CDC%d client disconnected, clearing TX buffer to prevent overflow", instance);
-            if (xSemaphoreTake(m_tx_mutex[instance], pdMS_TO_TICKS(10)) == pdTRUE) {
-                m_tx_head[instance] = 0;
-                m_tx_tail[instance] = 0;
-                xSemaphoreGive(m_tx_mutex[instance]);
-            }
-            // Reset backpressure so writes resume immediately when host reconnects
-            m_writeBlockUntilUs[instance].store(0, std::memory_order_relaxed);
-            m_backpressureLevel[instance].store(0, std::memory_order_relaxed);
-
-            // Send a remote wakeup if suspended to notify host we have data
-            if (suspended && tud_remote_wakeup()) {
-                ESP_LOGI(TAG, "Sent USB remote wakeup to host");
-            }
-        }
-
-        // If we just connected, reset backpressure to allow writes immediately
-        if (connected && !m_last_cdc_connected[instance]) {
-            m_writeBlockUntilUs[instance].store(0, std::memory_order_relaxed);
-            m_backpressureLevel[instance].store(0, std::memory_order_relaxed);
-        }
-
-        // Update state after checking for disconnection
-        m_last_cdc_connected[instance] = connected;
-        m_last_usb_mounted[instance] = mounted;
-    }
-    
-    // Require USB mounted
-    if (!mounted) {
+    // Nobody to deliver to: drop quietly so callers don't treat it as backpressure.
+    if (!tud_mounted()) {
         ESP_LOGV(TAG, "USB not mounted, dropping %zu bytes", length);
-        return ESP_OK;  // Return success to avoid error cascade
+        return ESP_OK;
     }
-
-    // Optionally require DTR; if not required, accept and buffer data even if not connected
+    const bool connected = tud_cdc_n_connected(instance);
     if (!connected && m_require_dtr) {
         ESP_LOGV(TAG, "CDC%d not connected (DTR=0), dropping %zu bytes (require_dtr)", instance, length);
         return ESP_OK;
     }
-    
-    // If suspended, try to wake up the host
-    if (suspended) {
-        ESP_LOGV(TAG, "USB suspended, attempting remote wakeup");
-        if (tud_remote_wakeup()) {
-            ESP_LOGD(TAG, "Sent USB remote wakeup to host");
-        }
-    }
-    
-    ESP_LOGV(TAG, "CDC%d USB status: mounted=%d, connected=%d, suspended=%d", instance, mounted, connected, suspended);
 
-    const tinyusb_cdcacm_itf_t cdc_itf = (instance == 0) ? TINYUSB_CDC_ACM_0 : TINYUSB_CDC_ACM_1;
+    const tinyusb_cdcacm_itf_t cdc_itf = toCdcItf(instance);
 
-    // Serialize the entire TX sequence (ring drain + new-data enqueue + flush) for
-    // this instance under a single lock so the ordering invariant "ring residue
-    // flushes before new data, atomically" holds against every other producer
+    // Serialize the entire TX sequence (ring drain + capacity check + enqueue +
+    // flush) for this instance under a single lock, so the ordering invariant
+    // "ring residue flushes before new data" holds against every other producer
     // (CdcSerialHandler::sendMessage on radio_task, dispatch contexts via
-    // sendToSource, and txTimeoutTask). Every call made while holding the lock is
-    // non-blocking: tinyusb_cdcacm_write_queue/write_flush(0) only move bytes into
-    // the TinyUSB FIFO, and txDequeueToUsbLocked does the same. We never block
-    // while the lock is held.
+    // sendToSource, txTimeoutTask, the drain timer) and the capacity checked is
+    // the capacity written into. Everything done under the lock is non-blocking:
+    // write_queue/write_flush(0) only move bytes into the TinyUSB FIFO.
     TxLock lock(m_tx_mutex[instance]);
     if (!lock.held()) {
         ESP_LOGW(TAG, "CDC%d TX lock unavailable, dropping %zu bytes", instance, length);
         return ESP_ERR_INVALID_STATE;
     }
 
-    // First, flush any residue buffered from previous short writes so it precedes
-    // the new data in the FIFO.
+    // Push residue from earlier writes first so it precedes the new data.
     (void)txDequeueToUsbLocked(instance);
 
-    // If the ring still holds residue, the new data MUST go behind it or it would
-    // jump ahead in the stream should the host free FIFO space between the drain
-    // above and this write. Only write directly to the FIFO when the ring is empty.
-    ESP_LOGV(TAG, "Writing %zu bytes to CDC%d", length, instance);
+    // New data may go straight to the FIFO only when the ring is empty; with
+    // residue left it must queue behind it, or it would overtake it as soon as
+    // the host frees FIFO space.
     const bool ringEmpty = (m_tx_tail[instance] == m_tx_head[instance]);
-    const size_t written = ringEmpty ? tinyusb_cdcacm_write_queue(cdc_itf, data, length) : 0;
-    if (written != length) {
-        // Enqueue remaining bytes into ring buffer (behind any residue) for later retry
-        const size_t remaining = length - written;
-        if (remaining > 0) {
-            txEnqueue(instance, data + written, remaining);
-            // Data was left in the ring: make sure the drain timer is armed so
-            // it gets pushed out even if no further write or DTR change
-            // follows (drain no longer depends on tud_cdc_n_connected() in
-            // lenient mode — see txDequeueToUsbLocked()). A fresh write is a
-            // sign of life from the producer side, so reset the backoff
-            // interval before arming rather than leaving a possibly-backed-off
-            // interval from an earlier idle period.
-            m_tx_drain_interval_us[instance] = kTxDrainRetryUs;
-            armDrainTimer(instance);
-        }
-        // Not connected (DTR=0) but we don't require DTR: normal to queue.
-        // The drain timer (armed above) will push this out on its own; we no
-        // longer rely solely on the host opening the port or a later write.
-        if (!tud_cdc_n_connected(instance) && !m_require_dtr) {
-            ESP_LOGV(TAG, "CDC%d not connected; queued %zu bytes (lenient mode, drain timer armed)", instance, remaining);
-            return ESP_OK;
-        }
-        // Else: some data queued due to full USB queue
-        ESP_LOGD(TAG, "CDC%d write incomplete: %zu/%zu bytes (queued %zu for retry)", instance, written, length, remaining);
+    const size_t fifoRoom = ringEmpty ? tud_cdc_n_write_available(instance) : 0;
+    const size_t ringRoom = txRingRoom(instance, connected);
+
+    // All or nothing: a CAT frame is either queued whole or not at all. Only
+    // the TinyUSB task drains the FIFO meanwhile, so room can only grow.
+    if (length > fifoRoom + ringRoom) {
+        ESP_LOGV(TAG, "CDC%d no room for %zu bytes (fifo %zu, ring %zu)", instance, length, fifoRoom, ringRoom);
+        return ESP_ERR_NO_MEM;
     }
 
-    // Flush the data with no timeout (non-blocking)
-    esp_err_t flush_result = tinyusb_cdcacm_write_flush(cdc_itf, 0);
-    if (flush_result != ESP_OK && flush_result != ESP_ERR_TIMEOUT) {
-        // Not connected and we don't require DTR: the drain timer (armed
-        // above when data was queued) will retry the flush on its own.
-        if (!tud_cdc_n_connected(instance) && !m_require_dtr) {
-            ESP_LOGV(TAG, "CDC%d flush deferred (DTR=0, lenient mode, drain timer armed)", instance);
-            return ESP_OK;
+    const size_t written = ringEmpty ? tinyusb_cdcacm_write_queue(cdc_itf, data, length) : 0;
+    if (written < length) {
+        if (!txEnqueue(instance, data + written, length - written)) {
+            // Unreachable while the capacity invariant above holds.
+            ESP_LOGE(TAG, "CDC%d ring overflow after capacity check: %zu of %zu bytes lost",
+                     instance, length - written, length);
+            return ESP_FAIL;
         }
-        ESP_LOGV(TAG, "CDC%d flush warning: %s", instance, esp_err_to_name(flush_result));
-        // Don't return error for flush issues - data was queued successfully
+        // Residue is now in the ring: arm the drain timer so it goes out even
+        // if no further write follows. A fresh write is a sign of life from the
+        // producer, so restart from the fast interval.
+        m_tx_drain_interval_us[instance] = kTxDrainRetryUs;
+        armDrainTimer(instance);
     }
-    // Try to push any buffered data after flush as space may be free now
+
+    (void)tinyusb_cdcacm_write_flush(cdc_itf, 0);
+    // The flush may have freed FIFO space; move more residue across.
     (void)txDequeueToUsbLocked(instance);
     return ESP_OK;
 }
@@ -467,17 +396,41 @@ esp_err_t UsbCdc::writeString(const char* str, uint8_t instance) {
     return writeData(reinterpret_cast<const uint8_t*>(str), length, instance);
 }
 
-void UsbCdc::flush(uint8_t instance) {
-    const tinyusb_cdcacm_itf_t cdc_itf = (instance == 0) ? TINYUSB_CDC_ACM_0 : TINYUSB_CDC_ACM_1;
-    (void)tinyusb_cdcacm_write_flush(cdc_itf, 0);
-    // An explicit flush (a CAT frame boundary, or the host asserting DTR via
-    // cdc_line_state_callback) is a sign of life: reset the drain backoff
-    // interval so any residue that gets re-armed below drains promptly again,
-    // rather than waiting out a possibly-backed-off interval from an earlier
-    // idle period.
+void UsbCdc::onLineStateChanged(uint8_t instance, bool dtr) {
+    if (instance > 1) {
+        return;
+    }
+    const bool wasOpen = m_host_dtr[instance];
+    m_host_dtr[instance] = dtr;
+    if (dtr == wasOpen) {
+        // Only a DTR edge opens or closes the port. An RTS change while open
+        // (some apps key PTT with RTS) must not discard pending frames.
+        return;
+    }
+
+    // A host app just opened or closed the port. Whatever is still buffered
+    // was meant for nobody or for the app that left (lenient no-DTR mode keeps
+    // buffering AI traffic), so it must not be replayed to the next client.
+    const char* const edge = dtr ? "opened" : "closed";
+    TxLock lock(m_tx_mutex[instance], kPortOpenLockWait);
+    if (!lock.held()) {
+        ESP_LOGW(TAG, "CDC%d %s by host; TX lock busy, stale TX not discarded", instance, edge);
+        return;
+    }
+    const size_t staleRing = txBuffered(instance);
+    const size_t staleFifo = CFG_TUD_CDC_TX_BUFSIZE - tud_cdc_n_write_available(instance);
+    m_tx_head[instance] = 0;
+    m_tx_tail[instance] = 0;
+    (void)tud_cdc_n_write_clear(instance);
     m_tx_drain_interval_us[instance] = kTxDrainRetryUs;
-    // Attempt to push buffered data as well
-    (void)txDequeueToUsb(instance);
+    ESP_LOGI(TAG, "CDC%d %s by host; discarded %zu stale TX bytes", instance, edge, staleRing + staleFifo);
+}
+
+void UsbCdc::onBusStateChanged() {
+    // After a mount/unmount the host has forgotten the line state, so the next
+    // DTR assert is a fresh port open.
+    m_host_dtr[0] = false;
+    m_host_dtr[1] = false;
 }
 
 size_t UsbCdc::txFreeSpace(uint8_t instance) {
@@ -507,62 +460,42 @@ size_t UsbCdc::txContigAvailable(uint8_t instance) {
     }
 }
 
-void UsbCdc::txEnqueue(uint8_t instance, const uint8_t* data, size_t len) {
-    // Check if we should buffer data when client is disconnected
-    if (!tud_cdc_n_connected(instance)) {
-        // If not connected and buffer is getting full, start dropping data to prevent overflow
-        size_t free = txFreeSpace(instance);
-        if (free < TX_BUFFER_SIZE / 4) { // Drop data when buffer is >75% full and client disconnected
-            ESP_LOGD(TAG, "CDC%d disconnected with low buffer space (%zu free), dropping %zu bytes", 
-                     instance, free, len);
-            return;
-        }
+size_t UsbCdc::txRingRoom(uint8_t instance, bool connected) {
+    const size_t free = txFreeSpace(instance);
+    if (connected) {
+        return free;
     }
-    
-    size_t free = txFreeSpace(instance);
-    if (len > free) {
-        // More detailed logging for buffer overflow
-        bool connected = tud_cdc_n_connected(instance);
-        if (connected) {
-            ESP_LOGW(TAG, "CDC%d TX buffer overflow: dropping %zu bytes (free %zu, client connected)", 
-                     instance, len - free, free);
-        } else {
-            ESP_LOGD(TAG, "CDC%d TX buffer overflow: dropping %zu bytes (free %zu, client disconnected)", 
-                     instance, len - free, free);
-        }
-        len = free; // drop excess
+    // No DTR (lenient mode): nobody may be reading, so cap that backlog at 3/4
+    // of the ring to bound how much old traffic a never-DTR host can receive.
+    constexpr size_t kDisconnectedReserve = TX_BUFFER_SIZE / 4;
+    return free > kDisconnectedReserve ? free - kDisconnectedReserve : 0;
+}
+
+bool UsbCdc::txEnqueue(uint8_t instance, const uint8_t* data, size_t len) {
+    if (len > txFreeSpace(instance)) {
+        return false;
     }
-    while (len) {
-        size_t contig = txContigAvailable(instance);
-        size_t chunk = (len < contig) ? len : contig;
-        if (chunk == 0) break;
+    while (len > 0) {
+        const size_t contig = txContigAvailable(instance);
+        const size_t chunk = (len < contig) ? len : contig;
         memcpy(&m_tx_buf[instance][m_tx_head[instance]], data, chunk);
         m_tx_head[instance] = (m_tx_head[instance] + chunk) % TX_BUFFER_SIZE;
         data += chunk;
         len -= chunk;
     }
-}
-
-size_t UsbCdc::txDequeueToUsb(uint8_t instance) {
-    if (!m_tx_mutex[instance]) return 0;
-    if (!tud_mounted()) return 0;
-    // Gate on connection only when DTR is required; in lenient mode (the
-    // TS-590SG default) TinyUSB itself does not gate IN transfers on DTR, so
-    // hosts that never assert DTR must still get the ring drained.
-    if (!tud_cdc_n_connected(instance) && m_require_dtr) return 0;
-    TxLock lock(m_tx_mutex[instance]);
-    if (!lock.held()) return 0;
-    return txDequeueToUsbLocked(instance);
+    return true;
 }
 
 // Caller MUST already hold m_tx_mutex[instance]. All work here is non-blocking:
 // write_queue/write_flush(0) only move bytes into the TinyUSB FIFO.
 size_t UsbCdc::txDequeueToUsbLocked(uint8_t instance) {
     if (!tud_mounted()) return 0;
-    // See txDequeueToUsb(): only gate on connection when DTR is required.
+    // Gate on connection only when DTR is required; in lenient mode (the
+    // TS-590SG default) TinyUSB itself does not gate IN transfers on DTR, so
+    // hosts that never assert DTR must still get the ring drained.
     if (!tud_cdc_n_connected(instance) && m_require_dtr) return 0;
     size_t moved = 0;
-    const tinyusb_cdcacm_itf_t cdc_itf = (instance == 0) ? TINYUSB_CDC_ACM_0 : TINYUSB_CDC_ACM_1;
+    const tinyusb_cdcacm_itf_t cdc_itf = toCdcItf(instance);
     while (m_tx_tail[instance] != m_tx_head[instance]) {
         size_t tail = m_tx_tail[instance];
         size_t head = m_tx_head[instance];
@@ -728,66 +661,6 @@ bool UsbCdc::getRTS() {
 bool UsbCdc::isConnected() { return tud_mounted() && tud_cdc_n_connected(0); }
 bool UsbCdc::isConnected(uint8_t instance) { return tud_mounted() && tud_cdc_n_connected(instance); }
 
-esp_err_t UsbCdc::attemptReconnect() {
-    if (!m_initialized) {
-        return ESP_ERR_INVALID_STATE;
-    }
-    
-    // If already connected, nothing to do
-    if (isConnected()) {
-        return ESP_OK;
-    }
-    
-    const bool mounted = tud_mounted();
-    const bool suspended = tud_suspended();
-    
-    ESP_LOGD(TAG, "Attempting reconnect: mounted=%d, suspended=%d", mounted, suspended);
-    
-    // If suspended, try remote wakeup
-    if (mounted && suspended) {
-        if (tud_remote_wakeup()) {
-            ESP_LOGI(TAG, "Sent remote wakeup signal to host");
-            return ESP_OK;
-        } else {
-            ESP_LOGW(TAG, "Remote wakeup failed - host may not support it");
-        }
-    }
-    
-    // Toggle DTR to signal presence (some hosts detect this)
-    if (m_control_pins_initialized) {
-        // Quick toggle to signal device presence
-        setDTR(false);
-        vTaskDelay(pdMS_TO_TICKS(10));
-        setDTR(true);
-        ESP_LOGD(TAG, "Toggled DTR to signal presence");
-    }
-    
-    return ESP_OK;
-}
-
-size_t UsbCdc::availableForWrite(uint8_t instance) {
-    if (!m_initialized || instance > 1) {
-        return 0;
-    }
-
-    size_t available = 0;
-
-    if (tud_mounted()) {
-        available += tud_cdc_n_write_available(instance);
-    }
-
-    if (m_tx_mutex[instance] != nullptr) {
-        if (xSemaphoreTake(m_tx_mutex[instance], 0) == pdTRUE) {
-            available += txFreeSpace(instance);
-            xSemaphoreGive(m_tx_mutex[instance]);
-        }
-    } else {
-        available += txFreeSpace(instance);
-    }
-
-    return available;
-}
-
 void UsbCdc::setRxCallback(RxCallback cb) {
     m_rx_callback = cb;
 }
@@ -809,49 +682,3 @@ void UsbCdc::notifyTxMirrored(uint8_t instance, const uint8_t* data, size_t leng
         m_tx_callback(instance, data, length);
     }
 }
-
-namespace {
-constexpr uint64_t BACKPRESSURE_BASE_COOLDOWN_US = 200000; // 200 ms
-constexpr uint8_t BACKPRESSURE_MAX_LEVEL = 4;
-} // namespace
-
-bool UsbCdc::shouldThrottleWrite(uint8_t instance) {
-    if (instance > 1 || !m_initialized) {
-        return false;
-    }
-    const uint64_t now = esp_timer_get_time();
-    return now < m_writeBlockUntilUs[instance].load(std::memory_order_relaxed);
-}
-
-void UsbCdc::notifyWriteSuccess(uint8_t instance) {
-    if (instance > 1) {
-        return;
-    }
-    m_writeBlockUntilUs[instance].store(0, std::memory_order_relaxed);
-    m_backpressureLevel[instance].store(0, std::memory_order_relaxed);
-}
-
-void UsbCdc::resetBackpressure(uint8_t instance) {
-    if (instance > 1) {
-        return;
-    }
-    m_writeBlockUntilUs[instance].store(0, std::memory_order_relaxed);
-    m_backpressureLevel[instance].store(0, std::memory_order_relaxed);
-}
-
-void UsbCdc::notifyWriteBackpressure(uint8_t instance) {
-    if (instance > 1) {
-        return;
-    }
-    const uint64_t now = esp_timer_get_time();
-    const uint8_t current = m_backpressureLevel[instance].load(std::memory_order_relaxed);
-    const uint8_t level = std::min<uint8_t>(current, BACKPRESSURE_MAX_LEVEL);
-    const uint64_t cooldown = BACKPRESSURE_BASE_COOLDOWN_US << level;
-    m_writeBlockUntilUs[instance].store(now + cooldown, std::memory_order_relaxed);
-    if (current < BACKPRESSURE_MAX_LEVEL) {
-        // Benign race on the increment: the level is only a cooldown multiplier
-        // heuristic, so a lost update at worst slightly mis-scales one backoff.
-        m_backpressureLevel[instance].store(current + 1, std::memory_order_relaxed);
-    }
-}
-

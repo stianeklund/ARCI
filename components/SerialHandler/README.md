@@ -15,10 +15,10 @@ The `SerialHandler` class provides an interface for managing UART (Universal Asy
 
 ### Setup Functions
 
-- **setupUart(int baud_rate, int rx_pin = UART_PIN_NO_CHANGE, int tx_pin = UART_PIN_NO_CHANGE)**: Configures and initializes the UART with given baud rate and optional RX/TX pins.
+- **setupUart(int baud_rate, int tx_pin, int rx_pin)**: Installs the UART driver, configures baud rate and pins, and starts the UART event task.
   - `int baud_rate`: The desired baud rate for UART communication.
-  - `int rx_pin` (optional): The GPIO pin number for receiving data. Defaults to `UART_PIN_NO_CHANGE`.
-  - `int tx_pin` (optional): The GPIO pin number for transmitting data. Defaults to `UART_PIN_NO_CHANGE`.
+  - `int tx_pin`: The GPIO pin number for transmitting data.
+  - `int rx_pin`: The GPIO pin number for receiving data.
   - Returns: An `esp_err_t` error code indicating the success or failure of the setup.
 
 ### Send Functions
@@ -39,6 +39,9 @@ The `SerialHandler` class provides an interface for managing UART (Universal Asy
 
 - **uartEventTask(void* pvParameters)**: The task function that handles UART events such as data reception, buffer overflow, etc.
   - This function continuously monitors the UART queue for events and processes them accordingly.
+  - On `UART_FIFO_OVF` / `UART_BUFFER_FULL` it flushes the driver and calls `resyncAfterRxLoss()`.
+
+- **resyncAfterRxLoss()**: Drops the partial frame and discards input through the next `;`, so bytes from before a driver-side RX loss never splice onto bytes from after it.
 
 - **processReceivedData(const uint8_t* data, size_t len)**: Processes incoming data bytes by appending them to an internal buffer and checking for message termination.
   - `const uint8_t* data`: The received data bytes.
@@ -54,7 +57,7 @@ The `SerialHandler` class provides an interface for managing UART (Universal Asy
    SerialHandler serialHandler(UART_NUM_1);
    ```
 
-2. **Set up the UART** with a desired baud rate and optional RX/TX pins:
+2. **Set up the UART** with a desired baud rate and TX/RX pins:
    ```cpp
    esp_err_t ret = serialHandler.setupUart(9600, 34, 35);
    if (ret != ESP_OK) {
