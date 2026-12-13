@@ -491,7 +491,7 @@ bool InterfaceSystemCommandHandler::handleLK(const RadioCommand &cmd, ISerialCha
     // front panel in front of the operator is ARCI's own, so LK is ARCI's panel lock (the
     // same state ENT long-press toggles). Locking the remote radio's panel would gain
     // nothing, so LK never reaches the radio and the radio's own LK state is not reported.
-    auto &state = rm.getState();
+    const auto &state = rm.getState();
 
     if (isQuery(cmd)) {
         const bool locked = state.panelLock.load(std::memory_order_relaxed);
@@ -505,9 +505,7 @@ bool InterfaceSystemCommandHandler::handleLK(const RadioCommand &cmd, ISerialCha
             ESP_LOGW(TAG, "LK set rejected by spec: %s", cmd.originalMessage.c_str());
             return false;
         }
-        const bool locked = cmd.originalMessage[2] - '0' == LK_ON;
-        state.panelLock.store(locked, std::memory_order_relaxed);
-        ESP_LOGI(TAG, "CAT LK: panel %s", locked ? "LOCKED" : "UNLOCKED");
+        rm.setPanelLock(cmd.originalMessage[2] - '0' == LK_ON, cmd.source);
         return true;
     }
 
