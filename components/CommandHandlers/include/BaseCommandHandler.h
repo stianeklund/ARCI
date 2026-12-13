@@ -15,7 +15,7 @@ namespace radio {
 
 // Forward declarations
 class RadioManager;
-class RadioState;
+struct RadioState;
 
 /**
  * @brief Base implementation for command handlers

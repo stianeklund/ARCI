@@ -7,9 +7,6 @@
 
 namespace radio {
 
-// Forward declarations
-class RadioState;
-
 /**
      * @brief Centralized policy class for CAT command routing decisions
      *
