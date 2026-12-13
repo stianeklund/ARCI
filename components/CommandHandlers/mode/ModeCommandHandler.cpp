@@ -193,15 +193,14 @@ namespace radio
                 (void)radioManager.dispatchMessage(radioManager.getPanelCATHandler(), "PR0;");
             }
 
-            // Update the radio manager state
-            if (radioManager.updateDataMode(dataMode))
+            radioManager.updateDataMode(dataMode);
+            ESP_LOGD(ModeCommandHandler::TAG, "Data mode set to: %s", dataMode ? "ON" : "OFF");
+
+            // Always send to radio when requested, regardless of state change: the
+            // cached value may be stale, and the radio is the authority (mirrors MD).
+            if (shouldSendToRadio(command))
             {
-                ESP_LOGD(ModeCommandHandler::TAG, "Data mode set to: %s", dataMode ? "ON" : "OFF");
-                if (shouldSendToRadio(command))
-                {
-                    const std::string cmd = buildCommand("DA", std::to_string(dataMode));
-                    sendToRadio(radioSerial, cmd);
-                }
+                sendToRadio(radioSerial, buildCommand("DA", dataMode == 1 ? "1" : "0"));
             }
 
             return true;

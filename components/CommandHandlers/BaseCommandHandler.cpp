@@ -451,9 +451,13 @@ namespace radio {
                 return true;
             }
 
-            // During transmission, always respond with current state to match TS-590SG behavior
-            // Real TS-590SG continues to respond to CAT queries during TX using internal state
-            if (state.isTx.load()) {
+            const uint64_t lastUpdateUs = state.commandCache.get(key);
+            const bool hasCachedValue = lastUpdateUs != 0U;
+
+            // During transmission, respond from known state without a radio round-trip.
+            // Without a cached value the state is a default, not the radio's: fall
+            // through and forward the query like any other cache miss.
+            if (state.isTx.load() && hasCachedValue) {
                 const std::string response = buildResponse(state);
                 respondToSource(command, response, usbSerial, radioManager);
                 ESP_LOGD(BaseCommandHandler::TAG,
@@ -477,8 +481,6 @@ namespace radio {
                 }
             }
 
-            const uint64_t lastUpdateUs = state.commandCache.get(key);
-            const bool hasCachedValue = lastUpdateUs != 0U;
             const bool cacheFresh = !command.bypassCache && isCacheFresh(radioManager, key, effectiveTtlUs);
             const bool shouldRefresh = command.bypassCache || !cacheFresh;
 

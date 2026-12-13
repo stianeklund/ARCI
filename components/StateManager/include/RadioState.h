@@ -604,12 +604,20 @@ namespace radio
         // UI state for panel-display overlay interactions (power slider, etc.)
         mutable UIState uiState;
 
+        // Radio-side (base) VFO frequency range of the TS-590SG: 30 kHz - 60 MHz.
+        // The CAT spec carries frequencies as an 11-digit Hz field (FA/FB/IF/XI P1)
+        // and gives no range; the radio rejects anything outside its tuning range.
+        // Transverter display offsets are applied on top of this base range by
+        // RadioManager and never reach the radio or this check.
+        static constexpr uint64_t MIN_FREQUENCY_HZ = 30'000;
+        static constexpr uint64_t MAX_FREQUENCY_HZ = 60'000'000;
+
         /**
-         * @brief Check if a frequency value is valid
+         * @brief Check if a radio (base) frequency is inside the TS-590SG tuning range
          */
-        static bool isValidFrequency(const uint64_t freq)
+        static constexpr bool isValidFrequency(const uint64_t freq)
         {
-            return freq >= 30000 && freq <= 450000000; // 30kHz to 450MHz
+            return freq >= MIN_FREQUENCY_HZ && freq <= MAX_FREQUENCY_HZ;
         }
 
         /**

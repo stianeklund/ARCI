@@ -241,7 +241,7 @@ void test_transverter_minus_offset() {
     testRadioManager->getState().transverterOffsetEnabled = true;
     testRadioManager->getState().transverterOffsetPlus = false; // MINUS direction
     testRadioManager->getState().transverterOffsetHz = 28000000ULL; // 28 MHz offset
-    testRadioManager->updateVfoAFrequency(144360000ULL); // Radio at 144.360 MHz
+    testRadioManager->updateVfoAFrequency(50360000ULL); // Radio at 50.360 MHz (inside 30 kHz-60 MHz)
 
     // Mark cache as fresh
     testRadioManager->getState().commandCache.update("FA", esp_timer_get_time());
@@ -252,9 +252,9 @@ void test_transverter_minus_offset() {
     const bool result = freqHandler->handleCommand(cmd, *radioSerial, *usbSerial, *testRadioManager);
     TEST_ASSERT_TRUE(result);
 
-    // Display = Radio - Offset = 144.360 - 28 = 116.360 MHz
+    // Display = Radio - Offset = 50.360 - 28 = 22.360 MHz
     const std::string response = usbSerial->sentMessages.empty() ? "" : usbSerial->sentMessages.back();
-    TEST_ASSERT_EQUAL_STRING("FA00116360000;", response.c_str());
+    TEST_ASSERT_EQUAL_STRING("FA00022360000;", response.c_str());
     tearDown_transverter_tests();
 }
 

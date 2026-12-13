@@ -3,6 +3,7 @@
 #include <charconv>
 #include "DisplayLatencyProfiler.h"
 #include "RadioManager.h"
+#include "RadioState.h"
 #include "esp_log.h"
 
 // Compile-time toggle for transverter display behavior
@@ -72,11 +73,11 @@ namespace radio
         }
         if (cmd.command == "RU")
         {
-            return handleRU(cmd, radioSerial, rm);
+            return handleRitXitStep(cmd, radioSerial, rm, StepDirection::Up);
         }
         if (cmd.command == "RD")
         {
-            return handleRD(cmd, radioSerial, rm);
+            return handleRitXitStep(cmd, radioSerial, rm, StepDirection::Down);
         }
         if (cmd.command == "RO")
         {
@@ -126,7 +127,10 @@ namespace radio
 
             if (cmd.isCatClient())
             {
-                const bool cacheFresh = isCacheFresh(rm, "FA", TTL_REALTIME);
+                // A locally set value the radio has not yet echoed is never "fresh":
+                // serve it, but refresh from the radio so the client converges on truth.
+                const bool cacheFresh = isCacheFresh(rm, "FA", TTL_REALTIME) &&
+                                        !isAwaitingRadioConfirmation(rm.getState(), Vfo::A);
                 const bool txActive = rm.getState().isTx.load();
                 const uint64_t cachedFreq = rm.getVfoAFrequency();
                 ESP_LOGD(TAG, "FA query source=%d cacheFresh=%s cached=%llu tx=%s", static_cast<int>(cmd.source),
@@ -247,48 +251,34 @@ namespace radio
                 }
             }
 
-            const uint64_t frequency = parseFrequency(cmd, 0);
-            // Interpret incoming local value as display-space when transverter is enabled
-            const uint64_t radioFrequency = rm.displayToBaseFrequency(frequency);
-            if (radioFrequency != frequency)
+            const std::optional<uint64_t> frequency = parseFrequencyField(cmd);
+            if (!frequency)
             {
-                ESP_LOGD(TAG, "FA converted transverter frequency: %llu (display) -> %llu (radio)", frequency,
+                ESP_LOGW(TAG, "FA set rejected: P1 must be exactly 11 digits (%s)", cmd.originalMessage.c_str());
+                return false;
+            }
+            // Interpret incoming local value as display-space when transverter is enabled
+            const uint64_t radioFrequency = rm.displayToBaseFrequency(*frequency);
+            if (radioFrequency != *frequency)
+            {
+                ESP_LOGD(TAG, "FA converted transverter frequency: %llu (display) -> %llu (radio)", *frequency,
                          radioFrequency);
             }
 
             // Validate the actual radio/base frequency
-            if (!isValidFrequency(radioFrequency))
+            if (!RadioState::isValidFrequency(radioFrequency))
             {
                 ESP_LOGW(TAG, "Invalid frequency in FA cmd: %llu", radioFrequency);
                 return false;
             }
 
-            // Forward to radio if from local source
             if (cmd.shouldSendToRadio())
             {
-                // Track this as a pending command if from Panel (encoder/buttons)
-                if (cmd.source == CommandSource::Panel)
-                {
-                    const uint64_t now = esp_timer_get_time();
-                    rm.getState().vfoAFrequencyPending.store(true);
-                    rm.getState().vfoAPendingTime.store(now);
-                    rm.getState().vfoAPendingValue.store(radioFrequency);
-                    ESP_LOGD(TAG, "FA SET from Panel: marked as pending (freq=%llu, time=%llu)", radioFrequency, now);
-                }
-
-                if (radioFrequency != frequency)
-                {
-                    // Send converted frequency to radio - zero-allocation path
-                    static thread_local FrequencyFormatter formatter;
-                    const char* radioCmd = formatter.formatCommand("FA", radioFrequency);
-                    sendToRadio(radioSerial, radioCmd);
-                    ESP_LOGV(TAG, "Sent converted frequency to radio: %s", radioCmd);
-                }
-                else
-                {
-                    sendToRadio(radioSerial, cmd.originalMessage);
-                    ESP_LOGV(TAG, "Sent to radio: %s", cmd.originalMessage.c_str());
-                }
+                // Pending until the radio echoes it: stale in-flight answers are ignored
+                // and client queries refresh from the radio instead of trusting this value.
+                markFrequencyPending(rm.getState(), Vfo::A, radioFrequency);
+                static thread_local FrequencyFormatter formatter;
+                sendToRadio(radioSerial, formatter.formatCommand("FA", radioFrequency));
             }
 
             // Update internal state with the actual radio frequency (not the display frequency)
@@ -304,7 +294,7 @@ namespace radio
             ESP_LOGV(TAG, "FA answer received: %s", cmd.originalMessage.c_str());
 
             // FA[frequency]; - Answer from radio
-            const uint64_t frequency = parseFrequency(cmd, 0);
+            const uint64_t frequency = parseFrequencyField(cmd).value_or(0);
             if (frequency == 0)
             {
                 ESP_LOGW(TAG, "Failed to parse FA answer frequency");
@@ -416,7 +406,8 @@ namespace radio
 
             if (cmd.isCatClient())
             {
-                const bool cacheFresh = isCacheFresh(rm, "FB", TTL_REALTIME);
+                const bool cacheFresh = isCacheFresh(rm, "FB", TTL_REALTIME) &&
+                                        !isAwaitingRadioConfirmation(rm.getState(), Vfo::B);
                 const bool txActive = rm.getState().isTx.load();
                 const uint64_t cachedFreq = rm.getVfoBFrequency();
                 ESP_LOGD(TAG, "FB query source=%d cacheFresh=%s cached=%llu tx=%s", static_cast<int>(cmd.source),
@@ -536,48 +527,33 @@ namespace radio
                 }
             }
 
-            const uint64_t frequency = parseFrequency(cmd, 0);
-            // Interpret incoming local value as display-space when transverter is enabled
-            const uint64_t radioFrequency = rm.displayToBaseFrequency(frequency);
-            if (radioFrequency != frequency)
+            const std::optional<uint64_t> frequency = parseFrequencyField(cmd);
+            if (!frequency)
             {
-                ESP_LOGD(TAG, "FB converted transverter frequency: %llu (display) -> %llu (radio)", frequency,
+                ESP_LOGW(TAG, "FB set rejected: P1 must be exactly 11 digits (%s)", cmd.originalMessage.c_str());
+                return false;
+            }
+            // Interpret incoming local value as display-space when transverter is enabled
+            const uint64_t radioFrequency = rm.displayToBaseFrequency(*frequency);
+            if (radioFrequency != *frequency)
+            {
+                ESP_LOGD(TAG, "FB converted transverter frequency: %llu (display) -> %llu (radio)", *frequency,
                          radioFrequency);
             }
 
             // Validate the actual radio/base frequency
-            if (!isValidFrequency(radioFrequency))
+            if (!RadioState::isValidFrequency(radioFrequency))
             {
                 ESP_LOGW(TAG, "Invalid frequency in FB command: %llu", radioFrequency);
                 return false;
             }
 
-            // Forward to radio if from local source
             if (cmd.shouldSendToRadio())
             {
-                // Track this as a pending command if from Panel (encoder/buttons)
-                if (cmd.source == CommandSource::Panel)
-                {
-                    const uint64_t now = esp_timer_get_time();
-                    rm.getState().vfoBFrequencyPending.store(true);
-                    rm.getState().vfoBPendingTime.store(now);
-                    rm.getState().vfoBPendingValue.store(radioFrequency);
-                    ESP_LOGD(TAG, "FB SET from Panel: marked as pending (freq=%llu, time=%llu)", radioFrequency, now);
-                }
-
-                if (radioFrequency != frequency)
-                {
-                    // Send converted frequency to radio - zero-allocation path
-                    static thread_local FrequencyFormatter formatter;
-                    const char* radioCmd = formatter.formatCommand("FB", radioFrequency);
-                    sendToRadio(radioSerial, radioCmd);
-                    ESP_LOGV(TAG, "Sent converted frequency to radio: %s", radioCmd);
-                }
-                else
-                {
-                    sendToRadio(radioSerial, cmd.originalMessage);
-                    ESP_LOGV(TAG, "Sent to radio: %s", cmd.originalMessage.c_str());
-                }
+                // Pending until the radio echoes it (see FA set above)
+                markFrequencyPending(rm.getState(), Vfo::B, radioFrequency);
+                static thread_local FrequencyFormatter formatter;
+                sendToRadio(radioSerial, formatter.formatCommand("FB", radioFrequency));
             }
 
             // Update internal state with the actual radio frequency (not the display frequency)
@@ -588,7 +564,7 @@ namespace radio
         if (cmd.type == CommandType::Answer)
         {
             // FB[frequency]; - Answer from radio
-            const uint64_t frequency = parseFrequency(cmd, 0);
+            const uint64_t frequency = parseFrequencyField(cmd).value_or(0);
             ESP_LOGV(TAG, "FB answer received: %s (parsed=%llu)", cmd.originalMessage.c_str(),
                      static_cast<unsigned long long>(frequency));
             if (frequency == 0)
@@ -929,45 +905,39 @@ namespace radio
 
         if (isSet(cmd))
         {
-            const std::string paramStr = getStringParam(cmd, 0, "");
-            if (paramStr.empty())
+            // Spec: SPP1; (P1 0=complete, 1=start, 2=cancel) or SPP1P2P3; with
+            // P2 shift direction (0=plus, 1=minus) and P3 shift 1-9 kHz.
+            const std::string_view params = cat::ParserUtils::getParameters(cmd.originalMessage);
+            if (!isValidSplitSetParams(params))
             {
-                ESP_LOGW(TAG, "SP set command missing parameter");
+                ESP_LOGW(TAG, "SP set rejected: invalid parameter '%s'", cmd.originalMessage.c_str());
                 return false;
             }
 
-            // If the parameter is a single digit, treat it as a simple split on/off/setting command
-            if (paramStr.length() == 1)
+            if (params.size() == 1)
             {
-                int split = -1;
-                if (const auto [ptr, ec] = std::from_chars(paramStr.data(), paramStr.data() + paramStr.size(), split);
-                    ec != std::errc{} || split < 0 || split > 2)
-                {
-                    ESP_LOGW(TAG, "Invalid split value in SP command: %s", paramStr.c_str());
-                    return false;
-                }
-
-                auto &state = rm.getState();
-                state.splitSetting.store(split);
-                rm.updateSplitEnabled(split == 1);
+                const int split = params[0] - '0';
+                // Cancel ends the setting operation, so the readable status returns to 0.
+                rm.getState().splitSetting.store(static_cast<uint8_t>(split == 1 ? 1 : 0));
             }
 
-            // For any other parameter, just forward it. This will cover "SP015;"
             if (shouldSendToRadio(cmd))
             {
-                const auto cmdStr = buildCommand("SP", paramStr);
-                sendToRadio(radioSerial, cmdStr);
+                sendToRadio(radioSerial, buildCommand("SP", params));
             }
 
-            ESP_LOGD(TAG, "Split setting updated with param %s", paramStr.c_str());
+            ESP_LOGD(TAG, "SP set forwarded: %s", cmd.originalMessage.c_str());
             return true;
         }
 
         if (cmd.type == CommandType::Answer)
         {
-            if (const int split = parseOnOffValue(cmd); split >= 0)
+            // SP answers report the split-setting operation status (0=no operation,
+            // 1=setting in progress); split on/off itself comes from FR/FT/IF.
+            if (const std::string_view params = cat::ParserUtils::getParameters(cmd.originalMessage);
+                params == "0" || params == "1")
             {
-                rm.updateSplitEnabled(split == 1);
+                rm.getState().splitSetting.store(static_cast<uint8_t>(params[0] - '0'));
             }
             // Route via unified policy (forwards to USB and Display based on AI mode)
             routeAnswerResponse(cmd, cmd.originalMessage, usbSerial, rm);
@@ -1030,7 +1000,7 @@ namespace radio
             if (stepCount > 0 && stepSize > 0)
             {
                 const uint64_t totalStepHz = static_cast<uint64_t>(stepSize) * static_cast<uint64_t>(stepCount);
-                if (const uint64_t newFreq = currentFreq + totalStepHz; isValidFrequency(newFreq))
+                if (const uint64_t newFreq = currentFreq + totalStepHz; RadioState::isValidFrequency(newFreq))
                 {
                     rm.updateVfoAFrequency(newFreq);
                 }
@@ -1098,7 +1068,7 @@ namespace radio
                     const uint64_t totalStepHz = static_cast<uint64_t>(stepSize) * static_cast<uint64_t>(stepCount);
                     if (currentFreq >= totalStepHz)
                     {
-                        if (const uint64_t newFreq = currentFreq - totalStepHz; isValidFrequency(newFreq))
+                        if (const uint64_t newFreq = currentFreq - totalStepHz; RadioState::isValidFrequency(newFreq))
                         {
                             rm.updateVfoAFrequency(newFreq);
                         }
@@ -1249,26 +1219,28 @@ namespace radio
         return false;
     }
 
-    bool FrequencyVfoCommandHandler::handleRU(const RadioCommand &cmd, ISerialChannel &radioSerial,
-                                              RadioManager &rm) const
+    bool FrequencyVfoCommandHandler::handleRitXitStep(const RadioCommand &cmd, ISerialChannel &radioSerial,
+                                                      RadioManager &rm, const StepDirection direction) const
     {
+        const std::string_view prefix = (direction == StepDirection::Up) ? "RU" : "RD";
+        const auto &state = rm.getState();
+        const bool scanActive = state.scanStatus.load() != 0;
+        const bool ritXitActive = state.ritOn.load() || state.xitOn.load();
+
         if (isQuery(cmd))
         {
-            // RU; - Only valid when scanning is ON or RIT/XIT is enabled
+            // RU;/RD; - Only valid when scanning is ON or RIT/XIT is enabled
             // When scan is OFF and RIT/XIT is disabled, radio responds with "?;"
             if (shouldSendToRadio(cmd))
             {
-                const auto &state = rm.getState();
-                const bool scanActive = state.scanStatus.load() != 0;
-                const bool ritXitActive = state.ritOn.load() || state.xitOn.load();
-
                 if (scanActive || ritXitActive)
                 {
-                    sendToRadio(radioSerial, buildCommand("RU"));
+                    sendToRadio(radioSerial, buildCommand(prefix));
                 }
                 else
                 {
-                    ESP_LOGW(TAG, "RU query ignored: scan OFF and RIT/XIT disabled (would cause radio error)");
+                    ESP_LOGW(TAG, "%.*s query ignored: scan OFF and RIT/XIT disabled (would cause radio error)",
+                             static_cast<int>(prefix.size()), prefix.data());
                 }
             }
             return true;
@@ -1276,139 +1248,57 @@ namespace radio
 
         if (isSet(cmd))
         {
-            const std::string paramStr = getStringParam(cmd, 0, "");
-            if (paramStr.empty())
+            const std::string_view params = cat::ParserUtils::getParameters(cmd.originalMessage);
+
+            if (scanActive)
             {
-                // This is the case for RU; which means step up
-                const int currentOffset = rm.getRitOffset();
-                if (const int newOffset = currentOffset + RIT_XIT_STEP; newOffset <= MAX_RIT_XIT_OFFSET)
+                // Scan ON: RUxxxxx;/RDxxxxx; changes the scan speed and x may be any character.
+                if (params.size() != RIT_XIT_PARAM_WIDTH)
                 {
-                    rm.updateRitOffset(newOffset);
-                }
-            }
-            else
-            {
-                int offset = 0;
-                if (const auto [ptr, ec] = std::from_chars(paramStr.data(), paramStr.data() + paramStr.size(), offset);
-                    ec != std::errc{})
-                {
-                    ESP_LOGW(TAG, "Invalid offset in RU command: %s", paramStr.c_str());
+                    ESP_LOGW(TAG, "%.*s set rejected during scan: P1 must be %zu characters",
+                             static_cast<int>(prefix.size()), prefix.data(), RIT_XIT_PARAM_WIDTH);
                     return false;
                 }
-                // RU sets the RIT offset to the specified positive value (clamped to valid range)
-                const int clampedOffset = std::min(offset, 9999);
-                rm.updateRitOffset(clampedOffset);
+                if (shouldSendToRadio(cmd))
+                {
+                    sendToRadio(radioSerial, buildCommand(prefix, params));
+                }
+                return true;
             }
+
+            // Scan OFF: P1 is the RIT/XIT step in Hz (up to 5 digits); no P1 means one step.
+            const std::optional<int> stepHz = params.empty()
+                                                  ? std::optional<int>{RIT_XIT_STEP}
+                                                  : parseRitXitStepHz(params);
+            if (!stepHz)
+            {
+                ESP_LOGW(TAG, "%.*s set rejected: P1 must be 1-%zu digits (%s)", static_cast<int>(prefix.size()),
+                         prefix.data(), RIT_XIT_PARAM_WIDTH, cmd.originalMessage.c_str());
+                return false;
+            }
+
+            if (!ritXitActive)
+            {
+                ESP_LOGW(TAG, "%.*s set ignored: scan OFF and RIT/XIT disabled (would cause radio error)",
+                         static_cast<int>(prefix.size()), prefix.data());
+                return true;
+            }
+
+            const int signedStep = (direction == StepDirection::Up) ? *stepHz : -*stepHz;
+            const int newOffset = std::clamp(rm.getRitOffset() + signedStep, MIN_RIT_XIT_OFFSET, MAX_RIT_XIT_OFFSET);
+            rm.updateRitOffset(newOffset);
 
             if (shouldSendToRadio(cmd))
             {
-                const auto &state = rm.getState();
-                const bool scanActive = state.scanStatus.load() != 0;
-                const bool ritXitActive = state.ritOn.load() || state.xitOn.load();
-
-                if (scanActive || ritXitActive)
-                {
-                    sendToRadio(radioSerial, buildCommand("RU", paramStr));
-                }
-                else
-                {
-                    ESP_LOGW(TAG, "RU set command ignored: scan OFF and RIT/XIT disabled (would cause radio error)");
-                }
+                sendToRadio(radioSerial, params.empty() ? buildCommand(prefix)
+                                                        : formatRitXitStepCommand(prefix, *stepHz));
             }
             return true;
         }
 
         if (cmd.type == CommandType::Answer)
         {
-            // Handle RU answers from radio (scan speed or confirmation)
-            return true;
-        }
-
-        return false;
-    }
-
-    bool FrequencyVfoCommandHandler::handleRD(const RadioCommand &cmd, ISerialChannel &radioSerial,
-                                              RadioManager &rm) const
-    {
-        if (isQuery(cmd))
-        {
-            // RD; - Only valid when scanning is ON or RIT/XIT is enabled
-            // When scan is OFF and RIT/XIT is disabled, radio responds with "?;"
-            if (shouldSendToRadio(cmd))
-            {
-                const auto &state = rm.getState();
-                const bool scanActive = state.scanStatus.load() != 0;
-                const bool ritXitActive = state.ritOn.load() || state.xitOn.load();
-
-                if (scanActive || ritXitActive)
-                {
-                    sendToRadio(radioSerial, buildCommand("RD"));
-                }
-                else
-                {
-                    ESP_LOGW(TAG, "RD query ignored: scan OFF and RIT/XIT disabled (would cause radio error)");
-                }
-            }
-            return true;
-        }
-
-        if (isSet(cmd))
-        {
-            const std::string paramStr = getStringParam(cmd, 0, "");
-            if (paramStr.empty())
-            {
-                // This is the case for RD; which means step down
-                const int currentOffset = rm.getRitOffset();
-
-                if (const int newOffset = currentOffset - RIT_XIT_STEP; newOffset >= MIN_RIT_XIT_OFFSET)
-                {
-                    rm.updateRitOffset(newOffset);
-                }
-            }
-            else
-            {
-                int offset = 0;
-                if (const auto [ptr, ec] = std::from_chars(paramStr.data(), paramStr.data() + paramStr.size(), offset);
-                    ec != std::errc{})
-                {
-                    ESP_LOGW(TAG, "Invalid offset in RD command: %s", paramStr.c_str());
-                    return false;
-                }
-                // RD sets the RIT offset to the specified negative value (clamped to valid range)
-                const int clampedOffset = std::max(-offset, -9999);
-                rm.updateRitOffset(clampedOffset);
-            }
-
-            if (shouldSendToRadio(cmd))
-            {
-                const auto &state = rm.getState();
-                const bool scanActive = state.scanStatus.load() != 0;
-                const bool ritOn = state.ritOn.load();
-                const bool xitOn = state.xitOn.load();
-                const bool ritXitActive = ritOn || xitOn;
-
-                ESP_LOGD(TAG, "RD set: scan=%s rit=%s xit=%s param='%s'", scanActive ? "YES" : "NO",
-                         ritOn ? "YES" : "NO", xitOn ? "YES" : "NO", paramStr.c_str());
-
-                if (scanActive || ritXitActive)
-                {
-                    ESP_LOGV(TAG, "RD send to radio: RD%s;", paramStr.c_str());
-                    sendToRadio(radioSerial, buildCommand("RD", paramStr));
-                }
-                else
-                {
-                    ESP_LOGW(TAG, "RD set command ignored: scan OFF and RIT/XIT disabled (would cause radio error)");
-                    // When we detect this mismatch, it usually means state is out of sync
-                    // The ADC thinks RIT is enabled but it's actually not
-                    ESP_LOGW(TAG, "Consider checking RIT/XIT state synchronization");
-                }
-            }
-            return true;
-        }
-
-        if (cmd.type == CommandType::Answer)
-        {
-            // Handle RD answers from radio (scan speed or confirmation)
+            // RU/RD answers carry the scan speed (P2); no RIT/XIT state to update
             return true;
         }
 
@@ -1869,35 +1759,83 @@ namespace radio
     // Helper Functions
     // =============================================================================
 
-    bool FrequencyVfoCommandHandler::isValidFrequency(const uint64_t frequency)
+    std::optional<uint64_t> FrequencyVfoCommandHandler::parseFrequencyField(const RadioCommand &cmd)
     {
-        return frequency >= MIN_FREQUENCY && frequency <= MAX_FREQUENCY;
+        return FrequencyFormatter::parse(cat::ParserUtils::getParameters(cmd.originalMessage));
     }
 
-    uint64_t FrequencyVfoCommandHandler::parseFrequency(const RadioCommand &cmd, const size_t index,
-                                                        const uint64_t defaultValue) const
+    void FrequencyVfoCommandHandler::markFrequencyPending(RadioState &state, const Vfo vfo,
+                                                          const uint64_t radioFrequency)
     {
-        if (index >= cmd.paramSize())
-        {
-            return defaultValue;
-        }
+        auto &pending = (vfo == Vfo::A) ? state.vfoAFrequencyPending : state.vfoBFrequencyPending;
+        auto &pendingTime = (vfo == Vfo::A) ? state.vfoAPendingTime : state.vfoBPendingTime;
+        auto &pendingValue = (vfo == Vfo::A) ? state.vfoAPendingValue : state.vfoBPendingValue;
+        pendingValue.store(radioFrequency);
+        pendingTime.store(esp_timer_get_time());
+        pending.store(true);
+    }
 
-        // Try to get string parameter
-        const std::string freqStr = getStringParam(cmd, index);
-        if (freqStr.empty())
+    bool FrequencyVfoCommandHandler::isAwaitingRadioConfirmation(const RadioState &state, const Vfo vfo)
+    {
+        // While the encoder is turning, radio FA/FB answers are suppressed and the
+        // TX path coalesces sets; refreshing from the radio then would only add load.
+        if (state.isTuning.load())
         {
-            return defaultValue;
+            return false;
         }
+        return (vfo == Vfo::A) ? state.vfoAFrequencyPending.load() : state.vfoBFrequencyPending.load();
+    }
 
-        // Parse as uint64_t
-        uint64_t frequency = 0;
-        if (const auto [ptr, ec] = std::from_chars(freqStr.data(), freqStr.data() + freqStr.size(), frequency);
-            ec != std::errc{})
+    bool FrequencyVfoCommandHandler::isValidSplitSetParams(const std::string_view params)
+    {
+        const auto isDigit = [](const char c) { return c >= '0' && c <= '9'; };
+        if (params.size() != 1 && params.size() != 3)
         {
-            return defaultValue;
+            return false;
         }
+        if (params[0] < '0' || params[0] > '2')
+        {
+            return false;
+        }
+        if (params.size() == 1)
+        {
+            return true;
+        }
+        return (params[1] == '0' || params[1] == '1') && isDigit(params[2]);
+    }
 
-        return frequency;
+    std::optional<int> FrequencyVfoCommandHandler::parseRitXitStepHz(const std::string_view params)
+    {
+        if (params.empty() || params.size() > RIT_XIT_PARAM_WIDTH)
+        {
+            return std::nullopt;
+        }
+        int stepHz = 0;
+        for (const char c : params)
+        {
+            if (c < '0' || c > '9')
+            {
+                return std::nullopt;
+            }
+            stepHz = stepHz * 10 + (c - '0');
+        }
+        return stepHz;
+    }
+
+    std::string FrequencyVfoCommandHandler::formatRitXitStepCommand(const std::string_view prefix, const int stepHz)
+    {
+        // RU/RD P1 is a 5-digit, zero-padded Hz field (spec param width 5)
+        std::string frame;
+        frame.reserve(prefix.size() + RIT_XIT_PARAM_WIDTH + 1);
+        frame.append(prefix);
+        int divisor = 10000;
+        for (size_t i = 0; i < RIT_XIT_PARAM_WIDTH; ++i)
+        {
+            frame.push_back(static_cast<char>('0' + (stepHz / divisor) % 10));
+            divisor /= 10;
+        }
+        frame.push_back(';');
+        return frame;
     }
 
     int FrequencyVfoCommandHandler::parseVfoValue(const RadioCommand &cmd) const { return getIntParam(cmd, 0, -1); }

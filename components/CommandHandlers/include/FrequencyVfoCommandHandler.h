@@ -2,6 +2,8 @@
 
 #include "BaseCommandHandler.h"
 #include "FrequencyFormatter.h"
+#include <optional>
+#include <string_view>
 
 namespace radio {
     /**
@@ -51,8 +53,10 @@ namespace radio {
         bool handleXT(const RadioCommand &cmd, ISerialChannel &radioSerial, ISerialChannel &usbSerial, RadioManager &rm) const;
 
         static bool handleRC(const RadioCommand &cmd, ISerialChannel &radioSerial, ISerialChannel &usbSerial, RadioManager &rm);
-        bool handleRU(const RadioCommand &cmd, ISerialChannel &radioSerial, RadioManager &rm) const;
-        bool handleRD(const RadioCommand &cmd, ISerialChannel &radioSerial, RadioManager &rm) const;
+        enum class StepDirection : uint8_t { Up, Down };
+        // RU (Up) / RD (Down): RIT/XIT step change, or scan speed while scanning
+        bool handleRitXitStep(const RadioCommand &cmd, ISerialChannel &radioSerial, RadioManager &rm,
+                              StepDirection direction) const;
         bool handleRO(const RadioCommand &cmd, ISerialChannel &radioSerial, ISerialChannel &usbSerial, RadioManager &rm) const;
         bool handleTS(const RadioCommand &cmd, ISerialChannel &radioSerial, ISerialChannel &usbSerial, RadioManager &rm) const;
 
@@ -63,19 +67,23 @@ namespace radio {
         bool handleCH(const RadioCommand &cmd, ISerialChannel &radioSerial, ISerialChannel &usbSerial, RadioManager &rm) const;
 
         // Helper functions
-        [[nodiscard]] static bool isValidFrequency(uint64_t frequency);
+        enum class Vfo : uint8_t { A, B };
 
-        [[nodiscard]] uint64_t parseFrequency(const RadioCommand &cmd, size_t index, uint64_t defaultValue = 0) const;
+        // FA/FB P1 from the raw frame: exactly 11 digits, else nullopt
+        [[nodiscard]] static std::optional<uint64_t> parseFrequencyField(const RadioCommand &cmd);
+        // A local FA/FB set stays pending until the radio echoes the same value
+        static void markFrequencyPending(RadioState &state, Vfo vfo, uint64_t radioFrequency);
+        [[nodiscard]] static bool isAwaitingRadioConfirmation(const RadioState &state, Vfo vfo);
+        [[nodiscard]] static bool isValidSplitSetParams(std::string_view params);
+        [[nodiscard]] static std::optional<int> parseRitXitStepHz(std::string_view params);
+        [[nodiscard]] static std::string formatRitXitStepCommand(std::string_view prefix, int stepHz);
         [[nodiscard]] int parseVfoValue(const RadioCommand &cmd) const;
         [[nodiscard]] int parseOffsetValue(const RadioCommand &cmd) const;
         [[nodiscard]] static std::string formatOffsetResponse(int offset);
         [[nodiscard]] static uint32_t getStepSizeForMode(int mode);
         // NOTE: Transverter offset helpers moved to RadioManager (baseToDisplayFrequency/displayToBaseFrequency)
 
-        // Constants
-        static constexpr uint64_t MIN_FREQUENCY = 30000; // 30 kHz
-        static constexpr uint64_t MAX_FREQUENCY = 2000000000; // 2 GHz (covers full TS-590SG range)
-
+        // Constants (frequency range: RadioState::isValidFrequency)
         // Frequency step sizes based on mode (Hz)
         static constexpr uint32_t STEP_SIZE_SSB = 2500; // 2.5 kHz
         static constexpr uint32_t STEP_SIZE_CW = 500; // 500 Hz
@@ -87,6 +95,7 @@ namespace radio {
         static constexpr int MIN_RIT_XIT_OFFSET = -9999;
         static constexpr int MAX_RIT_XIT_OFFSET = 9999;
         static constexpr int RIT_XIT_STEP = 10; // 10 Hz per step
+        static constexpr size_t RIT_XIT_PARAM_WIDTH = 5; // RU/RD P1 width per spec
 
         static constexpr const char *TAG = "FrequencyVfoCommandHandler";
     };

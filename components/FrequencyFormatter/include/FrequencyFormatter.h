@@ -2,6 +2,8 @@
 
 #include <cstdint>
 #include <cstddef>
+#include <optional>
+#include <string_view>
 
 /**
  * @file FrequencyFormatter.h
@@ -34,6 +36,29 @@ class FrequencyFormatter {
     mutable char buffer_[BUFFER_SIZE]{};
 
 public:
+    // CAT spec: FA/FB/IF/XI P1 is an 11-digit, zero-padded Hz field.
+    static constexpr size_t DIGITS = 11;
+
+    /**
+     * @brief Parse an 11-digit CAT frequency field
+     * @param field Parameter text between the 2-char prefix and ';'
+     * @return Frequency in Hz, or std::nullopt unless the field is exactly
+     *         11 ASCII digits (no sign, spaces or partial numbers)
+     */
+    [[nodiscard]] static constexpr std::optional<uint64_t> parse(const std::string_view field) {
+        if (field.size() != DIGITS) {
+            return std::nullopt;
+        }
+        uint64_t freq = 0;
+        for (const char c : field) {
+            if (c < '0' || c > '9') {
+                return std::nullopt;
+            }
+            freq = freq * 10 + static_cast<uint64_t>(c - '0');
+        }
+        return freq;
+    }
+
     /**
      * @brief Format frequency as 11-digit zero-padded string
      * @param freq Frequency in Hz
@@ -94,3 +119,7 @@ public:
         return formatCommand("FB", freq);
     }
 };
+
+static_assert(FrequencyFormatter::parse("00014074000").value_or(0) == 14'074'000);
+static_assert(!FrequencyFormatter::parse("0001407400").has_value());
+static_assert(!FrequencyFormatter::parse("0001407400x").has_value());
