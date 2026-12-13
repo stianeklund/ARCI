@@ -105,6 +105,7 @@ private:
     esp_netif_t* netifSta_;
     std::atomic<WiFiStatus> status_;
     bool initialized_;
+    bool driverInitialized_ = false;  // esp_wifi_init() succeeded; cleanup() must deinit
     bool sntpInitialized_ = false;
     int retryCount_;
 
