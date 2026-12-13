@@ -86,7 +86,7 @@ void test_frequency_vfo_handler_ch_command() {
         return;
     }
     
-    const std::string testCommand = "CH01;";
+    const std::string testCommand = "CH0;";
     
     // Process command through the local CAT handler
     testRadioManager->getLocalCATHandler().parseMessage(testCommand);
@@ -586,14 +586,14 @@ void test_status_info_xi_answer_updates_tx_vfo_b_frequency() {
 
     mockUsbSerial->clearSentMessages();
 
-    testRadioManager->getRemoteCATHandler().parseMessage("XI00010132000200;");
+    testRadioManager->getRemoteCATHandler().parseMessage("XI000101320002000;");
 
     TEST_ASSERT_EQUAL_UINT32(static_cast<uint32_t>(10'132'000ULL), static_cast<uint32_t>(testRadioManager->getVfoBFrequency()));
     TEST_ASSERT_EQUAL_INT(2, testRadioManager->getMode());
     TEST_ASSERT_EQUAL_INT(0, testRadioManager->getDataMode());
 
     const auto &messages = mockUsbSerial->sentMessages;
-    const auto it = std::find(messages.begin(), messages.end(), std::string{"XI00010132000200;"});
+    const auto it = std::find(messages.begin(), messages.end(), std::string{"XI000101320002000;"});
     TEST_ASSERT_TRUE_MESSAGE(it != messages.end(), "Expected XI answer forwarded to USB");
 }
 
@@ -611,14 +611,14 @@ void test_status_info_xi_answer_updates_tx_vfo_a_frequency() {
 
     mockUsbSerial->clearSentMessages();
 
-    testRadioManager->getRemoteCATHandler().parseMessage("XI00010133000110;");
+    testRadioManager->getRemoteCATHandler().parseMessage("XI000101330001100;");
 
     TEST_ASSERT_EQUAL_UINT32(static_cast<uint32_t>(10'133'000ULL), static_cast<uint32_t>(testRadioManager->getVfoAFrequency()));
     TEST_ASSERT_EQUAL_UINT32(static_cast<uint32_t>(14'010'000ULL), static_cast<uint32_t>(testRadioManager->getVfoBFrequency()));
     TEST_ASSERT_EQUAL_INT(1, testRadioManager->getDataMode());
 
     const auto &messages = mockUsbSerial->sentMessages;
-    const auto it = std::find(messages.begin(), messages.end(), std::string{"XI00010133000110;"});
+    const auto it = std::find(messages.begin(), messages.end(), std::string{"XI000101330001100;"});
     TEST_ASSERT_TRUE_MESSAGE(it != messages.end(), "Expected XI answer forwarded to USB");
 }
 
@@ -810,7 +810,7 @@ void test_tone_squelch_handler_sq_command() {
     }
     
     // Test SQ (squelch) command - moved from old conflicting handlers
-    const std::string testCommand = "SQ050;";
+    const std::string testCommand = "SQ0050;";
     
     // Process command through the local CAT handler
     testRadioManager->getLocalCATHandler().parseMessage(testCommand);
@@ -831,7 +831,7 @@ void test_menu_config_handler_ex_command() {
     }
     
     // Test EX (extended menu) command - moved from conflicting handlers
-    const std::string testCommand = "EX0050001;";
+    const std::string testCommand = "EX00500001;";
     
     // Process command through the local CAT handler
     testRadioManager->getLocalCATHandler().parseMessage(testCommand);
@@ -881,9 +881,9 @@ void test_command_routing_priorities() {
     // This tests the dispatcher registration order and command routing
 
     const std::vector<std::string> testCommands = {
-        "FA00014150000;", "RT1;", "CH01;", "MD2;", "U;", "AG050;",
+        "FA00014150000;", "RT1;", "CH0;", "MD2;", "AG0050;",
         "PA1;", "NR1;", "TX;", "MC010;", "SV;", "KS025;",
-        "SC1;", "SQ050;", "EX0050001;"
+        "SC1;", "SQ0050;", "EX00500001;"
     };
     
     for (const auto& command : testCommands) {

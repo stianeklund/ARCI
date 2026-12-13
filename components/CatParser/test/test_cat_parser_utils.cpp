@@ -17,9 +17,9 @@ using namespace radio::cat;
 void test_isValidCAT() {
     // Valid CAT commands
     TEST_ASSERT_TRUE(ParserUtils::isValidCAT("FA;"));
-    TEST_ASSERT_TRUE(ParserUtils::isValidCAT("FA14074000;"));
+    TEST_ASSERT_TRUE(ParserUtils::isValidCAT("FA00014074000;"));
     TEST_ASSERT_TRUE(ParserUtils::isValidCAT("MD1;"));
-    TEST_ASSERT_TRUE(ParserUtils::isValidCAT("IF00014074000     +0000000000003000000;"));
+    TEST_ASSERT_TRUE(ParserUtils::isValidCAT("IF00014074000      000000000020000000;"));
     
     // Invalid cases
     TEST_ASSERT_FALSE(ParserUtils::isValidCAT(""));
@@ -36,7 +36,7 @@ void test_getPrefix() {
     TEST_ASSERT_TRUE(ParserUtils::getPrefix("FA;") == "FA");
     TEST_ASSERT_TRUE(ParserUtils::getPrefix("MD1;") == "MD");
     TEST_ASSERT_TRUE(ParserUtils::getPrefix("TX;") == "TX");
-    TEST_ASSERT_TRUE(ParserUtils::getPrefix("IF00014074000;") == "IF");
+    TEST_ASSERT_TRUE(ParserUtils::getPrefix("IF00014074000      000000000020000000;") == "IF");
     
     // Invalid cases should return empty
     TEST_ASSERT_TRUE(ParserUtils::getPrefix("").empty());
@@ -46,7 +46,7 @@ void test_getPrefix() {
 // Test ParserUtils::getParameters
 void test_getParameters() {
     // Commands with parameters
-    TEST_ASSERT_TRUE(ParserUtils::getParameters("FA14074000;") == "14074000");
+    TEST_ASSERT_TRUE(ParserUtils::getParameters("FA00014074000;") == "00014074000");
     TEST_ASSERT_TRUE(ParserUtils::getParameters("MD1;") == "1");
     TEST_ASSERT_TRUE(ParserUtils::getParameters("AG0123;") == "0123");
     
@@ -81,7 +81,7 @@ void test_trimTrailing() {
 void test_sanitizeFrame_trailing_quirk() {
     // Test stripping trailing "?;" quirk
     // Note: Results in frames without terminator, which will fail validation
-    TEST_ASSERT_TRUE(ParserUtils::sanitizeFrame("FA14070000?;") == "FA14070000");
+    TEST_ASSERT_TRUE(ParserUtils::sanitizeFrame("FA00014070000?;") == "FA00014070000");
     TEST_ASSERT_TRUE(ParserUtils::sanitizeFrame("MD1?;") == "MD1");
     TEST_ASSERT_TRUE(ParserUtils::sanitizeFrame("TX0?;") == "TX0");
 }
@@ -89,10 +89,10 @@ void test_sanitizeFrame_trailing_quirk() {
 // Test ParserUtils::sanitizeFrame - no quirk
 void test_sanitizeFrame_no_quirk() {
     // Test frames without quirks remain unchanged
-    TEST_ASSERT_TRUE(ParserUtils::sanitizeFrame("FA14070000;") == "FA14070000;");
+    TEST_ASSERT_TRUE(ParserUtils::sanitizeFrame("FA00014070000;") == "FA00014070000;");
     TEST_ASSERT_TRUE(ParserUtils::sanitizeFrame("MD1;") == "MD1;");
     TEST_ASSERT_TRUE(ParserUtils::sanitizeFrame("TX;") == "TX;");
-    TEST_ASSERT_TRUE(ParserUtils::sanitizeFrame("IF00014070000;") == "IF00014070000;");
+    TEST_ASSERT_TRUE(ParserUtils::sanitizeFrame("IF00014070000      000000000020000000;") == "IF00014070000      000000000020000000;");
 }
 
 // Test ParserUtils::sanitizeFrame - edge cases
