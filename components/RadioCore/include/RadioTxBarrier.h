@@ -17,7 +17,7 @@ namespace radio
      * dequeued and holds during its pacing sleep is dropped too. Keying frames stamped
      * after the RX are not affected.
      *
-     * Pure (no RTOS calls): the owner serialises access (RadioManager uses the radio-TX
+     * Pure (no RTOS calls): the owner serialises access (RadioTxScheduler holds its
      * enqueue mutex).
      */
     class RadioTxBarrier

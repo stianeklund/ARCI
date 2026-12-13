@@ -52,13 +52,13 @@ public:
 
     /**
      * @brief High-level: save ExtendedMenuState to NVS
-     * Packs the singleton ExtendedMenuState into a blob and writes it.
+     * Packs RadioManager's ExtendedMenuState into a blob and writes it.
      */
     esp_err_t saveExtendedMenu();
 
     /**
      * @brief High-level: load ExtendedMenuState from NVS
-     * Reads the blob and populates the singleton ExtendedMenuState.
+     * Reads the blob and populates RadioManager's ExtendedMenuState.
      */
     esp_err_t loadExtendedMenu();
 

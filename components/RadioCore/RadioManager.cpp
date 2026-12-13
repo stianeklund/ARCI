@@ -4,8 +4,6 @@
 #include <cstdint>
 #include <memory>
 #include <string>
-#include "NvsManager.h"
-#include "ExtendedCommandHandler.h"
 #include "RadioCommand.h"
 #include "esp_err.h"
 #include "esp_log.h"
@@ -36,7 +34,6 @@
 #include "VisualScanCommandHandler.h"
 #include "VoiceMessageCommandHandler.h"
 #include "include/CommandDispatcher.h"
-#include "MacroStorage.h"
 
 namespace radio
 {
@@ -914,19 +911,6 @@ namespace radio
 
     // === METHODS MOVED FROM CAT CLASS ===
 
-    esp_err_t RadioManager::init()
-    {
-        // Initialize macro storage (user-defined macros)
-        // This must be called after nvs_flash_init() - cannot be done in constructor
-        // since RadioManager is a file-scope static and NVS isn't ready at static init time
-        ESP_LOGD(RadioManager::TAG, "Initializing macro storage");
-        if (esp_err_t err = storage::MacroStorage::instance().init(); err != ESP_OK) {
-            ESP_LOGE(RadioManager::TAG, "Failed to initialize MacroStorage: %s", esp_err_to_name(err));
-            return err;
-        }
-        return ESP_OK;
-    }
-
     void RadioManager::sendLocal(const std::initializer_list<std::string_view> frames) const
     {
         // Aggregate small frames into one buffer to minimize parser calls
@@ -1126,7 +1110,7 @@ namespace radio
             ESP_LOGE(RadioManager::TAG, "Failed to register UICommandHandler");
         }
 
-        if (auto mxHandler = std::make_unique<MXCommandHandler>();
+        if (auto mxHandler = std::make_unique<MXCommandHandler>(macroStorage_);
             !commandDispatcher_->registerHandler(std::move(mxHandler)))
         {
             ESP_LOGE(RadioManager::TAG, "Failed to register MXCommandHandler");
@@ -1134,7 +1118,6 @@ namespace radio
 
         ESP_LOGD(RadioManager::TAG, "Command dispatcher initialized with %zu handlers",
                  commandDispatcher_->getRegisteredHandlers().size());
-        // Note: MacroStorage is initialized in RadioManager::init() after NVS is ready
         // Note: RadioMacroManager is created separately and set via setMacroManager()
     }
 
@@ -1162,59 +1145,3 @@ namespace radio
     }
 
 } // namespace radio
-
-// ── EX menu NVS helpers (bridge between NvsManager and ExtendedMenuState) ──
-// These free functions are called by NvsManager via extern declarations.
-// They live here because RadioCore has both CommandHandlers and NvsManager as deps.
-
-esp_err_t packAndSaveExMenu(NvsManager& nvs) {
-    static_assert(sizeof(NvsManager::ExNvsData::values) == sizeof(radio::ExtendedMenuState::SnapshotValues),
-                  "EX NVS blob layout must match the menu snapshot layout");
-
-    auto& menuState = radio::ExtendedCommandHandler::getExtendedMenuState();
-
-    NvsManager::ExNvsData data{};
-    data.version = 1;
-
-    // Snapshot copies the values under ExtendedMenuState's lock; the flash write below
-    // runs after the lock is released, so it never blocks the dispatch task.
-    const size_t populated = menuState.snapshot(data.values);
-
-    esp_err_t err = nvs.saveExMenuBlob(data);
-    if (err == ESP_OK) {
-        ESP_LOGD("NvsManager", "EX menu saved to NVS (%zu populated values)", populated);
-    }
-    return err;
-}
-
-esp_err_t loadAndUnpackExMenu(NvsManager& nvs) {
-    NvsManager::ExNvsData data{};
-    esp_err_t err = nvs.loadExMenuBlob(data);
-    if (err == ESP_ERR_NOT_FOUND) {
-        ESP_LOGI("NvsManager", "No EX menu in NVS (first boot) - using defaults");
-        return ESP_OK;
-    }
-    if (err != ESP_OK) {
-        return err;
-    }
-
-    if (data.version != 1) {
-        ESP_LOGW("NvsManager", "Unknown EX menu NVS version %u - ignoring", data.version);
-        return ESP_OK;
-    }
-
-    auto& menuState = radio::ExtendedCommandHandler::getExtendedMenuState();
-    size_t loaded = 0;
-    for (size_t i = 0; i < 100; i++) {
-        data.values[i][7] = '\0'; // ensure null-termination
-        if (data.values[i][0] != '\0') {
-            char key[4];
-            snprintf(key, sizeof(key), "%03u", static_cast<unsigned>(i));
-            menuState.setValue(key, data.values[i]);
-            loaded++;
-        }
-    }
-
-    ESP_LOGI("NvsManager", "Loaded %zu EX menu values from NVS", loaded);
-    return ESP_OK;
-}

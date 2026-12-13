@@ -5,11 +5,6 @@
 
 namespace storage {
 
-MacroStorage& MacroStorage::instance() {
-    static MacroStorage instance;
-    return instance;
-}
-
 void encodeMacroBlob(const MacroStorageData& data, MacroBlobBuffer& out) {
     const MacroBlobHeader header{kMacroBlobMagic, kMacroBlobVersion,
                                  static_cast<uint16_t>(sizeof(MacroStorageData))};
@@ -83,11 +78,7 @@ esp_err_t MacroStorage::init() {
         ESP_LOGE(TAG, "Macro persistence disabled: nvs_open('%s') failed: %s. "
                       "Using built-in defaults in RAM; changes will not survive reboot",
                  kNvsNamespace, esp_err_to_name(err));
-        {
-            RtosLockGuard<RtosMutex> lock(cacheMutex_);
-            populateDefaults();
-        }
-        initialized_.store(true, std::memory_order_release);
+        initRamOnly();
         return ESP_OK;
     }
 
@@ -98,6 +89,17 @@ esp_err_t MacroStorage::init() {
                                      kPersistTaskPriority, persistTaskStack_.data(), &persistTaskTcb_);
     initialized_.store(true, std::memory_order_release);
     return ESP_OK;
+}
+
+void MacroStorage::initRamOnly() {
+    if (isInitialized()) {
+        return;
+    }
+    {
+        RtosLockGuard<RtosMutex> lock(cacheMutex_);
+        populateDefaults();
+    }
+    initialized_.store(true, std::memory_order_release);
 }
 
 void MacroStorage::loadFromNvs() {

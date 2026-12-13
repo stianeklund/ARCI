@@ -30,6 +30,31 @@ uint32_t arrayToUint32(const std::array<char, 12>& arr);
  */
 uint8_t arrayToUint8(const std::array<char, 9>& arr);
 
+/**
+ * @brief Build an IF answer frame
+ * @param vfoAFrequency VFO A frequency in Hz
+ * @param ritXitOffset RIT/XIT offset (-9999 to 9999)
+ * @param ritOn RIT enabled state
+ * @param xitOn XIT enabled state
+ * @param memoryChannel Memory channel number
+ * @param isTx Transmit state
+ * @param mode Operating mode
+ * @param split Split operation state
+ * @param toneEnabled Tone enabled state
+ * @param toneNumber Tone number
+ * @return IF answer frame including the ';' terminator
+ */
+std::string buildIFResponse(uint64_t vfoAFrequency = 14074000,
+                            int32_t ritXitOffset = 0,
+                            bool ritOn = false,
+                            bool xitOn = false,
+                            int memoryChannel = 22,
+                            bool isTx = false,
+                            int mode = 3,
+                            bool split = false,
+                            int toneEnabled = 0,
+                            int toneNumber = 0);
+
 // ============== NEW TEST UTILITIES ==============
 
 /**

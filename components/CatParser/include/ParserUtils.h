@@ -5,7 +5,6 @@
 #include <charconv>
 #include <cstdint>
 #include <cctype>
-#include <vector>
 #include <optional>
 #include <concepts>
 
@@ -177,86 +176,5 @@ namespace radio::cat {
 
             return commandCount;
         }
-
-        /**
-         * @brief Build IF response string for testing
-         * @param vfoAFrequency VFO A frequency in Hz
-         * @param ritXitOffset RIT/XIT offset (-9999 to 9999)
-         * @param ritOn RIT enabled state
-         * @param xitOn XIT enabled state
-         * @param memoryChannel Memory channel number
-         * @param isTx Transmit state
-         * @param mode Operating mode
-         * @param split Split operation state
-         * @param toneEnabled Tone enabled state
-         * @param toneNumber Tone number
-         * @return IF response string
-         */
-        static inline std::string buildIFResponse(
-            uint64_t vfoAFrequency = 14074000,
-            int32_t ritXitOffset = 0,
-            bool ritOn = false,
-            bool xitOn = false,
-            int memoryChannel = 22,
-            bool isTx = false,
-            int mode = 3,
-            bool split = false,
-            int toneEnabled = 0,
-            int toneNumber = 0
-        ) {
-            std::string ifResponse;
-            ifResponse.reserve(40);
-            
-            ifResponse = "IF";
-            
-            char freqBuf[12];
-            std::snprintf(freqBuf, sizeof(freqBuf), "%011llu", vfoAFrequency);
-            ifResponse += freqBuf;
-            
-            ifResponse += "     ";
-            
-            char offsetBuf[6];
-            if (ritXitOffset >= 0) {
-                int32_t clampedOffset = std::min(ritXitOffset, static_cast<int32_t>(9999));
-                std::snprintf(offsetBuf, sizeof(offsetBuf), " %04d", clampedOffset);
-            } else {
-                int32_t clampedOffset = std::max(ritXitOffset, static_cast<int32_t>(-9999));
-                std::snprintf(offsetBuf, sizeof(offsetBuf), "-%04d", -clampedOffset);
-            }
-            ifResponse += offsetBuf;
-            
-            ifResponse += ritOn ? '1' : '0';
-            ifResponse += xitOn ? '1' : '0';
-            
-            char memBuf[4];
-            if (memoryChannel < 0) memoryChannel = 22;
-            std::snprintf(memBuf, sizeof(memBuf), "%03d", memoryChannel);
-            ifResponse += memBuf;
-            
-            ifResponse += isTx ? '1' : '0';
-            
-            char modeBuf[4];
-            std::snprintf(modeBuf, sizeof(modeBuf), "%d", mode);
-            ifResponse += modeBuf;
-            
-            ifResponse += '0';
-            ifResponse += '0';
-            ifResponse += split ? '1' : '0';
-            
-            char toneEnabledBuf[4];
-            std::snprintf(toneEnabledBuf, sizeof(toneEnabledBuf), "%d", toneEnabled);
-            ifResponse += toneEnabledBuf;
-            
-            char toneNumBuf[3];
-            std::snprintf(toneNumBuf, sizeof(toneNumBuf), "%02d", toneNumber);
-            ifResponse += toneNumBuf;
-            
-            ifResponse += '0';
-            ifResponse += ';';
-            
-            return ifResponse;
-        }
-
-        static bool vectorContains(const std::vector<std::string> & vector, const char * str);
     };
 } // namespace radio::cat

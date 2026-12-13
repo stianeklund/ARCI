@@ -168,18 +168,6 @@ namespace radio
         return false;
     }
 
-    bool RadioState::refreshControlLease(CommandSource source, uint64_t currentTime, uint64_t leaseDurationUs)
-    {
-        RtosLockGuard<RtosMutex> lock(controlLeaseMutex);
-        if (controlLeaseOwner.load(std::memory_order_relaxed) != static_cast<int>(source))
-        {
-            return false;
-        }
-
-        controlLeaseExpiry.store(currentTime + leaseDurationUs, std::memory_order_relaxed);
-        return true;
-    }
-
     void RadioState::releaseControlLease(CommandSource source)
     {
         RtosLockGuard<RtosMutex> lock(controlLeaseMutex);
@@ -197,17 +185,6 @@ namespace radio
         controlLeaseOwner.store(-1, std::memory_order_relaxed);
         controlLeasePriority.store(-1, std::memory_order_relaxed);
         controlLeaseExpiry.store(0, std::memory_order_relaxed);
-    }
-
-    bool RadioState::isControlLeaseActive(CommandSource source, uint64_t currentTime) const
-    {
-        const int owner = controlLeaseOwner.load(std::memory_order_relaxed);
-        const uint64_t expiry = controlLeaseExpiry.load(std::memory_order_relaxed);
-        if (owner == -1 || expiry == 0 || expiry <= currentTime)
-        {
-            return false;
-        }
-        return owner == static_cast<int>(source);
     }
 
 } // namespace radio

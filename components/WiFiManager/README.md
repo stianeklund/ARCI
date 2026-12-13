@@ -4,7 +4,7 @@ WiFi connection management with station mode support and persistent configuratio
 
 ## Purpose
 
-Handles WiFi initialization, connection, and monitoring for network-based features (TCP CAT, WebSocket, remote control). Manages credentials via NVS and provides reconnection logic.
+Handles WiFi initialization, connection, and monitoring for network-based features (TCP CAT, remote control). Manages credentials via NVS and provides reconnection logic.
 
 ## Features
 

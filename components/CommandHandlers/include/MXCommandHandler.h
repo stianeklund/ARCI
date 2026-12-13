@@ -6,6 +6,10 @@
 #include <optional>
 #include <string_view>
 
+namespace storage {
+    class MacroStorage;
+}
+
 namespace radio {
     // Forward declarations
     class RadioManager;
@@ -37,7 +41,8 @@ namespace radio {
      */
     class MXCommandHandler final : public BaseCommandHandler {
     public:
-        MXCommandHandler() : BaseCommandHandler({"MX"}, "User-Definable Macros") {}
+        explicit MXCommandHandler(storage::MacroStorage &macroStorage)
+            : BaseCommandHandler({"MX"}, "User-Definable Macros"), macroStorage_(macroStorage) {}
 
         ~MXCommandHandler() override = default;
 
@@ -56,6 +61,8 @@ namespace radio {
 
     private:
         static constexpr const char *TAG = "MXCommandHandler";
+
+        storage::MacroStorage &macroStorage_;
 
         // Protocol handlers
         bool handleMXW(const RadioCommand &command,
@@ -80,7 +87,7 @@ namespace radio {
 
         // Helper: Build MXR response for a single macro
         // Format: MXR<ID>,<name>,<commands>;
-        static std::string buildMXRResponse(uint8_t macro_id);
+        std::string buildMXRResponse(uint8_t macro_id) const;
 
         // Helper: Parse macro ID from command (format: 2-digit zero-padded 01-50)
         static uint8_t parseMacroId(std::string_view param);

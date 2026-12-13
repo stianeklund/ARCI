@@ -12,6 +12,7 @@ idf_component_register(
         "BandTunerPolicy.cpp"
         "DisplaySink.cpp"
         "PanelUiController.cpp"
+        "ExtendedMenuState.cpp"
     INCLUDE_DIRS 
         "include"
     REQUIRES
@@ -22,9 +23,9 @@ idf_component_register(
         "CommonConstants"
         "RadioMacroManager"
         "FrequencyFormatter"
+        "MacroStorage"
     PRIV_REQUIRES
         "CommandHandlers"
         "NvsManager"
         "TcpCatBridge"
-        "MacroStorage"
 )

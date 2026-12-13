@@ -320,7 +320,7 @@ void initializeMultiEncoderHandler()
 void initializeSystemComponents()
 {
     encoderHandler.setup();
-    ESP_ERROR_CHECK(radio::RadioManager::init());
+    ESP_ERROR_CHECK(radioManager.getMacroStorage().init()); // the only macro_persist task
     radioManager.setMacroManager(&radioMacroManager);
     ESP_ERROR_CHECK(radioSerial.setupUart(57600, PIN_UART1_TX, PIN_UART1_RX));
     ESP_ERROR_CHECK(displaySerial.setupUart(57600, PIN_DISPLAY_TX, PIN_DISPLAY_RX));
