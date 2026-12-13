@@ -67,9 +67,13 @@ Component config → TCP CAT Bridge Configuration
 Authentication is **disabled by default** (empty `TCP_CAT_BRIDGE_AUTH_TOKEN`) for
 Hamlib/N1MM compatibility. When a token is set, a new connection's first frame
 must be exactly `AUTH <token>;`; the bridge replies `AUTH1;` on success and
-closes the connection on any other first frame. Pre-auth frames are never
-forwarded to the radio, and the existing authenticated client is only evicted
-once a newcomer authenticates.
+closes the connection on any other first frame, or when no successful `AUTH`
+arrives within 5 s of connecting. Pre-auth frames are never forwarded to the
+radio, and the existing authenticated client is only evicted once a newcomer
+authenticates.
+
+All client sockets use TCP keepalive (idle 10 s, interval 5 s, 3 probes), so a
+client that vanished without closing its connection frees its slot after ~25 s.
 
 > **WARNING:** With auth disabled, anyone who can reach the TCP port can issue
 > CAT commands — including PTT and RF power — and key your transmitter. On

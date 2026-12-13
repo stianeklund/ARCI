@@ -103,7 +103,8 @@ menu "TCP CAT Bridge Configuration"
 
             When non-empty, a new connection's FIRST frame must be exactly
             "AUTH <token>;". On match the bridge replies "AUTH1;" and enters normal
-            CAT mode; any other first frame closes the connection. Frames received
+            CAT mode; any other first frame closes the connection, and so does no
+            successful AUTH within 5 seconds of connecting. Frames received
             before successful auth are never forwarded to the radio. The existing
             authenticated client is only evicted once a newcomer authenticates, so
             a reconnect loop cannot knock the active operator offline.
