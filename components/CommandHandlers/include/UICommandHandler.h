@@ -2,10 +2,9 @@
 
 #include "BaseCommandHandler.h"
 
-namespace radio
-{
+namespace radio {
 
-    /**
+/**
      * @brief Handler for UI-only meta commands between panel and display
      *
      * These commands are NEVER forwarded to the radio - they exist solely for
@@ -39,78 +38,77 @@ namespace radio
      * 2. Track encoder adjustments in UI mode
      * 3. Confirm values and send actual CAT commands to radio
      */
-    class UICommandHandler final : public BaseCommandHandler
-    {
-    public:
-        UICommandHandler();
+class UICommandHandler final : public BaseCommandHandler {
+public:
+    UICommandHandler();
 
-        // ICommandHandler interface
-        bool handleCommand(const RadioCommand &cmd, ISerialChannel &radioSerial, ISerialChannel &usbSerial,
-                           RadioManager &rm) override;
+    // ICommandHandler interface
+    bool handleCommand(const RadioCommand &cmd, ISerialChannel &radioSerial, ISerialChannel &usbSerial,
+                       RadioManager &rm) override;
 
-        // Static helper to format UI commands
-        static std::string formatUIPC(int value);    // Power control: UIPC050;
-        static std::string formatUIML(int value);    // Carrier level: UIML010;
-        static std::string formatUICG(int value);    // CW carrier level: UICG045;
-        static std::string formatUIRL(int value);    // NR1 level: UIRL005;
-        static std::string formatUIRS(int value);    // NR2 SPAC speed: UIRS005;
-        static std::string formatUINL(int value);    // NB level: UINL005;
-        static std::string formatUIPI(int value);    // Proc input: UIPI050;
-        static std::string formatUIPO(int value);    // Proc output: UIPO050;
-        static std::string formatUINF(int value);    // Notch freq: UINF064;
-        static std::string formatUIIS(int value);    // IF shift: UIIS1234;
-        static std::string formatUIDA(int value);    // Data mode: UIDA0; or UIDA1;
-        static std::string formatUIRI(int value);    // RIT/XIT offset: UIRI+1234; or UIRI-1234;
-        static std::string formatUIMN(bool active);  // Menu state: UIMN0; or UIMN1;
-        static std::string formatUIBL(int value);    // Backlight level: UIBL128;
-        static std::string formatUIXD(bool enabled); // Transverter display offset: UIXD0; or UIXD1;
-        static std::string formatUIPS(bool active);  // Panel status: UIPS0; or UIPS1;
-        static std::string formatUIDE(bool enabled); // Display communication: UIDE0; or UIDE1;
-        static std::string formatUIKS(int value);    // Keying speed: UIKS020;
-        static std::string formatUIFF(bool enabled); // IF-filter follow on split+CW: UIFF0; or UIFF1;
+    // Static helper to format UI commands
+    static std::string formatUIPC(int value);    // Power control: UIPC050;
+    static std::string formatUIML(int value);    // Carrier level: UIML010;
+    static std::string formatUICG(int value);    // CW carrier level: UICG045;
+    static std::string formatUIRL(int value);    // NR1 level: UIRL005;
+    static std::string formatUIRS(int value);    // NR2 SPAC speed: UIRS005;
+    static std::string formatUINL(int value);    // NB level: UINL005;
+    static std::string formatUIPI(int value);    // Proc input: UIPI050;
+    static std::string formatUIPO(int value);    // Proc output: UIPO050;
+    static std::string formatUINF(int value);    // Notch freq: UINF064;
+    static std::string formatUIIS(int value);    // IF shift: UIIS1234;
+    static std::string formatUIDA(int value);    // Data mode: UIDA0; or UIDA1;
+    static std::string formatUIRI(int value);    // RIT/XIT offset: UIRI+1234; or UIRI-1234;
+    static std::string formatUIMN(bool active);  // Menu state: UIMN0; or UIMN1;
+    static std::string formatUIBL(int value);    // Backlight level: UIBL128;
+    static std::string formatUIXD(bool enabled); // Transverter display offset: UIXD0; or UIXD1;
+    static std::string formatUIPS(bool active);  // Panel status: UIPS0; or UIPS1;
+    static std::string formatUIDE(bool enabled); // Display communication: UIDE0; or UIDE1;
+    static std::string formatUIKS(int value);    // Keying speed: UIKS020;
+    static std::string formatUIFF(bool enabled); // IF-filter follow on split+CW: UIFF0; or UIFF1;
 
-        static constexpr auto TAG = "UICommandHandler";
+    static constexpr auto TAG = "UICommandHandler";
 
-    private:
-        // UI command handlers (never sent to radio)
-        bool handleUIPC(const RadioCommand &cmd, RadioManager &rm) const;
-        bool handleUIML(const RadioCommand &cmd, RadioManager &rm) const;
-        bool handleUICG(const RadioCommand &cmd, RadioManager &rm) const;
-        bool handleUIRL(const RadioCommand &cmd, RadioManager &rm) const;
-        bool handleUIRS(const RadioCommand &cmd, RadioManager &rm) const;
-        bool handleUINL(const RadioCommand &cmd, RadioManager &rm) const;
-        bool handleUIPI(const RadioCommand &cmd, RadioManager &rm) const;
-        bool handleUIPO(const RadioCommand &cmd, RadioManager &rm) const;
-        bool handleUINF(const RadioCommand &cmd, RadioManager &rm) const;
-        bool handleUIIS(const RadioCommand &cmd, RadioManager &rm) const;
-        bool handleUIDA(const RadioCommand &cmd, RadioManager &rm) const;
-        bool handleUIRI(const RadioCommand &cmd, RadioManager &rm) const;
-        bool handleUIMN(const RadioCommand &cmd, RadioManager &rm) const;
-        bool handleUIBL(const RadioCommand &cmd, RadioManager &rm) const;
-        bool handleUIXD(const RadioCommand &cmd, RadioManager &rm) const;
-        bool handleUIPS(const RadioCommand &cmd, RadioManager &rm) const;
-        bool handleUIDE(const RadioCommand &cmd, RadioManager &rm) const;
-        bool handleUIKS(const RadioCommand &cmd, RadioManager &rm) const;
-        bool handleUIFF(const RadioCommand &cmd, RadioManager &rm) const;
+private:
+    // UI command handlers (never sent to radio)
+    bool handleUIPC(const RadioCommand &cmd, RadioManager &rm) const;
+    bool handleUIML(const RadioCommand &cmd, RadioManager &rm) const;
+    bool handleUICG(const RadioCommand &cmd, RadioManager &rm) const;
+    bool handleUIRL(const RadioCommand &cmd, RadioManager &rm) const;
+    bool handleUIRS(const RadioCommand &cmd, RadioManager &rm) const;
+    bool handleUINL(const RadioCommand &cmd, RadioManager &rm) const;
+    bool handleUIPI(const RadioCommand &cmd, RadioManager &rm) const;
+    bool handleUIPO(const RadioCommand &cmd, RadioManager &rm) const;
+    bool handleUINF(const RadioCommand &cmd, RadioManager &rm) const;
+    bool handleUIIS(const RadioCommand &cmd, RadioManager &rm) const;
+    bool handleUIDA(const RadioCommand &cmd, RadioManager &rm) const;
+    bool handleUIRI(const RadioCommand &cmd, RadioManager &rm) const;
+    bool handleUIMN(const RadioCommand &cmd, RadioManager &rm) const;
+    bool handleUIBL(const RadioCommand &cmd, RadioManager &rm) const;
+    bool handleUIXD(const RadioCommand &cmd, RadioManager &rm) const;
+    bool handleUIPS(const RadioCommand &cmd, RadioManager &rm) const;
+    bool handleUIDE(const RadioCommand &cmd, RadioManager &rm) const;
+    bool handleUIKS(const RadioCommand &cmd, RadioManager &rm) const;
+    bool handleUIFF(const RadioCommand &cmd, RadioManager &rm) const;
 
-        // Sends a UI frame to the display only (RadioManager::sendToDisplay: dropped while
-        // UIDE0). The UIDE answer uses RadioManager::sendDisplayCommsReply instead.
-        static void sendToDisplayOnly(const std::string &cmd, RadioManager &rm);
+    // Sends a UI frame to the display only (RadioManager::sendToDisplay: dropped while
+    // UIDE0). The UIDE answer uses RadioManager::sendDisplayCommsReply instead.
+    static void sendToDisplayOnly(const std::string &cmd, RadioManager &rm);
 
-        // Validation helpers
-        static bool isValidPowerValue(int value);      // 5-100
-        static bool isValidCarrierValue(int value);    // 0-20
-        static bool isValidCwCarrierValue(int value);  // 0-100 (CW carrier CG)
-        static bool isValidNrLevelValue(int value);    // 1-10 (NR1)
-        static bool isValidNr2SpeedValue(int value);   // 0-9 (NR2 SPAC)
-        static bool isValidNbLevelValue(int value);    // 1-10
-        static bool isValidProcLevelValue(int value);  // 0-100 (Processor)
-        static bool isValidNotchFreqValue(int value);  // 0-127 (Manual notch)
-        static bool isValidIfShiftValue(int value);   // 0-9999 (IF shift Hz)
-        static bool isValidDataModeValue(int value);   // 0-1 (Data mode toggle)
-        static bool isValidRitXitValue(int value);    // -9999 to +9999 (RIT/XIT Hz)
-        static bool isValidBacklightValue(int value);  // 0-255 (Display backlight)
-        static bool isValidKeyingSpeedValue(int value); // 4-60 (CW WPM)
-    };
+    // Validation helpers
+    static bool isValidPowerValue(int value);       // 5-100
+    static bool isValidCarrierValue(int value);     // 0-20
+    static bool isValidCwCarrierValue(int value);   // 0-100 (CW carrier CG)
+    static bool isValidNrLevelValue(int value);     // 1-10 (NR1)
+    static bool isValidNr2SpeedValue(int value);    // 0-9 (NR2 SPAC)
+    static bool isValidNbLevelValue(int value);     // 1-10
+    static bool isValidProcLevelValue(int value);   // 0-100 (Processor)
+    static bool isValidNotchFreqValue(int value);   // 0-127 (Manual notch)
+    static bool isValidIfShiftValue(int value);     // 0-9999 (IF shift Hz)
+    static bool isValidDataModeValue(int value);    // 0-1 (Data mode toggle)
+    static bool isValidRitXitValue(int value);      // -9999 to +9999 (RIT/XIT Hz)
+    static bool isValidBacklightValue(int value);   // 0-255 (Display backlight)
+    static bool isValidKeyingSpeedValue(int value); // 4-60 (CW WPM)
+};
 
 } // namespace radio

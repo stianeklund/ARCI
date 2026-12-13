@@ -6,10 +6,10 @@
 
 // What one byte did to a CatFrameAssembler.
 enum class CatFrameEvent : uint8_t {
-    None,      // byte buffered, or discarded while resynchronising
-    Frame,     // byte completed a frame; the sink was called with it
-    Overflow,  // frame grew past the capacity: it is dropped and input is
-               // discarded through the next ';' (this byte included)
+    None,     // byte buffered, or discarded while resynchronising
+    Frame,    // byte completed a frame; the sink was called with it
+    Overflow, // frame grew past the capacity: it is dropped and input is
+              // discarded through the next ';' (this byte included)
 };
 
 /**
@@ -39,7 +39,8 @@ public:
      *        a frame. The view includes the ';' and is valid only during the call.
      */
     template <typename Sink>
-    CatFrameEvent push(const uint8_t byte, Sink&& sink) {
+    CatFrameEvent push(const uint8_t byte, Sink &&sink)
+    {
         const char c = static_cast<char>(byte);
         if (m_discarding) {
             if (c == kTerminator) {
@@ -66,7 +67,8 @@ public:
 
     /// Feed a chunk; calls sink once per completed frame, in order.
     template <typename Sink>
-    void feed(const uint8_t* data, const size_t len, Sink&& sink) {
+    void feed(const uint8_t *data, const size_t len, Sink &&sink)
+    {
         for (size_t i = 0; i < len; ++i) {
             push(data[i], sink);
         }
@@ -80,13 +82,15 @@ public:
      * in the stream is unknown, so the first ';'-terminated run after the gap
      * is dropped too.
      */
-    void markRxLoss() {
+    void markRxLoss()
+    {
         m_len = 0;
         m_discarding = true;
     }
 
     /// Forget any partial frame and discard state (e.g. a new connection).
-    void reset() {
+    void reset()
+    {
         m_len = 0;
         m_discarding = false;
     }

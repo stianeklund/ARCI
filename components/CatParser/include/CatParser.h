@@ -21,7 +21,8 @@ struct UnifiedCATStatistics {
     size_t parseErrors{0};
     size_t unknownCommands{0};
 
-    void reset() {
+    void reset()
+    {
         totalMessagesParsed = 0;
         localCommandsParsed = 0;
         remoteCommandsParsed = 0;
@@ -41,17 +42,17 @@ struct UnifiedCATStatistics {
  */
 class CatParser {
 public:
-    using CommandCallback = std::function<void(const RadioCommand&)>;
+    using CommandCallback = std::function<void(const RadioCommand &)>;
     using ErrorCallback = std::function<void(std::string_view)>;
 
     explicit CatParser();
     ~CatParser() = default;
 
     // Non-copyable, non-movable
-    CatParser(const CatParser&) = delete;
-    CatParser& operator=(const CatParser&) = delete;
-    CatParser(CatParser&&) = delete;
-    CatParser& operator=(CatParser&&) = delete;
+    CatParser(const CatParser &) = delete;
+    CatParser &operator=(const CatParser &) = delete;
+    CatParser(CatParser &&) = delete;
+    CatParser &operator=(CatParser &&) = delete;
 
     /**
      * @brief Parse a message containing one or more CAT commands
@@ -64,14 +65,12 @@ public:
     /**
      * @brief Set error callback for parse errors
      */
-    void setErrorCallback(ErrorCallback callback) {
-        errorCallback_ = std::move(callback);
-    }
+    void setErrorCallback(ErrorCallback callback) { errorCallback_ = std::move(callback); }
 
     /**
      * @brief Get current parsing statistics
      */
-    const UnifiedCATStatistics& getStatistics() const { return stats_; }
+    const UnifiedCATStatistics &getStatistics() const { return stats_; }
 
     /**
      * @brief Reset parsing statistics
@@ -106,7 +105,7 @@ private:
      *
      * Uses RadioCommand::addParam() for zero-allocation parameter storage on most commands.
      */
-    static void parseParameters(RadioCommand& command, std::string_view params, std::string_view commandPrefix);
+    static void parseParameters(RadioCommand &command, std::string_view params, std::string_view commandPrefix);
 
     /**
      * @brief Check if frame is a known error response
@@ -123,7 +122,7 @@ private:
     UnifiedCATStatistics stats_;
     ErrorCallback errorCallback_;
 
-    static constexpr const char* TAG = "CatParser";
+    static constexpr const char *TAG = "CatParser";
 };
 
 } // namespace radio

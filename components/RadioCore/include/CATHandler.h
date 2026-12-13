@@ -20,14 +20,14 @@ class CommandDispatcher;
  */
 class CATHandler {
 public:
-    CATHandler(CommandDispatcher& dispatcher, RadioManager& manager, 
-               ISerialChannel& radioSerial, ISerialChannel& usbSerial, CommandSource source);
+    CATHandler(CommandDispatcher &dispatcher, RadioManager &manager, ISerialChannel &radioSerial,
+               ISerialChannel &usbSerial, CommandSource source);
     ~CATHandler();
 
-    CATHandler(const CATHandler&) = delete;
-    CATHandler& operator=(const CATHandler&) = delete;
-    CATHandler(CATHandler&&) = delete;
-    CATHandler& operator=(CATHandler&&) = delete;
+    CATHandler(const CATHandler &) = delete;
+    CATHandler &operator=(const CATHandler &) = delete;
+    CATHandler(CATHandler &&) = delete;
+    CATHandler &operator=(CATHandler &&) = delete;
 
     /**
      * @brief Parse a message containing one or more CAT commands/responses
@@ -47,22 +47,20 @@ public:
     /**
      * @brief Statistics maintained by the underlying CAT parser (per-source)
      */
-    [[nodiscard]] const UnifiedCATStatistics& getParserStatistics() const {
-        return unifiedParser_.getStatistics();
-    }
+    [[nodiscard]] const UnifiedCATStatistics &getParserStatistics() const { return unifiedParser_.getStatistics(); }
 
 private:
-    CommandDispatcher& dispatcher_;
-    RadioManager& manager_;
-    ISerialChannel& radioSerial_;
-    ISerialChannel& usbSerial_;
+    CommandDispatcher &dispatcher_;
+    RadioManager &manager_;
+    ISerialChannel &radioSerial_;
+    ISerialChannel &usbSerial_;
     CommandSource source_;
     CatParser unifiedParser_;
 
     void reportError(std::string_view error) const;
     void logMessage(std::string_view message) const;
 
-    static constexpr const char* TAG = "CATHandler";
+    static constexpr const char *TAG = "CATHandler";
 };
 
 } // namespace radio

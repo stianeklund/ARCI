@@ -9,7 +9,7 @@
 
 class NvsManager {
 public:
-    NvsManager(radio::RadioManager& radioManager);
+    NvsManager(radio::RadioManager &radioManager);
     esp_err_t init();
     esp_err_t saveRadioState();
     esp_err_t loadRadioState();
@@ -41,14 +41,14 @@ public:
      * @param data Packed EX menu data
      * @return ESP_OK on success
      */
-    esp_err_t saveExMenuBlob(const ExNvsData& data);
+    esp_err_t saveExMenuBlob(const ExNvsData &data);
 
     /**
      * @brief Load EX menu blob from NVS
      * @param data Output: populated from NVS
      * @return ESP_OK on success, ESP_ERR_NOT_FOUND on first boot
      */
-    esp_err_t loadExMenuBlob(ExNvsData& data);
+    esp_err_t loadExMenuBlob(ExNvsData &data);
 
     /**
      * @brief High-level: save ExtendedMenuState to NVS
@@ -70,20 +70,20 @@ private:
     // tens-to-hundreds of ms of flash-cache-stalling writes never run under
     // dispatchMutex_ or on radio_task. Requests are task-notification bits; bits set
     // while a save runs make the worker run once more.
-    static void saveWorkerTask(void* arg);
+    static void saveWorkerTask(void *arg);
     static constexpr uint32_t SAVE_POWER_OFF = 1U << 0;
     static constexpr uint32_t SAVE_TUNER_BANDS = 1U << 1;
 
     // Commits the per-band antenna-tuner policy. Save worker only (see requestTunerBandSave).
     esp_err_t saveTunerBandSettings(uint16_t configuredBands, uint16_t enabledBands);
 
-    radio::RadioManager& m_radioManager;
-    static NvsManager* s_instance; // For static callback access
+    radio::RadioManager &m_radioManager;
+    static NvsManager *s_instance;           // For static callback access
     TaskHandle_t m_saveTaskHandle = nullptr; // Deferred save worker (signaled via notification)
 
-    static constexpr const char* TAG = "NvsManager";
-    static constexpr const char* STORAGE_NAMESPACE = "radio_state";
-    static constexpr const char* EX_MENU_NAMESPACE = "ex_menu";
-    static constexpr const char* EX_MENU_KEY = "values";
+    static constexpr const char *TAG = "NvsManager";
+    static constexpr const char *STORAGE_NAMESPACE = "radio_state";
+    static constexpr const char *EX_MENU_NAMESPACE = "ex_menu";
+    static constexpr const char *EX_MENU_KEY = "values";
     static constexpr size_t EX_MENU_COUNT = 100;
 };

@@ -17,8 +17,8 @@ namespace storage {
 constexpr size_t kMacroNameMaxLength = 32;
 constexpr size_t kMacroCommandMaxLength = 64;
 constexpr size_t kMacroCountMax = 50;
-constexpr size_t kMacroSlotCount = 12;  // F1-F6 buttons (short: 0-5, long: 6-11)
-constexpr const char* kNvsNamespace = "arci_macros";
+constexpr size_t kMacroSlotCount = 12; // F1-F6 buttons (short: 0-5, long: 6-11)
+constexpr const char *kNvsNamespace = "arci_macros";
 
 /**
  * @brief Macro definition with name and CAT command sequence
@@ -28,7 +28,8 @@ struct MacroDefinition {
     char command[kMacroCommandMaxLength]{};
     bool enabled = false;
 
-    void clear() {
+    void clear()
+    {
         std::memset(name, 0, sizeof(name));
         std::memset(command, 0, sizeof(command));
         enabled = false;
@@ -57,8 +58,8 @@ struct MacroStorageData {
 // Changing MacroStorageData breaks the static_assert below: bump
 // kMacroBlobVersion and add a migration path in decodeMacroBlob().
 
-constexpr const char* kNvsBlobKey = "macro_data";
-constexpr uint32_t kMacroBlobMagic = 0x4D435241;  // "ARCM" little-endian
+constexpr const char *kNvsBlobKey = "macro_data";
+constexpr uint32_t kMacroBlobMagic = 0x4D435241; // "ARCM" little-endian
 constexpr uint16_t kMacroBlobVersion = 1;
 constexpr size_t kLegacyBlobSize = 4863;
 
@@ -75,15 +76,15 @@ constexpr size_t kMacroBlobSize = sizeof(MacroBlobHeader) + sizeof(MacroStorageD
 using MacroBlobBuffer = std::array<uint8_t, kMacroBlobSize>;
 
 enum class MacroBlobFormat : uint8_t {
-    Current,      // Header with current magic, version and payload size
-    Legacy,       // Unversioned pre-header blob (same payload layout)
-    Unrecognised  // Anything else: wrong size, magic, version or payload size
+    Current,     // Header with current magic, version and payload size
+    Legacy,      // Unversioned pre-header blob (same payload layout)
+    Unrecognised // Anything else: wrong size, magic, version or payload size
 };
 
 /**
  * @brief Serialize `data` as header + payload into `out`.
  */
-void encodeMacroBlob(const MacroStorageData& data, MacroBlobBuffer& out);
+void encodeMacroBlob(const MacroStorageData &data, MacroBlobBuffer &out);
 
 /**
  * @brief Decode a stored blob into `out`.
@@ -92,7 +93,7 @@ void encodeMacroBlob(const MacroStorageData& data, MacroBlobBuffer& out);
  * NUL-terminated and out-of-range slot assignments cleared. For Unrecognised
  * blobs, `out` is left untouched.
  */
-MacroBlobFormat decodeMacroBlob(const uint8_t* bytes, size_t size, MacroStorageData& out);
+MacroBlobFormat decodeMacroBlob(const uint8_t *bytes, size_t size, MacroStorageData &out);
 
 /**
  * @brief Persistent storage for user-defined CAT command macros
@@ -118,8 +119,8 @@ public:
     ~MacroStorage();
 
     // Non-copyable
-    MacroStorage(const MacroStorage&) = delete;
-    MacroStorage& operator=(const MacroStorage&) = delete;
+    MacroStorage(const MacroStorage &) = delete;
+    MacroStorage &operator=(const MacroStorage &) = delete;
 
     /**
      * @brief Initialize storage - call once at startup, after nvs_flash_init()
@@ -160,7 +161,7 @@ public:
      * @param macro Output parameter
      * @return ESP_OK if found and enabled, ESP_ERR_NOT_FOUND otherwise
      */
-    esp_err_t getMacro(uint8_t macroId, MacroDefinition& macro) const;
+    esp_err_t getMacro(uint8_t macroId, MacroDefinition &macro) const;
 
     /**
      * @brief Set/update a macro
@@ -171,7 +172,7 @@ public:
      * @param macro Macro definition to store
      * @return ESP_OK once the cache is updated
      */
-    esp_err_t setMacro(uint8_t macroId, const MacroDefinition& macro);
+    esp_err_t setMacro(uint8_t macroId, const MacroDefinition &macro);
 
     /**
      * @brief Delete a macro (marks as disabled, clears from slots)
@@ -188,12 +189,12 @@ public:
      * @brief Get all F-button slot assignments
      * @param assignments Output array (size kMacroSlotCount)
      */
-    esp_err_t getSlotAssignments(std::array<uint8_t, kMacroSlotCount>& assignments) const;
+    esp_err_t getSlotAssignments(std::array<uint8_t, kMacroSlotCount> &assignments) const;
 
     /**
      * @brief Get slot assignments as raw pointer (for C compatibility)
      */
-    esp_err_t getSlotAssignments(uint8_t* assignments) const;
+    esp_err_t getSlotAssignments(uint8_t *assignments) const;
 
     /**
      * @brief Set slot assignment
@@ -238,8 +239,8 @@ private:
     // Wake the persist task; logs when running RAM-only.
     void schedulePersist() const;
 
-    static void persistTaskEntry(void* arg);
-    void persistLoop();  // Returns once the destructor asks the task to stop
+    static void persistTaskEntry(void *arg);
+    void persistLoop(); // Returns once the destructor asks the task to stop
 
     // Persist task only: nvs_set_blob(persistBuffer_) + nvs_commit.
     esp_err_t writeBlobToNvs();
@@ -250,7 +251,7 @@ private:
     uint32_t nvsHandle_ = 0;
     std::atomic<bool> initialized_{false};
     MacroStorageData cache_;
-    mutable RtosMutex cacheMutex_;  // Guards all cache_ reads and writes
+    mutable RtosMutex cacheMutex_; // Guards all cache_ reads and writes
 
     // Owned by init() until the persist task starts, then by the persist task.
     MacroBlobBuffer persistBuffer_{};
@@ -261,10 +262,10 @@ private:
     StaticTask_t persistTaskTcb_{};
     std::array<StackType_t, kPersistTaskStackBytes> persistTaskStack_{};
     TaskHandle_t persistTask_ = nullptr;
-    std::atomic<bool> stopPersistTask_{false};  // Set by the destructor only
+    std::atomic<bool> stopPersistTask_{false}; // Set by the destructor only
     StaticTaskJoin persistTaskJoin_;
 
-    static constexpr const char* TAG = "MacroStorage";
+    static constexpr const char *TAG = "MacroStorage";
 };
 
-}  // namespace storage
+} // namespace storage

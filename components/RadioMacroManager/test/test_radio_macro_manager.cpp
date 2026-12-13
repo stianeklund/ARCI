@@ -18,14 +18,14 @@
 #include <string_view>
 #include <vector>
 
-using radio::RadioMacroManager;
-using radio::MXCommandHandler;
-using radio::CATHandler;
-using radio::RadioManager;
-using radio::CommandDispatcher;
-using radio::MenuConfigCommandHandler;
 using radio::AntennaCommandHandler;
+using radio::CATHandler;
+using radio::CommandDispatcher;
 using radio::FrequencyVfoCommandHandler;
+using radio::MenuConfigCommandHandler;
+using radio::MXCommandHandler;
+using radio::RadioMacroManager;
+using radio::RadioManager;
 
 static std::unique_ptr<MockSerialHandler> mockRadioSerial;
 static std::unique_ptr<MockSerialHandler> mockUsbSerial;
@@ -34,33 +34,37 @@ static std::unique_ptr<CommandDispatcher> commandDispatcher;
 static std::unique_ptr<CATHandler> catHandler;
 static std::unique_ptr<RadioMacroManager> macroManager;
 
-static bool wasSent(const std::vector<std::string> &commands, std::string_view frame) {
+static bool wasSent(const std::vector<std::string> &commands, std::string_view frame)
+{
     return std::ranges::find(commands, frame) != commands.end();
 }
 
-void radioMacroManagerSetUp(void) {
+void radioMacroManagerSetUp(void)
+{
     // Create fresh mock serial handlers for each test
     mockRadioSerial = std::make_unique<MockSerialHandler>();
     mockUsbSerial = std::make_unique<MockSerialHandler>();
 
     radioManager = std::make_unique<RadioManager>(*mockRadioSerial, *mockUsbSerial);
     commandDispatcher = std::make_unique<CommandDispatcher>();
-    
+
     // Register handlers needed for transverter macro commands
     auto menuConfigHandler = std::make_unique<MenuConfigCommandHandler>();
     commandDispatcher->registerHandler(std::move(menuConfigHandler));
-    
+
     auto antennaHandler = std::make_unique<AntennaCommandHandler>();
     commandDispatcher->registerHandler(std::move(antennaHandler));
-    
+
     auto frequencyHandler = std::make_unique<FrequencyVfoCommandHandler>();
     commandDispatcher->registerHandler(std::move(frequencyHandler));
-    
-    catHandler = std::make_unique<CATHandler>(*commandDispatcher, *radioManager, *mockRadioSerial, *mockUsbSerial, radio::CommandSource::UsbCdc0);
+
+    catHandler = std::make_unique<CATHandler>(*commandDispatcher, *radioManager, *mockRadioSerial, *mockUsbSerial,
+                                              radio::CommandSource::UsbCdc0);
     macroManager = std::make_unique<RadioMacroManager>(*radioManager);
 }
 
-void radioMacroManagerTearDown(void) {
+void radioMacroManagerTearDown(void)
+{
     macroManager.reset();
     catHandler.reset();
     commandDispatcher.reset();
@@ -72,19 +76,20 @@ void radioMacroManagerTearDown(void) {
     mockUsbSerial.reset();
 }
 
-void test_transverter_macro_enable() {
+void test_transverter_macro_enable()
+{
     radioMacroManagerSetUp();
     // Test comprehensive transverter macro enable
     const bool result = macroManager->executeTransverterMacro(true);
     TEST_ASSERT_TRUE(result);
 
     // Check that the macro sent all required commands
-    const std::vector<std::string>& commands = mockRadioSerial->sentMessages;
+    const std::vector<std::string> &commands = mockRadioSerial->sentMessages;
 
     // Should include menu queries
-    TEST_ASSERT_TRUE(wasSent(commands, "EX0850000;"));  // Read DRV connector
-    TEST_ASSERT_TRUE(wasSent(commands, "EX0590000;"));  // Read HF linear amp
-    TEST_ASSERT_TRUE(wasSent(commands, "EX0600000;"));  // Read VHF linear amp
+    TEST_ASSERT_TRUE(wasSent(commands, "EX0850000;")); // Read DRV connector
+    TEST_ASSERT_TRUE(wasSent(commands, "EX0590000;")); // Read HF linear amp
+    TEST_ASSERT_TRUE(wasSent(commands, "EX0600000;")); // Read VHF linear amp
 
     // Should include configuration commands (only those that need to change)
     // Note: With read-compare-set, only commands that differ from current state are sent
@@ -93,11 +98,12 @@ void test_transverter_macro_enable() {
     TEST_ASSERT_TRUE(wasSent(commands, "EX08500000;")); // Set DRV to DRO
     TEST_ASSERT_TRUE(wasSent(commands, "EX05900003;")); // Set HF amp to 3
     TEST_ASSERT_TRUE(wasSent(commands, "EX06000003;")); // Set VHF amp to 3
-    TEST_ASSERT_TRUE(wasSent(commands, "AN911;"));       // Enable RX ANT and DRV
+    TEST_ASSERT_TRUE(wasSent(commands, "AN911;"));      // Enable RX ANT and DRV
     radioMacroManagerTearDown();
 }
 
-void test_transverter_macro_disable() {
+void test_transverter_macro_disable()
+{
 
     radioMacroManagerSetUp();
     // Test transverter macro disable
@@ -105,10 +111,10 @@ void test_transverter_macro_disable() {
     TEST_ASSERT_TRUE(result);
 
     // Check that disable commands were sent
-    const std::vector<std::string>& commands = mockRadioSerial->sentMessages;
+    const std::vector<std::string> &commands = mockRadioSerial->sentMessages;
     TEST_ASSERT_TRUE(wasSent(commands, "EX05600000;")); // Disable transverter
-    TEST_ASSERT_TRUE(wasSent(commands, "AN900;"));       // RX ANT OFF, DRV OUT OFF (P1=9)
-    
+    TEST_ASSERT_TRUE(wasSent(commands, "AN900;"));      // RX ANT OFF, DRV OUT OFF (P1=9)
+
     // Verify that HF/VHF amplifier settings are NOT changed on disable (preserved for PTT detection)
     TEST_ASSERT_FALSE(wasSent(commands, "EX05900000;")); // Should NOT reset HF amp
     TEST_ASSERT_FALSE(wasSent(commands, "EX06000000;")); // Should NOT reset VHF amp
@@ -119,7 +125,8 @@ void test_transverter_macro_disable() {
 // MXE slot parsing (strict: "MXE" + 1-2 digits, value 1-12)
 // =============================================================================
 
-void test_mxe_parse_accepts_valid_slots(void) {
+void test_mxe_parse_accepts_valid_slots(void)
+{
     const auto slot1 = MXCommandHandler::parseExecuteSlot("MXE1;");
     TEST_ASSERT_TRUE(slot1.has_value());
     TEST_ASSERT_EQUAL_UINT8(0, *slot1);
@@ -137,7 +144,8 @@ void test_mxe_parse_accepts_valid_slots(void) {
     TEST_ASSERT_EQUAL_UINT8(9, *unterminated);
 }
 
-void test_mxe_parse_rejects_malformed_slots(void) {
+void test_mxe_parse_rejects_malformed_slots(void)
+{
     // "MXE;" used to compute ';' - '0' == 11 and run slot 11.
     TEST_ASSERT_FALSE(MXCommandHandler::parseExecuteSlot("MXE;").has_value());
     TEST_ASSERT_FALSE(MXCommandHandler::parseExecuteSlot("MXE:;").has_value());
@@ -161,7 +169,8 @@ static storage::MacroStorageData s_blobIn;
 static storage::MacroStorageData s_blobOut;
 static storage::MacroBlobBuffer s_blob;
 
-static void fillSampleMacroData(storage::MacroStorageData &data) {
+static void fillSampleMacroData(storage::MacroStorageData &data)
+{
     std::memset(&data, 0, sizeof(data));
     std::strncpy(data.macros[0].name, "20M FT8", storage::kMacroNameMaxLength - 1);
     std::strncpy(data.macros[0].command, "FA00014074000|MD2|DA1", storage::kMacroCommandMaxLength - 1);
@@ -174,7 +183,8 @@ static void fillSampleMacroData(storage::MacroStorageData &data) {
     data.macroCount = 2;
 }
 
-void test_macro_blob_current_round_trip(void) {
+void test_macro_blob_current_round_trip(void)
+{
     fillSampleMacroData(s_blobIn);
     storage::encodeMacroBlob(s_blobIn, s_blob);
 
@@ -190,7 +200,8 @@ void test_macro_blob_current_round_trip(void) {
     TEST_ASSERT_EQUAL_MEMORY(&s_blobIn, &s_blobOut, sizeof(storage::MacroStorageData));
 }
 
-void test_macro_blob_legacy_is_migrated(void) {
+void test_macro_blob_legacy_is_migrated(void)
+{
     fillSampleMacroData(s_blobIn);
     // Pre-header firmware stored the bare struct.
     std::memcpy(s_blob.data(), &s_blobIn, storage::kLegacyBlobSize);
@@ -201,17 +212,20 @@ void test_macro_blob_legacy_is_migrated(void) {
     TEST_ASSERT_EQUAL_MEMORY(&s_blobIn, &s_blobOut, sizeof(storage::MacroStorageData));
 }
 
-static storage::MacroBlobFormat decodeIntoSentinel(const uint8_t *bytes, size_t size) {
+static storage::MacroBlobFormat decodeIntoSentinel(const uint8_t *bytes, size_t size)
+{
     std::memset(&s_blobOut, 0xA5, sizeof(s_blobOut));
     return storage::decodeMacroBlob(bytes, size, s_blobOut);
 }
 
-static void assertOutputUntouched(void) {
+static void assertOutputUntouched(void)
+{
     TEST_ASSERT_EQUAL_HEX8(0xA5, s_blobOut.slotAssignments[0]);
     TEST_ASSERT_EQUAL_HEX8(0xA5, static_cast<uint8_t>(s_blobOut.macros[0].name[0]));
 }
 
-void test_macro_blob_unrecognised_is_rejected(void) {
+void test_macro_blob_unrecognised_is_rejected(void)
+{
     constexpr int kUnrecognised = static_cast<int>(storage::MacroBlobFormat::Unrecognised);
     fillSampleMacroData(s_blobIn);
 
@@ -231,8 +245,7 @@ void test_macro_blob_unrecognised_is_rejected(void) {
     // Header payload size disagrees with this firmware's struct
     storage::encodeMacroBlob(s_blobIn, s_blob);
     const uint16_t wrongPayload = sizeof(storage::MacroStorageData) - 1;
-    std::memcpy(s_blob.data() + offsetof(storage::MacroBlobHeader, payloadSize), &wrongPayload,
-                sizeof(wrongPayload));
+    std::memcpy(s_blob.data() + offsetof(storage::MacroBlobHeader, payloadSize), &wrongPayload, sizeof(wrongPayload));
     TEST_ASSERT_EQUAL(kUnrecognised, static_cast<int>(decodeIntoSentinel(s_blob.data(), s_blob.size())));
     assertOutputUntouched();
 
@@ -246,7 +259,8 @@ void test_macro_blob_unrecognised_is_rejected(void) {
     assertOutputUntouched();
 }
 
-void test_macro_blob_decode_sanitizes_payload(void) {
+void test_macro_blob_decode_sanitizes_payload(void)
+{
     fillSampleMacroData(s_blobIn);
     std::memset(s_blobIn.macros[0].name, 'A', storage::kMacroNameMaxLength);       // no terminator
     std::memset(s_blobIn.macros[0].command, 'B', storage::kMacroCommandMaxLength); // no terminator
@@ -265,7 +279,8 @@ void test_macro_blob_decode_sanitizes_payload(void) {
 // MacroStorage runtime behaviour
 // =============================================================================
 
-void test_macro_storage_ram_only_writes_are_visible_immediately(void) {
+void test_macro_storage_ram_only_writes_are_visible_immediately(void)
+{
     // Heap: a MacroStorage (~14 KB) does not fit on the test task stack.
     auto owned = std::make_unique<storage::MacroStorage>();
     auto &macroStorage = *owned;
@@ -297,14 +312,16 @@ void test_macro_storage_ram_only_writes_are_visible_immediately(void) {
 // Macro worker: slot validation and self-requeue guard
 // =============================================================================
 
-void test_execute_slot_async_rejects_invalid_slot(void) {
+void test_execute_slot_async_rejects_invalid_slot(void)
+{
     radioMacroManagerSetUp();
     TEST_ASSERT_EQUAL(ESP_ERR_INVALID_ARG, macroManager->executeSlotAsync(storage::kMacroSlotCount));
     TEST_ASSERT_EQUAL(ESP_ERR_INVALID_ARG, macroManager->executeSlotAsync(255));
     radioMacroManagerTearDown();
 }
 
-void test_macro_cannot_requeue_itself(void) {
+void test_macro_cannot_requeue_itself(void)
+{
     radioMacroManagerSetUp();
     radioManager->setMacroManager(macroManager.get());
 
@@ -312,7 +329,7 @@ void test_macro_cannot_requeue_itself(void) {
     macroStorage.initRamOnly();
 
     constexpr uint8_t kSelfMacroId = 50;
-    constexpr uint8_t kSlotIndex = 11;  // MXE12
+    constexpr uint8_t kSlotIndex = 11; // MXE12
 
     storage::MacroDefinition selfMacro{};
     std::strncpy(selfMacro.name, "self", storage::kMacroNameMaxLength - 1);
@@ -335,7 +352,8 @@ void test_macro_cannot_requeue_itself(void) {
     radioMacroManagerTearDown();
 }
 
-extern "C" void run_radio_macro_manager_tests(void) {
+extern "C" void run_radio_macro_manager_tests(void)
+{
     RUN_TEST(test_transverter_macro_enable);
     RUN_TEST(test_transverter_macro_disable);
     RUN_TEST(test_mxe_parse_accepts_valid_slots);

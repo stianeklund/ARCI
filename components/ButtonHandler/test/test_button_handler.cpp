@@ -23,8 +23,8 @@ class TestButtonHandler : public ButtonHandler {
 
 public:
     explicit TestButtonHandler(radio::RadioManager *radioManager, radio::RadioMacroManager *macroManager)
-        : ButtonHandler(radioManager, macroManager) {
-    }
+        : ButtonHandler(radioManager, macroManager)
+    {}
 
     // Matrix BND+/BND- handlers are private; expose them so tests can drive a real
     // MatrixButton through the short/long press state machine.
@@ -33,7 +33,8 @@ public:
 
     // Drive the real buttonTask paths without the task: key edges (keyUp=false is
     // key down) and the periodic held-key poll.
-    void testApplyKey(TCA8418Handler::MatrixKey key, bool keyUp, int64_t eventMs) {
+    void testApplyKey(TCA8418Handler::MatrixKey key, bool keyUp, int64_t eventMs)
+    {
         applyPanelKeyEvent(key, keyUp, eventMs * 1000);
     }
     void testPollHeldButtons(int64_t nowMs) { pollHeldButtons(nowMs); }
@@ -45,12 +46,11 @@ static std::unique_ptr<radio::RadioManager> radioManager;
 static std::unique_ptr<radio::RadioMacroManager> macroManager;
 static std::unique_ptr<TestButtonHandler> buttonHandler;
 
-void buttonHandlerSetUp(void) {
+void buttonHandlerSetUp(void)
+{
     mockRadioSerial = std::make_unique<MockSerialHandler>();
     mockUsbSerial = std::make_unique<MockSerialHandler>();
-    radioManager = std::make_unique<radio::RadioManager>(
-        *mockRadioSerial,
-        *mockUsbSerial);
+    radioManager = std::make_unique<radio::RadioManager>(*mockRadioSerial, *mockUsbSerial);
 
     // Start RadioManager tasks (required after constructor refactor)
     esp_err_t ret = radioManager->startTasks();
@@ -67,7 +67,8 @@ void buttonHandlerSetUp(void) {
     mockUsbSerial->sentMessages.clear();
 }
 
-void buttonHandlerTearDown(void) {
+void buttonHandlerTearDown(void)
+{
     buttonHandler.reset();
     macroManager.reset();
     radioManager.reset();
@@ -87,7 +88,8 @@ void buttonHandlerTearDown(void) {
     mockUsbSerial.reset();
 }
 
-void clearMessages() {
+void clearMessages()
+{
     mockRadioSerial->sentMessages.clear();
     mockUsbSerial->sentMessages.clear();
 }
@@ -96,16 +98,18 @@ static constexpr auto kProc = TCA8418Handler::MatrixKey::KEY_0x08;
 static constexpr auto kProcAlt = TCA8418Handler::MatrixKey::KEY_0x0E;
 
 // Short tap through the real key path (key down, key up 100 ms later).
-static void keyTap(TCA8418Handler::MatrixKey key, int64_t downMs) {
+static void keyTap(TCA8418Handler::MatrixKey key, int64_t downMs)
+{
     buttonHandler->testApplyKey(key, false, downMs);
     buttonHandler->testApplyKey(key, true, downMs + 100);
 }
 
 // Basic Button Operation Tests
-void test_mode_button_data_mode_toggle() {
+void test_mode_button_data_mode_toggle()
+{
     // Set up keep alive state so button handler will work
     radioManager->getState().keepAlive.store(true);
-    radioManager->getState().mode.store(panel::kModeUsb);  // CW repurposes PROC
+    radioManager->getState().mode.store(panel::kModeUsb); // CW repurposes PROC
 
     radioManager->setDataMode(0);
     clearMessages();
@@ -140,7 +144,8 @@ void test_mode_button_data_mode_toggle() {
     TEST_ASSERT_TRUE(std::find(sent.begin(), sent.end(), "DA0;") != sent.end());
 }
 
-void test_band_button_sequence() {
+void test_band_button_sequence()
+{
     ESP_LOGI("TEST", "Starting test_band_button_sequence");
 
     // Make sure we're starting with a clean state
@@ -150,7 +155,8 @@ void test_band_button_sequence() {
     radioManager->getLocalCATHandler().parseMessage("PS1;");
     // Keep alive state managed internally by RadioManager
 
-    ESP_LOGI("TEST", "Radio on: %d, KeepAlive: %d", radioManager->getOnOffState(), radioManager->getState().keepAlive.load());
+    ESP_LOGI("TEST", "Radio on: %d, KeepAlive: %d", radioManager->getOnOffState(),
+             radioManager->getState().keepAlive.load());
 
     // Test band cycling
     const std::vector<std::string> expectedBands = {
@@ -158,7 +164,7 @@ void test_band_button_sequence() {
         "BD01;", // 80m
         "BD02;", // 40m
         "BD03;", // 30m
-        "BD04;" // 20m
+        "BD04;"  // 20m
     };
 
     for (size_t i = 0; i < expectedBands.size(); i++) {
@@ -182,23 +188,24 @@ void test_band_button_sequence() {
 
         // Safety check to ensure we have messages before accessing them
         TEST_ASSERT_TRUE_MESSAGE(!mockRadioSerial->sentMessages.empty(), "No messages sent to radio");
-        TEST_ASSERT_EQUAL_STRING(expectedBands[i].c_str(),
-                                 mockRadioSerial->sentMessages[0].c_str());
+        TEST_ASSERT_EQUAL_STRING(expectedBands[i].c_str(), mockRadioSerial->sentMessages[0].c_str());
     }
 }
 
-void test_split_button_with_mode_specific_behavior() {
+void test_split_button_with_mode_specific_behavior()
+{
     // Test split behavior in different modes
     // Keep alive state managed internally by RadioManager
 
     mockRadioSerial->sentMessages.clear();
-    
+
     // Initialize VFO A via remote frame (simulate radio update)
     ESP_LOGI("TestButtonHandler", "Initializing VFO A via parseRemoteMsg FA00014070000;");
     radioManager->getRemoteCATHandler().parseMessage("FA00014070000;");
-    
+
     // Log the state after parsing
-    ESP_LOGI("TestButtonHandler", "VFO A RadioManager after parse: %llu", radioManager->getState().vfoAFrequency.load());
+    ESP_LOGI("TestButtonHandler", "VFO A RadioManager after parse: %llu",
+             radioManager->getState().vfoAFrequency.load());
     ESP_LOGI("TestButtonHandler", "VFO A via get after parse: %llu", radioManager->getVfoAFrequency());
 
     // Verify the frequency was set correctly
@@ -209,15 +216,15 @@ void test_split_button_with_mode_specific_behavior() {
 
     // Make sure VFO B isn't null first (simulate radio update)
     radioManager->getRemoteCATHandler().parseMessage("FB00014070000;");
-    
-    
+
+
     // Verify VFO B frequency is set correctly before VV command
     TEST_ASSERT_EQUAL_UINT32(14070000, static_cast<uint32_t>(radioManager->getVfoBFrequency()));
 
     ESP_LOGI("ButtonHandlerTest", "Current VFO: %d", radioManager->getState().currentRxVfo.load());
     // Update VFO B to a different frequency
     radioManager->getRemoteCATHandler().parseMessage("FB00018100000;");
-    
+
     TEST_ASSERT_EQUAL_UINT32(18100000, static_cast<uint32_t>(radioManager->getVfoBFrequency()));
     // Execute VV command which should copy VFO A to VFO B
     radioManager->getLocalCATHandler().parseMessage("VV;");
@@ -233,7 +240,8 @@ void test_split_button_with_mode_specific_behavior() {
 
 
 // Button Combination Tests
-void test_mode_and_split_interaction() {
+void test_mode_and_split_interaction()
+{
     // Set up initial conditions and clear previous state
     mockRadioSerial->sentMessages.clear();
     radioManager->setDataMode(0);
@@ -250,7 +258,8 @@ void test_mode_and_split_interaction() {
     TEST_ASSERT_TRUE(radioManager->isSplitEnabled());
 }
 
-void test_transverter_state_transitions() {
+void test_transverter_state_transitions()
+{
     // Ensure keep alive is active for button handlers
     radioManager->getLocalCATHandler().parseMessage("PS1;");
     // Initialize transverter state to disabled using macro manage
@@ -259,7 +268,7 @@ void test_transverter_state_transitions() {
     TEST_ASSERT_EQUAL(0, radioManager->getState().transverter);
 
     mockRadioSerial->sentMessages.clear();
-    
+
     // XVTR matrix key (acts on key up)
     keyTap(TCA8418Handler::MatrixKey::KEY_0x07, 5000);
     // State is updated via command system
@@ -267,7 +276,7 @@ void test_transverter_state_transitions() {
     // Macro sends query commands first, then configuration commands
     // Find the EX056 enable command in the sent messages
     bool foundTransverterEnable = false;
-    for (const auto& msg : mockRadioSerial->sentMessages) {
+    for (const auto &msg : mockRadioSerial->sentMessages) {
         if (msg == "EX05600001;") {
             foundTransverterEnable = true;
             break;
@@ -275,16 +284,16 @@ void test_transverter_state_transitions() {
     }
     TEST_ASSERT_TRUE(foundTransverterEnable);
     TEST_ASSERT_EQUAL(1, radioManager->getState().transverter);
-    
+
     // Find the AN911 command (enables both RX ANT and DRV out)
     bool foundAN911 = false;
-    for (const auto& msg : mockRadioSerial->sentMessages) {
+    for (const auto &msg : mockRadioSerial->sentMessages) {
         if (msg == "AN911;") {
             foundAN911 = true;
             break;
         }
     }
-    TEST_ASSERT_TRUE(foundAN911);  // RX ANT + DRV out enabled in single command
+    TEST_ASSERT_TRUE(foundAN911); // RX ANT + DRV out enabled in single command
 
     // RX ANT and DRV should be enabled
     TEST_ASSERT_EQUAL(true, radioManager->getState().drvOut);
@@ -296,7 +305,8 @@ void test_transverter_state_transitions() {
 // event timestamps only, never from when the owner processes the event.
 // Long-press threshold 500 ms in all tests below.
 // ---------------------------------------------------------------------------
-void test_button_short_press_from_timestamps() {
+void test_button_short_press_from_timestamps()
+{
     Button button(500);
     button.handlePress(1000);
     button.update(1200);
@@ -309,7 +319,8 @@ void test_button_short_press_from_timestamps() {
     TEST_ASSERT_FALSE(button.wasLongPressed());
 }
 
-void test_button_long_press_detected_while_held() {
+void test_button_long_press_detected_while_held()
+{
     Button button(500);
     button.handlePress(1000);
     button.update(1499);
@@ -325,7 +336,8 @@ void test_button_long_press_detected_while_held() {
 }
 
 // Hold crosses the threshold between two 50 ms polls (old code: misread as short).
-void test_button_long_press_decided_from_release_timestamp() {
+void test_button_long_press_decided_from_release_timestamp()
+{
     Button button(500);
     button.handlePress(1000);
     button.update(1450);
@@ -336,7 +348,8 @@ void test_button_long_press_decided_from_release_timestamp() {
     TEST_ASSERT_FALSE(button.wasShortPressed());
 }
 
-void test_button_threshold_boundary() {
+void test_button_threshold_boundary()
+{
     Button shortButton(500);
     shortButton.handlePress(1000);
     shortButton.handleRelease(1499);
@@ -350,29 +363,32 @@ void test_button_threshold_boundary() {
 
 // Old code evaluated the press against processing time: a tap whose press was
 // drained >= 500 ms late (buttonTask blocked in a dispatch) became a long press.
-void test_matrix_button_late_processed_tap_stays_short() {
+void test_matrix_button_late_processed_tap_stays_short()
+{
     MatrixButton button(TCA8418Handler::MatrixKey::KEY_0x01, 500);
-    button.updateState(false, 1000);  // key down, processed long after the fact
+    button.updateState(false, 1000); // key down, processed long after the fact
     TEST_ASSERT_FALSE(button.wasLongPressed());
-    button.updateState(true, 1080);   // key up 80 ms later, drained in the same burst
-    button.update(5000);              // a late periodic pass must not matter once released
+    button.updateState(true, 1080); // key up 80 ms later, drained in the same burst
+    button.update(5000);            // a late periodic pass must not matter once released
 
     TEST_ASSERT_FALSE(button.wasLongPressed());
     TEST_ASSERT_FALSE(button.wasLongReleased());
     TEST_ASSERT_TRUE(button.wasShortReleased());
 }
 
-void test_matrix_button_repeated_edge_ignored() {
+void test_matrix_button_repeated_edge_ignored()
+{
     MatrixButton button(TCA8418Handler::MatrixKey::KEY_0x01, 500);
     button.updateState(false, 1000);
-    button.updateState(false, 1400);  // duplicate key-down must not restart the hold
+    button.updateState(false, 1400); // duplicate key-down must not restart the hold
     button.update(1500);
     TEST_ASSERT_TRUE(button.wasLongPressed());
     button.updateState(true, 1600);
     TEST_ASSERT_TRUE(button.wasLongReleased());
 }
 
-void test_button_discard_events_consumes_pending() {
+void test_button_discard_events_consumes_pending()
+{
     Button button(500);
     button.handlePress(1000);
     button.handleRelease(1100);
@@ -380,7 +396,7 @@ void test_button_discard_events_consumes_pending() {
     TEST_ASSERT_FALSE(button.wasShortPressed());
     TEST_ASSERT_FALSE(button.wasLongReleased());
 
-    button.handlePress(2000);  // the next press is reported normally
+    button.handlePress(2000); // the next press is reported normally
     button.handleRelease(2100);
     TEST_ASSERT_TRUE(button.wasShortPressed());
 }
@@ -390,10 +406,11 @@ void test_button_discard_events_consumes_pending() {
 // ---------------------------------------------------------------------------
 static constexpr auto kMox = TCA8418Handler::MatrixKey::KEY_0x01;
 
-static bool radioSentFrame(const char *frame);              // defined below
-static bool radioSentFrameWithPrefix(const char *prefix);   // defined below
+static bool radioSentFrame(const char *frame);            // defined below
+static bool radioSentFrameWithPrefix(const char *prefix); // defined below
 
-static void resetMoxFixture() {
+static void resetMoxFixture()
+{
     auto &state = radioManager->getState();
     state.keepAlive.store(true);
     state.panelLock.store(false, std::memory_order_relaxed);
@@ -401,12 +418,14 @@ static void resetMoxFixture() {
     clearMessages();
 }
 
-static void moxTap(int64_t downMs) {
+static void moxTap(int64_t downMs)
+{
     keyTap(kMox, downMs);
 }
 
 // Hold MOX -> tune; display locks the panel mid-tune; release must still unkey.
-void test_mox_release_after_tune_sends_rx_when_panel_locked() {
+void test_mox_release_after_tune_sends_rx_when_panel_locked()
+{
     resetMoxFixture();
     buttonHandler->testApplyKey(kMox, false, 10000);
     buttonHandler->testPollHeldButtons(10600);
@@ -428,7 +447,8 @@ void test_mox_release_after_tune_sends_rx_when_panel_locked() {
     TEST_ASSERT_TRUE(radioSentFrame("RX;"));
 }
 
-void test_mox_release_after_tune_sends_rx_when_interface_off() {
+void test_mox_release_after_tune_sends_rx_when_interface_off()
+{
     resetMoxFixture();
     buttonHandler->testApplyKey(kMox, false, 20000);
     buttonHandler->testPollHeldButtons(20600);
@@ -437,11 +457,13 @@ void test_mox_release_after_tune_sends_rx_when_interface_off() {
     radioManager->getState().keepAlive.store(false);
     clearMessages();
     buttonHandler->testApplyKey(kMox, true, 20700);
-    TEST_ASSERT_TRUE_MESSAGE(radioSentFrame("RX;"), "release after panel-started tune must send RX; with interface off");
+    TEST_ASSERT_TRUE_MESSAGE(radioSentFrame("RX;"),
+                             "release after panel-started tune must send RX; with interface off");
     radioManager->getState().keepAlive.store(true);
 }
 
-void test_mox_locked_press_does_not_transmit() {
+void test_mox_locked_press_does_not_transmit()
+{
     resetMoxFixture();
     radioManager->getState().panelLock.store(true, std::memory_order_relaxed);
 
@@ -460,7 +482,8 @@ void test_mox_locked_press_does_not_transmit() {
 
 // A long press first seen at release (buttonTask busy the whole hold) must not
 // key a tune pulse after the key is already up.
-void test_mox_long_press_seen_only_at_release_does_not_tune() {
+void test_mox_long_press_seen_only_at_release_does_not_tune()
+{
     resetMoxFixture();
     buttonHandler->testApplyKey(kMox, false, 40000);
     buttonHandler->testApplyKey(kMox, true, 40800);
@@ -469,7 +492,8 @@ void test_mox_long_press_seen_only_at_release_does_not_tune() {
 }
 
 // The latch follows the live TX state (old code: private static isTx0On).
-void test_mox_short_press_follows_radio_tx_state() {
+void test_mox_short_press_follows_radio_tx_state()
+{
     resetMoxFixture();
     moxTap(50000);
     TEST_ASSERT_TRUE(radioSentFrame("TX0;"));
@@ -491,16 +515,17 @@ void test_mox_short_press_follows_radio_tx_state() {
 }
 
 // While locked, a short MOX press may end a panel-owned TX but not anyone else's.
-void test_mox_locked_short_press_only_ends_panel_tx() {
+void test_mox_locked_short_press_only_ends_panel_tx()
+{
     resetMoxFixture();
-    moxTap(60000);  // panel TX0
+    moxTap(60000); // panel TX0
     TEST_ASSERT_TRUE(radioManager->getState().isTx.load());
     radioManager->getState().panelLock.store(true, std::memory_order_relaxed);
     clearMessages();
     moxTap(61000);
     TEST_ASSERT_TRUE(radioSentFrame("RX;"));
 
-    radioManager->getRemoteCATHandler().parseMessage("TX0;");  // radio/CAT-owned TX
+    radioManager->getRemoteCATHandler().parseMessage("TX0;"); // radio/CAT-owned TX
     clearMessages();
     moxTap(62000);
     TEST_ASSERT_FALSE(radioSentFrame("RX;"));
@@ -522,7 +547,8 @@ void test_mox_locked_short_press_only_ends_panel_tx() {
 // Capture: reuses the shared mockRadioSerial->sentMessages buffer and the same
 // find-loop pattern used elsewhere in this file.
 // ---------------------------------------------------------------------------
-static bool radioSentFrame(const char *frame) {
+static bool radioSentFrame(const char *frame)
+{
     for (const auto &msg : mockRadioSerial->sentMessages) {
         if (msg == frame) {
             return true;
@@ -531,7 +557,8 @@ static bool radioSentFrame(const char *frame) {
     return false;
 }
 
-void test_dispatch_toggle_processor_inverts_state() {
+void test_dispatch_toggle_processor_inverts_state()
+{
     // Processor is an int (0/1); seed 0 -> expect PR1;, seed 1 -> expect PR0;.
     radioManager->getState().processor.store(0);
     clearMessages();
@@ -544,7 +571,8 @@ void test_dispatch_toggle_processor_inverts_state() {
     TEST_ASSERT_TRUE_MESSAGE(radioSentFrame("PR0;"), "Expected PR0; when processor seeded 1");
 }
 
-void test_dispatch_toggle_attenuator_inverts_state() {
+void test_dispatch_toggle_attenuator_inverts_state()
+{
     // RA format RA0<v>; -> seed false -> RA01;, seed true -> RA00;.
     radioManager->getState().attenuator.store(false);
     clearMessages();
@@ -557,7 +585,8 @@ void test_dispatch_toggle_attenuator_inverts_state() {
     TEST_ASSERT_TRUE_MESSAGE(radioSentFrame("RA00;"), "Expected RA00; when attenuator seeded true");
 }
 
-void test_dispatch_toggle_preamp_inverts_state() {
+void test_dispatch_toggle_preamp_inverts_state()
+{
     radioManager->getState().preAmplifier.store(false);
     clearMessages();
     radioManager->dispatchToggle(radioManager->getPanelCATHandler(), radio::ToggleTarget::Preamp);
@@ -569,7 +598,8 @@ void test_dispatch_toggle_preamp_inverts_state() {
     TEST_ASSERT_TRUE_MESSAGE(radioSentFrame("PA0;"), "Expected PA0; when preAmplifier seeded true");
 }
 
-void test_dispatch_toggle_rit_inverts_state() {
+void test_dispatch_toggle_rit_inverts_state()
+{
     radioManager->getState().ritOn.store(false);
     clearMessages();
     radioManager->dispatchToggle(radioManager->getPanelCATHandler(), radio::ToggleTarget::Rit);
@@ -581,7 +611,8 @@ void test_dispatch_toggle_rit_inverts_state() {
     TEST_ASSERT_TRUE_MESSAGE(radioSentFrame("RT0;"), "Expected RT0; when ritOn seeded true");
 }
 
-void test_dispatch_toggle_xit_inverts_state() {
+void test_dispatch_toggle_xit_inverts_state()
+{
     radioManager->getState().xitOn.store(false);
     clearMessages();
     radioManager->dispatchToggle(radioManager->getPanelCATHandler(), radio::ToggleTarget::Xit);
@@ -593,7 +624,8 @@ void test_dispatch_toggle_xit_inverts_state() {
     TEST_ASSERT_TRUE_MESSAGE(radioSentFrame("XT0;"), "Expected XT0; when xitOn seeded true");
 }
 
-void test_dispatch_toggle_vox_inverts_state() {
+void test_dispatch_toggle_vox_inverts_state()
+{
     radioManager->getState().voxEnabled.store(false);
     clearMessages();
     radioManager->dispatchToggle(radioManager->getPanelCATHandler(), radio::ToggleTarget::Vox);
@@ -605,7 +637,8 @@ void test_dispatch_toggle_vox_inverts_state() {
     TEST_ASSERT_TRUE_MESSAGE(radioSentFrame("VX0;"), "Expected VX0; when voxEnabled seeded true");
 }
 
-void test_dispatch_toggle_txatu_inverts_state() {
+void test_dispatch_toggle_txatu_inverts_state()
+{
     // AC0<v>0; -> seed false -> AC010;, seed true -> AC000;.
     radioManager->getState().txAtIn.store(false);
     clearMessages();
@@ -622,7 +655,8 @@ void test_dispatch_toggle_txatu_inverts_state() {
 // original value. Seed processor=0, push a PR1; SET through the SAME dispatch path
 // (updating cached state to 1), THEN toggle: it must invert the UPDATED 1 -> PR0;,
 // not the stale 0 -> PR1;. A read cached too early would emit PR1; and fail here.
-void test_dispatch_toggle_reads_live_state_not_stale() {
+void test_dispatch_toggle_reads_live_state_not_stale()
+{
     radioManager->getState().processor.store(0);
     // Update cached state to 1 via a normal absolute SET through the panel handler.
     radioManager->getPanelCATHandler().parseMessage("PR1;");
@@ -644,7 +678,8 @@ void test_dispatch_toggle_reads_live_state_not_stale() {
 // dispatchToggle tests above: seed the field via .store(...), clearMessages(),
 // dispatch through the shared panel handler, assert the advanced frame.
 // ---------------------------------------------------------------------------
-void test_dispatch_cycle_nr_advances() {
+void test_dispatch_cycle_nr_advances()
+{
     // NR<(v+1)%3>; -> 0 -> NR1;, 1 -> NR2;, 2 -> NR0;.
     radioManager->getState().noiseReductionMode.store(0);
     clearMessages();
@@ -662,7 +697,8 @@ void test_dispatch_cycle_nr_advances() {
     TEST_ASSERT_TRUE_MESSAGE(radioSentFrame("NR0;"), "Expected NR0; when noiseReductionMode seeded 2 (wraps to OFF)");
 }
 
-void test_dispatch_cycle_nb_advances() {
+void test_dispatch_cycle_nb_advances()
+{
     // NB<(v+1)%4>; -> 0 -> NB1;, 1 -> NB2;, 2 -> NB3;, 3 -> NB0;.
     radioManager->getState().noiseBlanker.store(0);
     clearMessages();
@@ -685,7 +721,8 @@ void test_dispatch_cycle_nb_advances() {
     TEST_ASSERT_TRUE_MESSAGE(radioSentFrame("NB0;"), "Expected NB0; when noiseBlanker seeded 3 (wraps to OFF)");
 }
 
-void test_dispatch_cycle_nb_active_skips_off() {
+void test_dispatch_cycle_nb_active_skips_off()
+{
     // NoiseBlankerActive: NB<(v%3)+1>; wraps NB1->NB2->NB3->NB1 without hitting OFF.
     radioManager->getState().noiseBlanker.store(3);
     clearMessages();
@@ -698,19 +735,22 @@ void test_dispatch_cycle_nb_active_skips_off() {
     TEST_ASSERT_TRUE_MESSAGE(radioSentFrame("NB1;"), "Expected NB1; when noiseBlanker seeded 0");
 }
 
-void test_dispatch_cycle_nb_clamps_invalid_state() {
+void test_dispatch_cycle_nb_clamps_invalid_state()
+{
     // Out-of-range cached value clamps to 0, then advances -> NB1;.
     radioManager->getState().noiseBlanker.store(99);
     clearMessages();
     radioManager->dispatchCycleLocked(radioManager->getPanelCATHandler(), radio::CycleTarget::NoiseBlanker);
-    TEST_ASSERT_TRUE_MESSAGE(radioSentFrame("NB1;"), "Expected NB1; when noiseBlanker seeded 99 (clamped to 0 then advanced)");
+    TEST_ASSERT_TRUE_MESSAGE(radioSentFrame("NB1;"),
+                             "Expected NB1; when noiseBlanker seeded 99 (clamped to 0 then advanced)");
 }
 
 // Regression (TOCTOU): the read must reflect state UPDATED after seeding, not the
 // original value. Seed noiseBlanker=0, push an NB2; SET through the SAME dispatch
 // path (updating cached state to 2), THEN cycle: it must advance the UPDATED 2 ->
 // NB3;, not the stale 0 -> NB1;.
-void test_dispatch_cycle_reads_live_state_not_stale() {
+void test_dispatch_cycle_reads_live_state_not_stale()
+{
     radioManager->getState().noiseBlanker.store(0);
     // Update cached state to 2 via a normal absolute SET through the panel handler.
     radioManager->getPanelCATHandler().parseMessage("NB2;");
@@ -735,10 +775,11 @@ void test_dispatch_cycle_reads_live_state_not_stale() {
 // The long press is produced by passing update() a time 600 ms after the press
 // instant, so the 500 ms threshold is met - no vTaskDelay needed.
 // ---------------------------------------------------------------------------
-static constexpr uint64_t kBand21MHzFreq = 21005000;  // 15m -> band index 6
-static constexpr int      kBand21MHzIndex = 6;
+static constexpr uint64_t kBand21MHzFreq = 21005000; // 15m -> band index 6
+static constexpr int kBand21MHzIndex = 6;
 
-static bool radioSentFrameWithPrefix(const char *prefix) {
+static bool radioSentFrameWithPrefix(const char *prefix)
+{
     const std::string p(prefix);
     for (const auto &msg : mockRadioSerial->sentMessages) {
         if (msg.rfind(p, 0) == 0) {
@@ -748,7 +789,8 @@ static bool radioSentFrameWithPrefix(const char *prefix) {
     return false;
 }
 
-static void seedBand21MHz() {
+static void seedBand21MHz()
+{
     radioManager->getState().keepAlive.store(true);
     radioManager->getState().panelLock.store(false, std::memory_order_relaxed);
     radioManager->getState().currentRxVfo.store(0);
@@ -757,17 +799,20 @@ static void seedBand21MHz() {
     clearMessages();
 }
 
-static void matrixLongPress(MatrixButton &button) {
-    button.updateState(false, 1000);  // key down
-    button.update(1600);              // still held 600 ms later -> long press due
+static void matrixLongPress(MatrixButton &button)
+{
+    button.updateState(false, 1000); // key down
+    button.update(1600);             // still held 600 ms later -> long press due
 }
 
-static void matrixShortPress(MatrixButton &button) {
-    button.updateState(false, 1000);  // key down
-    button.updateState(true, 1100);   // key up (short press completes on release)
+static void matrixShortPress(MatrixButton &button)
+{
+    button.updateState(false, 1000); // key down
+    button.updateState(true, 1100);  // key up (short press completes on release)
 }
 
-void test_band_up_long_press_cycles_slot_in_current_band() {
+void test_band_up_long_press_cycles_slot_in_current_band()
+{
     seedBand21MHz();
 
     MatrixButton bandUp(TCA8418Handler::MatrixKey::KEY_0x1B, 500);
@@ -780,7 +825,8 @@ void test_band_up_long_press_cycles_slot_in_current_band() {
                               "Long press BND+ must not change band (BU07; is the band-up frame)");
 }
 
-void test_band_down_long_press_cycles_slot_in_current_band() {
+void test_band_down_long_press_cycles_slot_in_current_band()
+{
     seedBand21MHz();
 
     MatrixButton bandDown(TCA8418Handler::MatrixKey::KEY_0x1C, 500);
@@ -793,7 +839,8 @@ void test_band_down_long_press_cycles_slot_in_current_band() {
                               "Long press BND- must not change band (BD05; is the band-down frame)");
 }
 
-void test_band_slot_cycle_sends_no_mode_command() {
+void test_band_slot_cycle_sends_no_mode_command()
+{
     seedBand21MHz();
 
     MatrixButton bandUp(TCA8418Handler::MatrixKey::KEY_0x1B, 500);
@@ -801,35 +848,32 @@ void test_band_slot_cycle_sends_no_mode_command() {
     buttonHandler->testHandleBandUpButton(bandUp);
 
     // Each stacking register slot carries its own mode; an MD would clobber it.
-    TEST_ASSERT_FALSE_MESSAGE(radioSentFrameWithPrefix("MD"),
-                              "Band slot cycle must not send any MD command");
+    TEST_ASSERT_FALSE_MESSAGE(radioSentFrameWithPrefix("MD"), "Band slot cycle must not send any MD command");
 }
 
-void test_band_slot_cycle_leaves_band_number_unchanged() {
+void test_band_slot_cycle_leaves_band_number_unchanged()
+{
     seedBand21MHz();
 
     MatrixButton bandUp(TCA8418Handler::MatrixKey::KEY_0x1B, 500);
     matrixLongPress(bandUp);
     buttonHandler->testHandleBandUpButton(bandUp);
 
-    TEST_ASSERT_EQUAL_INT_MESSAGE(kBand21MHzIndex,
-                                  radioManager->getState().bandNumber.load(std::memory_order_relaxed),
+    TEST_ASSERT_EQUAL_INT_MESSAGE(kBand21MHzIndex, radioManager->getState().bandNumber.load(std::memory_order_relaxed),
                                   "Band slot cycle must leave bandNumber untouched");
 }
 
-void test_band_up_short_press_still_changes_band() {
+void test_band_up_short_press_still_changes_band()
+{
     seedBand21MHz();
 
     MatrixButton bandUp(TCA8418Handler::MatrixKey::KEY_0x1B, 500);
     matrixShortPress(bandUp);
     buttonHandler->testHandleBandUpButton(bandUp);
 
-    TEST_ASSERT_TRUE_MESSAGE(radioSentFrame("BU07;"),
-                             "Short press BND+ on 21 MHz must still change band (BU07;)");
-    TEST_ASSERT_FALSE_MESSAGE(radioSentFrame("BU06;"),
-                              "Short press BND+ must not emit the slot-cycle frame BU06;");
-    TEST_ASSERT_TRUE_MESSAGE(radioSentFrame("MD;"),
-                             "Short press BND+ must query the selected radio memory's mode");
+    TEST_ASSERT_TRUE_MESSAGE(radioSentFrame("BU07;"), "Short press BND+ on 21 MHz must still change band (BU07;)");
+    TEST_ASSERT_FALSE_MESSAGE(radioSentFrame("BU06;"), "Short press BND+ must not emit the slot-cycle frame BU06;");
+    TEST_ASSERT_TRUE_MESSAGE(radioSentFrame("MD;"), "Short press BND+ must query the selected radio memory's mode");
     bool sentModeSetting = false;
     for (const auto &message : mockRadioSerial->sentMessages) {
         if (message.starts_with("MD") && message != "MD;") {
@@ -837,14 +881,14 @@ void test_band_up_short_press_still_changes_band() {
             break;
         }
     }
-    TEST_ASSERT_FALSE_MESSAGE(sentModeSetting,
-                              "Short press BND+ must not override the selected radio memory's mode");
+    TEST_ASSERT_FALSE_MESSAGE(sentModeSetting, "Short press BND+ must not override the selected radio memory's mode");
 }
 
 // ---------------------------------------------------------------------------
 // PanelCycling: pure band and mode stepping rules.
 // ---------------------------------------------------------------------------
-void test_panel_next_band_steps_and_wraps() {
+void test_panel_next_band_steps_and_wraps()
+{
     using panel::Step;
     TEST_ASSERT_EQUAL_INT(1, panel::nextBand(0, Step::Up));
     TEST_ASSERT_EQUAL_INT(9, panel::nextBand(8, Step::Up));
@@ -859,7 +903,8 @@ void test_panel_next_band_steps_and_wraps() {
     TEST_ASSERT_EQUAL_INT(9, panel::nextBand(42, Step::Down));
 }
 
-void test_panel_band_slots_and_names() {
+void test_panel_band_slots_and_names()
+{
     TEST_ASSERT_TRUE(panel::hasBandSlots(0));
     TEST_ASSERT_TRUE_MESSAGE(panel::hasBandSlots(10), "GENE has band stacking slots");
     TEST_ASSERT_FALSE(panel::hasBandSlots(-1));
@@ -872,7 +917,8 @@ void test_panel_band_slots_and_names() {
     TEST_ASSERT_EQUAL_STRING("Unknown", panel::modeName(10));
 }
 
-void test_panel_mode_cycle_follows_band_sideband() {
+void test_panel_mode_cycle_follows_band_sideband()
+{
     constexpr uint64_t k40m = 7100000;
     constexpr uint64_t k60m = 5357000;
     constexpr uint64_t k20m = 14200000;
@@ -886,16 +932,19 @@ void test_panel_mode_cycle_follows_band_sideband() {
                                   "USB is not in the 40 m cycle: start at LSB");
 }
 
-void test_panel_mode_cycle_normalizes_alternates() {
+void test_panel_mode_cycle_normalizes_alternates()
+{
     constexpr uint64_t k20m = 14200000;
-    TEST_ASSERT_EQUAL_INT_MESSAGE(panel::kModeAm, panel::nextCycleMode(panel::kModeCwR, k20m), "CW-R continues from CW");
+    TEST_ASSERT_EQUAL_INT_MESSAGE(panel::kModeAm, panel::nextCycleMode(panel::kModeCwR, k20m),
+                                  "CW-R continues from CW");
     TEST_ASSERT_EQUAL_INT_MESSAGE(panel::kModeUsb, panel::nextCycleMode(panel::kModeFskR, k20m),
                                   "FSK-R continues from FSK");
     TEST_ASSERT_EQUAL_INT_MESSAGE(panel::kModeFsk, panel::nextCycleMode(panel::kModeFm, k20m), "FM continues from AM");
     TEST_ASSERT_EQUAL_INT_MESSAGE(panel::kModeUsb, panel::nextCycleMode(-1, k20m), "unknown mode starts the cycle");
 }
 
-void test_panel_alternate_mode_pairs() {
+void test_panel_alternate_mode_pairs()
+{
     TEST_ASSERT_EQUAL_INT(panel::kModeUsb, panel::alternateMode(panel::kModeLsb, 0));
     TEST_ASSERT_EQUAL_INT(panel::kModeLsb, panel::alternateMode(panel::kModeUsb, 0));
     TEST_ASSERT_EQUAL_INT(panel::kModeCwR, panel::alternateMode(panel::kModeCw, 0));
@@ -912,7 +961,8 @@ void test_panel_alternate_mode_pairs() {
 // Key binding table: key codes for the same function behave the same, and the
 // held-key poll applies the same gate as the edge path.
 // ---------------------------------------------------------------------------
-static void resetPanelFixture() {
+static void resetPanelFixture()
+{
     auto &state = radioManager->getState();
     state.keepAlive.store(true);
     state.panelLock.store(false, std::memory_order_relaxed);
@@ -922,19 +972,22 @@ static void resetPanelFixture() {
 }
 
 // Key down at downMs; the poll 600 ms later sees the key still held (long press due).
-static void keyHoldUntilPoll(TCA8418Handler::MatrixKey key, int64_t downMs) {
+static void keyHoldUntilPoll(TCA8418Handler::MatrixKey key, int64_t downMs)
+{
     buttonHandler->testApplyKey(key, false, downMs);
     buttonHandler->testPollHeldButtons(downMs + 600);
 }
 
-static radio::UIControl activeUiControl() {
+static radio::UIControl activeUiControl()
+{
     const auto &uiState = radioManager->getState().uiState;
     return uiState.isActive() ? uiState.getActiveControl() : radio::UIControl::None;
 }
 
 // PROC 0x0E used to wait for the release while PROC 0x08 acted at 500 ms; the
 // popup keys (NTCH, NR, RIT, XIT, NB) also waited for the release.
-void test_long_press_popup_opens_while_key_held() {
+void test_long_press_popup_opens_while_key_held()
+{
     struct Case {
         TCA8418Handler::MatrixKey key;
         radio::UIControl popup;
@@ -951,7 +1004,7 @@ void test_long_press_popup_opens_while_key_held() {
     int64_t downMs = 70000;
     for (const auto &c : cases) {
         resetPanelFixture();
-        radioManager->getState().noiseReductionMode.store(1);  // NR1 popup, not NR2
+        radioManager->getState().noiseReductionMode.store(1); // NR1 popup, not NR2
         keyHoldUntilPoll(c.key, downMs);
         TEST_ASSERT_TRUE_MESSAGE(activeUiControl() == c.popup, "long press must open the popup while the key is held");
 
@@ -962,7 +1015,8 @@ void test_long_press_popup_opens_while_key_held() {
     resetPanelFixture();
 }
 
-void test_lock_key_toggles_while_held_and_unlocks_when_locked() {
+void test_lock_key_toggles_while_held_and_unlocks_when_locked()
+{
     constexpr auto kEnt = TCA8418Handler::MatrixKey::KEY_0x31;
     resetPanelFixture();
     auto &panelLock = radioManager->getState().panelLock;
@@ -977,7 +1031,8 @@ void test_lock_key_toggles_while_held_and_unlocks_when_locked() {
     TEST_ASSERT_FALSE_MESSAGE(panelLock.load(), "ENT is the unlock key and passes the lock");
 }
 
-void test_locked_panel_blocks_long_press_popup() {
+void test_locked_panel_blocks_long_press_popup()
+{
     constexpr auto kNotch = TCA8418Handler::MatrixKey::KEY_0x1A;
     resetPanelFixture();
     radioManager->getState().panelLock.store(true, std::memory_order_relaxed);
@@ -997,7 +1052,8 @@ void test_locked_panel_blocks_long_press_popup() {
 
 // The poll used to discard POWER's long press when the interface was off or the
 // panel locked, although the key path lets POWER through both.
-void test_power_long_press_passes_interface_off_and_lock() {
+void test_power_long_press_passes_interface_off_and_lock()
+{
     constexpr auto kPower = TCA8418Handler::MatrixKey::KEY_0x0C;
     resetPanelFixture();
     auto &state = radioManager->getState();
@@ -1016,7 +1072,8 @@ void test_power_long_press_passes_interface_off_and_lock() {
     resetPanelFixture();
 }
 
-void test_key_up_keys_act_once_on_key_up() {
+void test_key_up_keys_act_once_on_key_up()
+{
     constexpr auto kPreamp = TCA8418Handler::MatrixKey::KEY_0x04;
     resetPanelFixture();
     radioManager->getState().preAmplifier.store(false);
@@ -1034,7 +1091,8 @@ void test_key_up_keys_act_once_on_key_up() {
     }
 }
 
-void test_vox_long_press_sends_four_digit_delay() {
+void test_vox_long_press_sends_four_digit_delay()
+{
     constexpr auto kVox = TCA8418Handler::MatrixKey::KEY_0x02;
     resetPanelFixture();
     keyHoldUntilPoll(kVox, 88000);
@@ -1046,7 +1104,8 @@ void test_vox_long_press_sends_four_digit_delay() {
 // ---------------------------------------------------------------------------
 // R15: the MOX short press is decided under the dispatch lock (ToggleTarget::Transmit).
 // ---------------------------------------------------------------------------
-void test_transmit_toggle_frame_truth_table() {
+void test_transmit_toggle_frame_truth_table()
+{
     using radio::TogglePermission;
     using radio::transmitToggleFrame;
     // Transmitting: RX; with full permission, or when the caller's source owns the TX.
@@ -1060,7 +1119,8 @@ void test_transmit_toggle_frame_truth_table() {
 }
 
 // The toggle reads isTx and the TX owner at dispatch time, not a value read earlier.
-void test_dispatch_toggle_transmit_reads_live_tx_state() {
+void test_dispatch_toggle_transmit_reads_live_tx_state()
+{
     resetMoxFixture();
     auto &state = radioManager->getState();
     auto &panel = radioManager->getPanelCATHandler();
@@ -1073,9 +1133,9 @@ void test_dispatch_toggle_transmit_reads_live_tx_state() {
     state.isTx.store(true);
     state.txOwner.store(static_cast<int>(radio::CommandSource::UsbCdc0));
     clearMessages();
-    TEST_ASSERT_EQUAL(radio::DispatchOutcome::Unhandled,
-                      radioManager->dispatchToggle(panel, radio::ToggleTarget::Transmit,
-                                                   radio::TogglePermission::EndOwnOnly));
+    TEST_ASSERT_EQUAL(
+        radio::DispatchOutcome::Unhandled,
+        radioManager->dispatchToggle(panel, radio::ToggleTarget::Transmit, radio::TogglePermission::EndOwnOnly));
     TEST_ASSERT_FALSE(radioSentFrame("RX;"));
     TEST_ASSERT_FALSE(radioSentFrame("TX0;"));
     radioManager->dispatchToggle(panel, radio::ToggleTarget::Transmit);
@@ -1085,9 +1145,9 @@ void test_dispatch_toggle_transmit_reads_live_tx_state() {
     state.isTx.store(false);
     state.txOwner.store(-1);
     clearMessages();
-    TEST_ASSERT_EQUAL(radio::DispatchOutcome::Unhandled,
-                      radioManager->dispatchToggle(panel, radio::ToggleTarget::Transmit,
-                                                   radio::TogglePermission::EndOwnOnly));
+    TEST_ASSERT_EQUAL(
+        radio::DispatchOutcome::Unhandled,
+        radioManager->dispatchToggle(panel, radio::ToggleTarget::Transmit, radio::TogglePermission::EndOwnOnly));
     TEST_ASSERT_FALSE(radioSentFrameWithPrefix("TX"));
 
     radioManager->getLocalCATHandler().parseMessage("RX;");
@@ -1095,7 +1155,8 @@ void test_dispatch_toggle_transmit_reads_live_tx_state() {
 }
 
 // R9: the POWER short press toggles the backlight through the display sink.
-void test_power_short_press_backlight_honours_uide0() {
+void test_power_short_press_backlight_honours_uide0()
+{
     constexpr auto kPower = TCA8418Handler::MatrixKey::KEY_0x0C;
     resetPanelFixture();
     MockSerialHandler display;
@@ -1115,7 +1176,8 @@ void test_power_short_press_backlight_honours_uide0() {
     resetPanelFixture();
 }
 
-extern "C" void run_button_handler_tests(void) {
+extern "C" void run_button_handler_tests(void)
+{
     buttonHandlerSetUp();
     ESP_LOGI("ButtonHandlerTests", "RUNNING TESTS..");
 
@@ -1123,7 +1185,7 @@ extern "C" void run_button_handler_tests(void) {
     RUN_TEST(test_mode_button_data_mode_toggle);
     RUN_TEST(test_band_button_sequence);
     RUN_TEST(test_split_button_with_mode_specific_behavior);
-    
+
     // Button Class Method Tests
     RUN_TEST(test_button_short_press_from_timestamps);
     RUN_TEST(test_button_long_press_detected_while_held);

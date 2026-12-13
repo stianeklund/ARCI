@@ -10,27 +10,17 @@
 static const char *TAG = "TCA8418";
 
 TCA8418Handler::TCA8418Handler(gpio_num_t interruptPin, uint8_t numRows, uint8_t numCols)
-    : m_i2cBusHandle(nullptr)
-      , m_i2cDevHandle(nullptr)
-      , m_interruptPin(interruptPin)
-      , m_keySemaphore(nullptr)
-      , m_keyTaskHandle(nullptr)
-      , m_initialized(false)
-      , m_usePolling(false)
-      , m_muxHandler(nullptr)
-      , m_muxChannel(0xFF)
-      , m_lastHealthCheck(0)
-      , m_consecutiveFailures(0)
-      , m_numRows(numRows > 0 && numRows <= 8 ? numRows : 5)
-      , m_numCols(numCols > 0 && numCols <= 10 ? numCols : 10)
-      , m_lastKeyEventTime(0)
-      , m_lastIntTime(0)
-      , m_intPrevLow(false)
-      , m_consecutiveTimeouts(0) {
+    : m_i2cBusHandle(nullptr), m_i2cDevHandle(nullptr), m_interruptPin(interruptPin), m_keySemaphore(nullptr),
+      m_keyTaskHandle(nullptr), m_initialized(false), m_usePolling(false), m_muxHandler(nullptr), m_muxChannel(0xFF),
+      m_lastHealthCheck(0), m_consecutiveFailures(0), m_numRows(numRows > 0 && numRows <= 8 ? numRows : 5),
+      m_numCols(numCols > 0 && numCols <= 10 ? numCols : 10), m_lastKeyEventTime(0), m_lastIntTime(0),
+      m_intPrevLow(false), m_consecutiveTimeouts(0)
+{
     ESP_LOGD(TAG, "TCA8418Handler created with %dx%d matrix configuration", m_numRows, m_numCols);
 }
 
-TCA8418Handler::~TCA8418Handler() {
+TCA8418Handler::~TCA8418Handler()
+{
     if (m_keyTaskHandle != nullptr) {
         vTaskDelete(m_keyTaskHandle);
     }
@@ -42,7 +32,8 @@ TCA8418Handler::~TCA8418Handler() {
     }
 }
 
-bool TCA8418Handler::initialize(i2c_master_bus_handle_t i2cBusHandle) {
+bool TCA8418Handler::initialize(i2c_master_bus_handle_t i2cBusHandle)
+{
     m_i2cBusHandle = i2cBusHandle;
     ESP_LOGD(TAG, "Starting TCA8418 initialization");
 
@@ -180,13 +171,13 @@ bool TCA8418Handler::initialize(i2c_master_bus_handle_t i2cBusHandle) {
     }
 
     m_initialized = true;
-    ESP_LOGI(TAG, "TCA8418 initialized (GPIO%d, %dx%d, %s mode)",
-             m_interruptPin, m_numRows, m_numCols,
+    ESP_LOGI(TAG, "TCA8418 initialized (GPIO%d, %dx%d, %s mode)", m_interruptPin, m_numRows, m_numCols,
              m_usePolling ? "polling" : "interrupt");
     return true;
 }
 
-bool TCA8418Handler::testI2CCommunication() {
+bool TCA8418Handler::testI2CCommunication()
+{
     // Try to read the CFG register as a basic connectivity test
     uint8_t testValue;
     if (!readRegister(REG_CFG, testValue)) {
@@ -219,7 +210,8 @@ bool TCA8418Handler::testI2CCommunication() {
     return true;
 }
 
-void TCA8418Handler::scanI2CBus() const {
+void TCA8418Handler::scanI2CBus() const
+{
     ESP_LOGD(TAG, "Scanning I2C bus for diagnostic...");
 
     bool found = false;
@@ -227,8 +219,7 @@ void TCA8418Handler::scanI2CBus() const {
         esp_err_t ret = i2c_master_probe(m_i2cBusHandle, addr, 50);
 
         if (ret == ESP_OK) {
-            ESP_LOGI(TAG, "I2C device found at 0x%02X%s", addr,
-                     addr == TCA8418_I2C_ADDR ? " (TCA8418)" : "");
+            ESP_LOGI(TAG, "I2C device found at 0x%02X%s", addr, addr == TCA8418_I2C_ADDR ? " (TCA8418)" : "");
             found = true;
         }
     }
@@ -238,12 +229,14 @@ void TCA8418Handler::scanI2CBus() const {
     }
 }
 
-void TCA8418Handler::setMuxChannel(TCA9548Handler* muxHandler, uint8_t channel) {
+void TCA8418Handler::setMuxChannel(TCA9548Handler *muxHandler, uint8_t channel)
+{
     m_muxHandler = muxHandler;
     m_muxChannel = channel;
 }
 
-bool TCA8418Handler::configureKeypadEngine() {
+bool TCA8418Handler::configureKeypadEngine()
+{
     // Software reset sequence
     if (!writeRegister(REG_CFG, 0x00)) {
         ESP_LOGE(TAG, "Failed to reset CFG register");
@@ -290,17 +283,16 @@ bool TCA8418Handler::configureKeypadEngine() {
 
     // Verify configuration by reading back
     uint8_t kp_gpio1, kp_gpio2, kp_gpio3;
-    if (readRegister(REG_KP_GPIO1, kp_gpio1) &&
-        readRegister(REG_KP_GPIO2, kp_gpio2) &&
+    if (readRegister(REG_KP_GPIO1, kp_gpio1) && readRegister(REG_KP_GPIO2, kp_gpio2) &&
         readRegister(REG_KP_GPIO3, kp_gpio3)) {
-        ESP_LOGD(TAG, "GPIO config: KP_GPIO1=0x%02X, KP_GPIO2=0x%02X, KP_GPIO3=0x%02X",
-                 kp_gpio1, kp_gpio2, kp_gpio3);
+        ESP_LOGD(TAG, "GPIO config: KP_GPIO1=0x%02X, KP_GPIO2=0x%02X, KP_GPIO3=0x%02X", kp_gpio1, kp_gpio2, kp_gpio3);
     }
 
     return true;
 }
 
-void TCA8418Handler::clearPendingInterruptsOnTCA() {
+void TCA8418Handler::clearPendingInterruptsOnTCA()
+{
     // First, drain any pending events from the FIFO
     uint8_t keyLockEventCounter;
     if (readRegister(REG_KEY_LCK_EC, keyLockEventCounter)) {
@@ -324,8 +316,8 @@ void TCA8418Handler::clearPendingInterruptsOnTCA() {
                 row = ((keyCode - 1) % m_numRows) + 1;
                 col = ((keyCode - 1) / m_numRows) + 1;
             }
-            ESP_LOGV(TAG, "Event %d: 0x%02X = Key 0x%02X (R%d C%d) %s",
-                     i + 1, eventByte, keyCode, row, col, isPress ? "PRESS" : "RELEASE");
+            ESP_LOGV(TAG, "Event %d: 0x%02X = Key 0x%02X (R%d C%d) %s", i + 1, eventByte, keyCode, row, col,
+                     isPress ? "PRESS" : "RELEASE");
         }
     }
 
@@ -341,7 +333,8 @@ void TCA8418Handler::clearPendingInterruptsOnTCA() {
     writeRegister(REG_INT_STAT, 0xFF);
 }
 
-bool TCA8418Handler::writeRegister(uint8_t reg, uint8_t value) {
+bool TCA8418Handler::writeRegister(uint8_t reg, uint8_t value)
+{
     // CRITICAL: Hold the mux on this device's channel across the whole transaction.
     // Multiple TCA8418 instances share the same address (0x34) on different channels;
     // a preempting task (or another keypad's interrupt handler) must not be able to
@@ -368,7 +361,8 @@ bool TCA8418Handler::writeRegister(uint8_t reg, uint8_t value) {
     return true;
 }
 
-bool TCA8418Handler::readRegister(uint8_t reg, uint8_t &value) {
+bool TCA8418Handler::readRegister(uint8_t reg, uint8_t &value)
+{
     // CRITICAL: Hold the mux on this device's channel across the whole transaction.
     // Multiple TCA8418 instances share the same address (0x34) on different channels;
     // a preempting task must not be able to switch the mux between the channel-select
@@ -394,7 +388,8 @@ bool TCA8418Handler::readRegister(uint8_t reg, uint8_t &value) {
     return true;
 }
 
-void IRAM_ATTR TCA8418Handler::keyInterruptHandler(void *arg) {
+void IRAM_ATTR TCA8418Handler::keyInterruptHandler(void *arg)
+{
     auto *handler = static_cast<TCA8418Handler *>(arg);
 
     // For ANYEDGE interrupts, no need to disable - edge-triggered won't storm
@@ -405,7 +400,8 @@ void IRAM_ATTR TCA8418Handler::keyInterruptHandler(void *arg) {
     portYIELD_FROM_ISR(hpw);
 }
 
-void TCA8418Handler::keyTask(void *param) {
+void TCA8418Handler::keyTask(void *param)
+{
     TCA8418Handler *handler = static_cast<TCA8418Handler *>(param);
 
     handler->m_lastHealthCheck = static_cast<uint32_t>(esp_timer_get_time() / 1000);
@@ -428,7 +424,8 @@ void TCA8418Handler::keyTask(void *param) {
             // Starvation diagnostic (per instance: two keypads run this task).
             handler->m_consecutiveTimeouts++;
             if (handler->m_consecutiveTimeouts >= 3) {
-                ESP_LOGV(TAG, "TCA8418 task timeout %lu times - possible CPU starvation during macro execution", handler->m_consecutiveTimeouts);
+                ESP_LOGV(TAG, "TCA8418 task timeout %lu times - possible CPU starvation during macro execution",
+                         handler->m_consecutiveTimeouts);
                 handler->m_consecutiveTimeouts = 0;
             }
         }
@@ -445,7 +442,8 @@ void TCA8418Handler::keyTask(void *param) {
     }
 }
 
-void TCA8418Handler::runHealthCheck() {
+void TCA8418Handler::runHealthCheck()
+{
     if (checkDeviceHealth()) {
         return;
     }
@@ -457,7 +455,8 @@ void TCA8418Handler::runHealthCheck() {
     }
 }
 
-void TCA8418Handler::handleKeyEvents() {
+void TCA8418Handler::handleKeyEvents()
+{
     // Check for a stuck INT line BEFORE processing. Deliberately do NOT prime the
     // watchdog timestamp here: the stuck detector needs the INT-low age to
     // accumulate across calls, otherwise it always measures ~0 and never fires.
@@ -482,8 +481,8 @@ void TCA8418Handler::handleKeyEvents() {
     // Process all batched events
     if (batch.count > 0) {
         processBatchedEvents(batch);
-        ESP_LOGD(TAG, "Processed batch of %d events (overflow: %s, keylock: %s)",
-                 batch.count, batch.hasOverflow ? "YES" : "NO", batch.hasKeyLock ? "YES" : "NO");
+        ESP_LOGD(TAG, "Processed batch of %d events (overflow: %s, keylock: %s)", batch.count,
+                 batch.hasOverflow ? "YES" : "NO", batch.hasKeyLock ? "YES" : "NO");
         // Successful event processing means the INT line is being serviced: reset
         // the stuck-watchdog baseline so a busy key burst never looks "stuck".
         m_lastIntTime = esp_timer_get_time() / 1000;
@@ -506,15 +505,15 @@ void TCA8418Handler::handleKeyEvents() {
     }
 }
 
-void TCA8418Handler::processKeyEvent(uint8_t eventByte) {
+void TCA8418Handler::processKeyEvent(uint8_t eventByte)
+{
     // Improved rate limiting - allow rapid events through but log them
     uint32_t currentTime = esp_timer_get_time() / 1000; // Convert to milliseconds
-    
+
     // Reduce aggressive rate limiting from 10ms to 5ms and don't drop events
     static constexpr uint32_t IMPROVED_MIN_INTERVAL_MS = 5;
     if (currentTime - m_lastKeyEventTime < IMPROVED_MIN_INTERVAL_MS) {
-        ESP_LOGV(TAG, "Fast event: %lu ms since last (processing anyway)", 
-                 currentTime - m_lastKeyEventTime);
+        ESP_LOGV(TAG, "Fast event: %lu ms since last (processing anyway)", currentTime - m_lastKeyEventTime);
         // Continue processing instead of dropping the event
     }
     m_lastKeyEventTime = currentTime;
@@ -527,9 +526,9 @@ void TCA8418Handler::processKeyEvent(uint8_t eventByte) {
     uint8_t row, column;
     getRowColumn(key, row, column);
 
-    ESP_LOGV(TAG, "Key event: 0x%02X, Key: 0x%02X, Row: %d, Col: %d, Press: %s (CH%d)",
-             eventByte, static_cast<uint8_t>(key), row, column, isPress ? "true" : "false", m_muxChannel);
-    ESP_LOGV(TAG, "RAW event 0x%02X (CH%d)", eventByte & 0x7F, m_muxChannel);   // mask off the press/release bit
+    ESP_LOGV(TAG, "Key event: 0x%02X, Key: 0x%02X, Row: %d, Col: %d, Press: %s (CH%d)", eventByte,
+             static_cast<uint8_t>(key), row, column, isPress ? "true" : "false", m_muxChannel);
+    ESP_LOGV(TAG, "RAW event 0x%02X (CH%d)", eventByte & 0x7F, m_muxChannel); // mask off the press/release bit
 
     // Filter out truly invalid keys (TCA8418 supports up to 8x10 = 80 keys max)
     uint8_t keyCode = static_cast<uint8_t>(key);
@@ -547,13 +546,15 @@ void TCA8418Handler::processKeyEvent(uint8_t eventByte) {
     }
 }
 
-TCA8418Handler::MatrixKey TCA8418Handler::decodeKeyEvent(uint8_t eventByte) {
+TCA8418Handler::MatrixKey TCA8418Handler::decodeKeyEvent(uint8_t eventByte)
+{
     // TCA8418 uses linear key codes: (column * num_rows) + row + 1
     // The eventByte directly corresponds to our MatrixKey enum values
     return static_cast<MatrixKey>(eventByte);
 }
 
-void TCA8418Handler::getRowColumn(MatrixKey key, uint8_t& row, uint8_t& column) {
+void TCA8418Handler::getRowColumn(MatrixKey key, uint8_t &row, uint8_t &column)
+{
     uint8_t keyCode = static_cast<uint8_t>(key);
 
     // Calculate row and column from linear key code using instance configuration
@@ -564,22 +565,23 @@ void TCA8418Handler::getRowColumn(MatrixKey key, uint8_t& row, uint8_t& column) 
         row = ((keyCode - 1) % m_numRows) + 1;
         column = ((keyCode - 1) / m_numRows) + 1;
 
-        ESP_LOGD(TAG, "Key 0x%02X decoded: R%d C%d (matrix %dx%d)",
-                 keyCode, row, column, m_numRows, m_numCols);
+        ESP_LOGD(TAG, "Key 0x%02X decoded: R%d C%d (matrix %dx%d)", keyCode, row, column, m_numRows, m_numCols);
     } else {
         row = 0xFF;
         column = 0xFF;
-        ESP_LOGW(TAG, "Invalid key code: 0x%02X (max: 0x%02X for %dx%d matrix)",
-                 keyCode, maxKeys, m_numRows, m_numCols);
+        ESP_LOGW(TAG, "Invalid key code: 0x%02X (max: 0x%02X for %dx%d matrix)", keyCode, maxKeys, m_numRows,
+                 m_numCols);
     }
 }
 
-void TCA8418Handler::setKeyCallback(MatrixKey key, KeyCallback callback) {
+void TCA8418Handler::setKeyCallback(MatrixKey key, KeyCallback callback)
+{
     m_keyCallbacks[key] = callback;
 }
 
 
-bool TCA8418Handler::resetDevice() {
+bool TCA8418Handler::resetDevice()
+{
     ESP_LOGI(TAG, "Performing device reset");
 
     // Reset all configuration to defaults
@@ -619,7 +621,8 @@ bool TCA8418Handler::resetDevice() {
     return true;
 }
 
-bool TCA8418Handler::checkDeviceHealth() {
+bool TCA8418Handler::checkDeviceHealth()
+{
     // Simple health check - try to read CFG register
     uint8_t cfgValue;
     if (!readRegister(REG_CFG, cfgValue)) {
@@ -632,7 +635,8 @@ bool TCA8418Handler::checkDeviceHealth() {
     // CRITICAL FIX: Include CFG_K_LCK_IEN in expected configuration
     uint8_t expectedCfg = CFG_AI | CFG_KE_IEN | CFG_OVR_FLOW_IEN | CFG_K_LCK_IEN;
     if (!m_usePolling && cfgValue != expectedCfg) {
-        ESP_LOGW(TAG, "CFG register mismatch - expected: 0x%02X (active-low INT), actual: 0x%02X", expectedCfg, cfgValue);
+        ESP_LOGW(TAG, "CFG register mismatch - expected: 0x%02X (active-low INT), actual: 0x%02X", expectedCfg,
+                 cfgValue);
         m_consecutiveFailures++;
         return false;
     }
@@ -641,28 +645,29 @@ bool TCA8418Handler::checkDeviceHealth() {
     return true;
 }
 
-bool TCA8418Handler::recoverFromStuckState() {
+bool TCA8418Handler::recoverFromStuckState()
+{
     ESP_LOGW(TAG, "Attempting recovery from stuck device state");
-    
+
     uint8_t intStat, keyLockEventCounter;
     bool recoverySuccessful = false;
-    
+
     // Step 1: Read current interrupt status
     if (readRegister(REG_INT_STAT, intStat)) {
         ESP_LOGI(TAG, "INT_STAT during recovery: 0x%02X", intStat);
-        
+
         // Check for specific stuck conditions
         if (intStat & INT_STAT_K_LCK_INT) {
             ESP_LOGW(TAG, "Key lock interrupt detected - clearing");
             recoverySuccessful |= handleKeyLockRecovery();
         }
-        
+
         if (intStat & INT_STAT_OVR_FLOW_INT) {
             ESP_LOGW(TAG, "Overflow interrupt detected - clearing");
             recoverySuccessful |= handleOverflowRecovery();
         }
     }
-    
+
     // Step 2: Check and clear event counter/FIFO
     if (readRegister(REG_KEY_LCK_EC, keyLockEventCounter)) {
         uint8_t eventsInFifo = keyLockEventCounter & 0x0F;
@@ -673,10 +678,10 @@ bool TCA8418Handler::recoverFromStuckState() {
             recoverySuccessful = true;
         }
     }
-    
+
     // Step 3: Force clear all interrupt status bits
     writeRegister(REG_INT_STAT, 0xFF);
-    
+
     // Step 4: Verify and restore CFG register if corrupted
     uint8_t cfgValue;
     uint8_t expectedCfg = CFG_AI | CFG_KE_IEN | CFG_OVR_FLOW_IEN | CFG_K_LCK_IEN;
@@ -685,7 +690,7 @@ bool TCA8418Handler::recoverFromStuckState() {
         writeRegister(REG_CFG, expectedCfg);
         recoverySuccessful = true;
     }
-    
+
     // Step 5: Reset consecutive failures if recovery actions were taken
     if (recoverySuccessful) {
         m_consecutiveFailures = 0;
@@ -693,52 +698,53 @@ bool TCA8418Handler::recoverFromStuckState() {
     } else {
         ESP_LOGW(TAG, "No specific recovery actions were needed");
     }
-    
+
     return recoverySuccessful;
 }
 
-TCA8418Handler::EventBatch TCA8418Handler::drainEventsToEmpty() {
+TCA8418Handler::EventBatch TCA8418Handler::drainEventsToEmpty()
+{
     EventBatch batch = {};
     uint8_t intStat;
-    
+
     // Read interrupt status first
     if (!readRegister(REG_INT_STAT, intStat)) {
         ESP_LOGE(TAG, "Failed to read interrupt status in drain");
         return batch;
     }
-    
+
     // Check for critical conditions
     batch.hasOverflow = (intStat & INT_STAT_OVR_FLOW_INT) != 0;
     batch.hasKeyLock = (intStat & INT_STAT_K_LCK_INT) != 0;
-    
+
     if (batch.hasOverflow) {
         ESP_LOGW(TAG, "FIFO overflow detected (INT_STAT: 0x%02X) - draining to recover", intStat);
     }
-    
+
     if (batch.hasKeyLock) {
         ESP_LOGW(TAG, "Key lock detected (INT_STAT: 0x%02X) - clearing lock state", intStat);
     }
-    
+
     // Drain FIFO completely in one pass
     bool fifoEmpty = false;
     uint32_t loopCount = 0;
     const uint32_t MAX_DRAIN_LOOPS = 20; // Safety net to prevent infinite loop
-    
+
     while (!fifoEmpty && loopCount < MAX_DRAIN_LOOPS) {
         uint8_t keyLockEventCounter;
         if (!readRegister(REG_KEY_LCK_EC, keyLockEventCounter)) {
             ESP_LOGE(TAG, "Failed to read event counter during drain");
             break;
         }
-        
+
         uint8_t eventsInFifo = keyLockEventCounter & 0x0F;
-        
+
         if (eventsInFifo == 0) {
             fifoEmpty = true;
             batch.drained = true;
             break;
         }
-        
+
         // Read all available events in this iteration
         for (uint8_t i = 0; i < eventsInFifo && batch.count < MAX_EVENT_BATCH_SIZE; i++) {
             uint8_t eventByte;
@@ -746,69 +752,72 @@ TCA8418Handler::EventBatch TCA8418Handler::drainEventsToEmpty() {
                 ESP_LOGE(TAG, "Failed to read event %d during drain", i + 1);
                 break;
             }
-            
+
             batch.events[batch.count] = eventByte;
             batch.count++;
-            
+
             ESP_LOGV(TAG, "Drained event %d: 0x%02X", batch.count, eventByte);
         }
-        
+
         loopCount++;
     }
-    
+
     if (loopCount >= MAX_DRAIN_LOOPS) {
         ESP_LOGW(TAG, "Drain loop safety limit reached - FIFO may not be empty");
     }
-    
+
     // Log performance metrics for rapid button scenarios
     if (batch.count > 1) {
-        ESP_LOGD(TAG, "Drained batch of %d events in %lu loops (rapid presses)",
-                 batch.count, loopCount);
+        ESP_LOGD(TAG, "Drained batch of %d events in %lu loops (rapid presses)", batch.count, loopCount);
     }
-    
+
     return batch;
 }
 
-void TCA8418Handler::processBatchedEvents(const EventBatch& batch) {
+void TCA8418Handler::processBatchedEvents(const EventBatch &batch)
+{
     for (uint8_t i = 0; i < batch.count; i++) {
         processKeyEvent(batch.events[i]);
     }
 }
 
-bool TCA8418Handler::handleOverflowRecovery() {
+bool TCA8418Handler::handleOverflowRecovery()
+{
     ESP_LOGW(TAG, "Recovering from FIFO overflow");
-    
+
     // Per datasheet: overflow condition is cleared by reading INT_STAT
     // FIFO should already be drained by drainEventsToEmpty()
-    
+
     // Reset consecutive failures since we're recovering
     m_consecutiveFailures = 0;
-    
+
     ESP_LOGI(TAG, "Overflow recovery completed");
     return true;
 }
 
-bool TCA8418Handler::handleKeyLockRecovery() {
+bool TCA8418Handler::handleKeyLockRecovery()
+{
     ESP_LOGW(TAG, "Recovering from key lock condition");
-    
+
     // Read current key lock event counter
     uint8_t keyLockEventCounter;
     if (!readRegister(REG_KEY_LCK_EC, keyLockEventCounter)) {
         ESP_LOGE(TAG, "Failed to read key lock counter during recovery");
         return false;
     }
-    
+
     // Clear key lock by writing 0 to event counter (per TCA8418 datasheet)
     if (!writeRegister(REG_KEY_LCK_EC, 0x00)) {
         ESP_LOGE(TAG, "Failed to clear key lock counter");
         return false;
     }
-    
+
     ESP_LOGI(TAG, "Key lock recovery completed (was: 0x%02X)", keyLockEventCounter);
     return true;
 }
 
-bool TCA8418Handler::checkStuckInterruptPin() {
+bool TCA8418Handler::checkStuckInterruptPin()
+{
     if (m_usePolling) {
         return false; // Not applicable in polling mode
     }
@@ -860,7 +869,6 @@ bool TCA8418Handler::checkStuckInterruptPin() {
         return false;
     }
 
-    ESP_LOGW(TAG, "INT pin stuck low for %lu ms after drain-and-clear (%d events processed)", lowForMs,
-             batch.count);
+    ESP_LOGW(TAG, "INT pin stuck low for %lu ms after drain-and-clear (%d events processed)", lowForMs, batch.count);
     return true;
 }

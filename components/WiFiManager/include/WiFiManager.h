@@ -20,12 +20,7 @@ namespace wifi {
 /**
  * @brief WiFi connection status
  */
-enum class WiFiStatus {
-    DISCONNECTED,
-    CONNECTING,
-    CONNECTED,
-    FAILED
-};
+enum class WiFiStatus { DISCONNECTED, CONNECTING, CONNECTED, FAILED };
 
 /**
  * @brief WiFi Manager for ESP32 Station Mode
@@ -35,53 +30,53 @@ enum class WiFiStatus {
  */
 class WiFiManager {
 public:
-    static const char* TAG;
-    
+    static const char *TAG;
+
     WiFiManager();
     ~WiFiManager();
-    
+
     // Non-copyable, non-movable
-    WiFiManager(const WiFiManager&) = delete;
-    WiFiManager& operator=(const WiFiManager&) = delete;
-    WiFiManager(WiFiManager&&) = delete;
-    WiFiManager& operator=(WiFiManager&&) = delete;
-    
+    WiFiManager(const WiFiManager &) = delete;
+    WiFiManager &operator=(const WiFiManager &) = delete;
+    WiFiManager(WiFiManager &&) = delete;
+    WiFiManager &operator=(WiFiManager &&) = delete;
+
     /**
      * @brief Initialize WiFi subsystem
      * @return true if initialization successful
      */
     bool initialize();
-    
+
     /**
      * @brief Start WiFi connection
      * Uses SSID/password from KConfig
      * @return true if connection initiated successfully
      */
     bool connect();
-    
+
     /**
      * @brief Disconnect from WiFi
      */
     void disconnect();
-    
+
     /**
      * @brief Get current WiFi status
      * @return Current connection status
      */
     WiFiStatus getStatus() const;
-    
+
     /**
      * @brief Check if WiFi is connected
      * @return true if connected and has IP address
      */
     bool isConnected() const;
-    
+
     /**
      * @brief Get IP address as string
      * @return IP address string, or empty if not connected
      */
     std::string getIpAddress() const;
-    
+
     /**
      * @brief Wait for WiFi connection with timeout
      * @param timeoutMs Timeout in milliseconds
@@ -100,12 +95,12 @@ public:
 private:
     static constexpr int WIFI_CONNECTED_BIT = BIT0;
     static constexpr int WIFI_FAIL_BIT = BIT1;
-    
+
     EventGroupHandle_t wifiEventGroup_;
-    esp_netif_t* netifSta_;
+    esp_netif_t *netifSta_;
     std::atomic<WiFiStatus> status_;
     bool initialized_;
-    bool driverInitialized_ = false;  // esp_wifi_init() succeeded; cleanup() must deinit
+    bool driverInitialized_ = false; // esp_wifi_init() succeeded; cleanup() must deinit
     bool sntpInitialized_ = false;
     int retryCount_;
 
@@ -119,15 +114,13 @@ private:
     uint32_t reconnectBackoffMs_ = RECONNECT_BACKOFF_MIN_MS;
 
     void scheduleReconnect();
-    static void reconnectTimerCallback(void* arg);
+    static void reconnectTimerCallback(void *arg);
 #endif
 
-    static void wifiEventHandler(void* arg, esp_event_base_t eventBase,
-                                int32_t eventId, void* eventData);
-    static void ipEventHandler(void* arg, esp_event_base_t eventBase,
-                              int32_t eventId, void* eventData);
+    static void wifiEventHandler(void *arg, esp_event_base_t eventBase, int32_t eventId, void *eventData);
+    static void ipEventHandler(void *arg, esp_event_base_t eventBase, int32_t eventId, void *eventData);
 
-    void handleWifiEvent(esp_event_base_t eventBase, int32_t eventId, void* eventData);
+    void handleWifiEvent(esp_event_base_t eventBase, int32_t eventId, void *eventData);
     void cleanup();
 };
 

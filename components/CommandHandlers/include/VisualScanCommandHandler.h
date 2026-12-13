@@ -21,47 +21,33 @@ public:
     VisualScanCommandHandler();
 
     // ICommandHandler interface
-    bool handleCommand(const RadioCommand &command,
-                       ISerialChannel &radioSerial,
-                       ISerialChannel &usbSerial,
+    bool handleCommand(const RadioCommand &command, ISerialChannel &radioSerial, ISerialChannel &usbSerial,
                        RadioManager &radioManager) override;
 
 private:
-    static constexpr const char* TAG = "VisualScanCommandHandler";
-    
-    bool handleVS(const RadioCommand& command,
-                  ISerialChannel& radioSerial,
-                  ISerialChannel& usbSerial,
-                  RadioManager& radioManager);
-    
-    bool handleVS0(const RadioCommand& command,
-                   ISerialChannel& radioSerial,
-                   ISerialChannel& usbSerial,
-                   RadioManager& radioManager);
-    
-    bool handleVS1(const RadioCommand& command,
-                   ISerialChannel& radioSerial,
-                   ISerialChannel& usbSerial,
-                   RadioManager& radioManager);
-    
-    bool handleVS2(const RadioCommand& command,
-                   ISerialChannel& radioSerial,
-                   ISerialChannel& usbSerial,
-                   RadioManager& radioManager);
-    
-    bool handleVS3(const RadioCommand& command,
-                   ISerialChannel& radioSerial,
-                   ISerialChannel& usbSerial,
-                   RadioManager& radioManager);
-    
-    bool handleVS4(const RadioCommand& command,
-                   ISerialChannel& radioSerial,
-                   ISerialChannel& usbSerial,
-                   RadioManager& radioManager);
-    
+    static constexpr const char *TAG = "VisualScanCommandHandler";
+
+    bool handleVS(const RadioCommand &command, ISerialChannel &radioSerial, ISerialChannel &usbSerial,
+                  RadioManager &radioManager);
+
+    bool handleVS0(const RadioCommand &command, ISerialChannel &radioSerial, ISerialChannel &usbSerial,
+                   RadioManager &radioManager);
+
+    bool handleVS1(const RadioCommand &command, ISerialChannel &radioSerial, ISerialChannel &usbSerial,
+                   RadioManager &radioManager);
+
+    bool handleVS2(const RadioCommand &command, ISerialChannel &radioSerial, ISerialChannel &usbSerial,
+                   RadioManager &radioManager);
+
+    bool handleVS3(const RadioCommand &command, ISerialChannel &radioSerial, ISerialChannel &usbSerial,
+                   RadioManager &radioManager);
+
+    bool handleVS4(const RadioCommand &command, ISerialChannel &radioSerial, ISerialChannel &usbSerial,
+                   RadioManager &radioManager);
+
     // Helper functions
-    int parseVS0Status(const RadioCommand& command) const;
-    
+    int parseVS0Status(const RadioCommand &command) const;
+
     // Constants for VS0 (Visual Scan status)
     static constexpr int VS0_OFF = 0;
     static constexpr int VS0_ON = 1;

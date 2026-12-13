@@ -34,7 +34,7 @@ public:
 
     // UART-specific methods (not part of ISerialChannel interface).
     // Both run only on the UART event task (or a test standing in for it).
-    void processReceivedData(const uint8_t* data, size_t len);
+    void processReceivedData(const uint8_t *data, size_t len);
     // Called after the driver dropped RX bytes (hw FIFO overflow / ring buffer
     // full): drops the partial frame and discards input through the next ';'.
     void markRxLoss();
@@ -54,17 +54,17 @@ private:
     // Sink for complete frames: locates the command start, queues it, wakes the consumer.
     void queueFrame(std::string_view frame);
 
-    static constexpr size_t QUEUE_CAPACITY = 64;  // Increased to handle high traffic in AI2/AI4 modes
+    static constexpr size_t QUEUE_CAPACITY = 64; // Increased to handle high traffic in AI2/AI4 modes
     struct MsgSlot {
         char data[MAX_MESSAGE_LENGTH]{};
         size_t len{0};
-        int64_t timestamp{0};  // Time when message was queued (microseconds)
+        int64_t timestamp{0}; // Time when message was queued (microseconds)
     };
     MsgSlot m_queue[QUEUE_CAPACITY]{};
     size_t m_head{0};
     size_t m_tail{0};
     size_t m_count{0};
-    mutable portMUX_TYPE m_queueSpinlock;  // Protects m_head, m_tail, m_count, m_queue access
+    mutable portMUX_TYPE m_queueSpinlock; // Protects m_head, m_tail, m_count, m_queue access
 
     // Scratch buffer holding the most recently dequeued frame. getMessageView()
     // copies the ring slot into this buffer under m_queueSpinlock before advancing
@@ -77,12 +77,12 @@ private:
     static constexpr char END_MARKER = ';';
     static constexpr size_t RX_BUF_SIZE = 1024;
     static constexpr size_t TX_BUF_SIZE = 1024;
-    static constexpr int64_t QUEUE_TIMEOUT_US = 1500000;  // 1.5 second timeout for queue entries
+    static constexpr int64_t QUEUE_TIMEOUT_US = 1500000; // 1.5 second timeout for queue entries
 
-    static void uartEventTask(void* pvParameters);
-    void clearExpiredMessages();  // Remove messages older than QUEUE_TIMEOUT_US
+    static void uartEventTask(void *pvParameters);
+    void clearExpiredMessages(); // Remove messages older than QUEUE_TIMEOUT_US
 
-    void recordSendFailure(esp_err_t error, const char* reason, size_t attemptedLen, esp_log_level_t level);
+    void recordSendFailure(esp_err_t error, const char *reason, size_t attemptedLen, esp_log_level_t level);
 
     // Copies the last-sent-frame snapshot under m_txMutex into the caller's buffer
     // (must be at least MAX_MESSAGE_LENGTH + 1 bytes, always NUL-terminated).
@@ -109,12 +109,12 @@ private:
     std::atomic<uint64_t> lastSentTimestampUs_{0};
 
     // --- Queue health diagnostics (atomic, zero overhead in hot path) ---
-    std::atomic<uint32_t> queueHighWatermark_{0};  // Max queue depth seen
-    std::atomic<uint32_t> totalExpired_{0};         // Messages dropped due to age
-    std::atomic<uint32_t> totalOverflowDrops_{0};   // Messages dropped due to full queue
-    std::atomic<uint64_t> maxDequeueAgeUs_{0};      // Worst-case message age at dequeue
-    std::atomic<uint64_t> totalDequeueAgeUs_{0};    // Sum of all dequeue ages (for average)
-    std::atomic<uint32_t> totalDequeued_{0};         // Count of dequeued messages
+    std::atomic<uint32_t> queueHighWatermark_{0}; // Max queue depth seen
+    std::atomic<uint32_t> totalExpired_{0};       // Messages dropped due to age
+    std::atomic<uint32_t> totalOverflowDrops_{0}; // Messages dropped due to full queue
+    std::atomic<uint64_t> maxDequeueAgeUs_{0};    // Worst-case message age at dequeue
+    std::atomic<uint64_t> totalDequeueAgeUs_{0};  // Sum of all dequeue ages (for average)
+    std::atomic<uint32_t> totalDequeued_{0};      // Count of dequeued messages
 
 public:
     /// Snapshot of queue health counters (call periodically, e.g., every 10s)
@@ -122,15 +122,16 @@ public:
         uint32_t highWatermark;
         uint32_t expired;
         uint32_t overflowDrops;
-        size_t   currentDepth;
-        uint64_t maxAgeUs;       // Worst-case message age at dequeue (µs)
-        uint64_t avgAgeUs;       // Average message age at dequeue (µs)
-        uint32_t dequeued;       // Total messages dequeued in period
+        size_t currentDepth;
+        uint64_t maxAgeUs; // Worst-case message age at dequeue (µs)
+        uint64_t avgAgeUs; // Average message age at dequeue (µs)
+        uint32_t dequeued; // Total messages dequeued in period
     };
     QueueStats resetQueueStats();
 
     /// Current queue depth (lock-free read of atomic)
-    size_t getQueueDepth() const {
+    size_t getQueueDepth() const
+    {
         portENTER_CRITICAL(&m_queueSpinlock);
         const size_t d = m_count;
         portEXIT_CRITICAL(&m_queueSpinlock);
@@ -139,7 +140,8 @@ public:
 
     /// Message age (µs) of the head slot, or 0 if empty.
     /// Useful for checking how stale the oldest pending message is.
-    int64_t peekHeadAgeUs() const {
+    int64_t peekHeadAgeUs() const
+    {
         portENTER_CRITICAL(&m_queueSpinlock);
         if (m_count == 0) {
             portEXIT_CRITICAL(&m_queueSpinlock);

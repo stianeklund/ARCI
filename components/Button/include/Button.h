@@ -23,16 +23,16 @@ public:
     // No debouncing here: TCA8418 matrix keys are debounced in hardware.
     explicit Button(uint32_t longPressTime = 1000);
 
-    void update(int64_t nowMs);          // Declares a long press for a key still held at nowMs
-    void handlePress(int64_t pressMs);   // Key went down at pressMs
+    void update(int64_t nowMs);            // Declares a long press for a key still held at nowMs
+    void handlePress(int64_t pressMs);     // Key went down at pressMs
     void handleRelease(int64_t releaseMs); // Key went up at releaseMs
 
     [[nodiscard]] bool isPressed() const;
 
-    bool wasLongPressed();     // Once, when the hold first reaches the long-press time
-    bool wasShortPressed();    // Once, on release of a short press
-    bool wasShortReleased();   // Same event as wasShortPressed()
-    bool wasLongReleased();    // Once, on release of a long press
+    bool wasLongPressed();   // Once, when the hold first reaches the long-press time
+    bool wasShortPressed();  // Once, on release of a short press
+    bool wasShortReleased(); // Same event as wasShortPressed()
+    bool wasLongReleased();  // Once, on release of a long press
 
     // Consume every pending one-shot event without acting on it (used when input
     // is gated, so a suppressed press cannot fire later).
@@ -41,9 +41,9 @@ public:
 private:
     const uint32_t m_longPressTime;
 
-    bool m_state;               // Key currently held
-    int64_t m_pressedTime;      // Timestamp (ms) of the current/last press edge
-    bool m_longPressed;         // Current/last press reached the long-press time
-    bool m_longPressReported;   // wasLongPressed() already reported this press
-    bool m_releasePending;      // Release not yet consumed by a was*Released()/wasShortPressed()
+    bool m_state;             // Key currently held
+    int64_t m_pressedTime;    // Timestamp (ms) of the current/last press edge
+    bool m_longPressed;       // Current/last press reached the long-press time
+    bool m_longPressReported; // wasLongPressed() already reported this press
+    bool m_releasePending;    // Release not yet consumed by a was*Released()/wasShortPressed()
 };

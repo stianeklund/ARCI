@@ -57,7 +57,7 @@ public:
      * @param pins Output: 16-bit pin state (bit 0 = P0, bit 15 = P15)
      * @return ESP_OK on success
      */
-    esp_err_t readAllPins(uint16_t& pins);
+    esp_err_t readAllPins(uint16_t &pins);
 
     /**
      * @brief Register callback for pin changes (interrupt-driven)
@@ -76,7 +76,7 @@ public:
      * @param muxHandler Pointer to TCA9548 handler
      * @param channel Channel number (0-7)
      */
-    void setMuxChannel(TCA9548Handler* muxHandler, uint8_t channel);
+    void setMuxChannel(TCA9548Handler *muxHandler, uint8_t channel);
 
 private:
     static constexpr uint16_t MAX_PINS = 16;
@@ -90,9 +90,9 @@ private:
     bool m_useInterrupt;
 
     // Pin state tracking
-    uint16_t m_outputMask;      // 1 = output (drive), 0 = input (high-Z)
-    uint16_t m_outputState;     // Output pin states (no output pins are driven today: all high)
-    uint16_t m_lastPinState;    // Last read input state
+    uint16_t m_outputMask;   // 1 = output (drive), 0 = input (high-Z)
+    uint16_t m_outputState;  // Output pin states (no output pins are driven today: all high)
+    uint16_t m_lastPinState; // Last read input state
 
     // Interrupt handling
     TaskHandle_t m_taskHandle;
@@ -106,13 +106,13 @@ private:
     std::atomic<bool> m_callbackReady{false};
 
     // I2C multiplexer support
-    TCA9548Handler* m_muxHandler;
+    TCA9548Handler *m_muxHandler;
     uint8_t m_muxChannel;
 
     esp_err_t writePort(uint16_t value);
-    esp_err_t readPort(uint16_t& value);
+    esp_err_t readPort(uint16_t &value);
     void processChanges(uint16_t newState, uint16_t oldState);
 
-    static void IRAM_ATTR interruptHandler(void* arg);
-    static void interruptTask(void* param);
+    static void IRAM_ATTR interruptHandler(void *arg);
+    static void interruptTask(void *param);
 };

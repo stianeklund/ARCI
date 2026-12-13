@@ -30,13 +30,12 @@ public:
      * @param supportedCommands List of command prefixes this handler supports (e.g., {"FA", "FB"})
      * @param description Human-readable description of what this handler does
      */
-    BaseCommandHandler(std::initializer_list<std::string_view> supportedCommands, 
-                      std::string_view description);
+    BaseCommandHandler(std::initializer_list<std::string_view> supportedCommands, std::string_view description);
 
     virtual ~BaseCommandHandler() = default;
 
     // ICommandHandler interface
-    bool canHandle(const RadioCommand& command) const override;
+    bool canHandle(const RadioCommand &command) const override;
     std::string_view getDescription() const override { return description_; }
     std::vector<std::string_view> getPrefixes() const override;
 
@@ -47,10 +46,8 @@ protected:
      * @param command The command to check
      * @return true if should be sent to radio
      */
-    static bool shouldSendToRadio(const RadioCommand& command) {
-        return command.shouldSendToRadio();
-    }
-    
+    static bool shouldSendToRadio(const RadioCommand &command) { return command.shouldSendToRadio(); }
+
 
     /**
      * @brief Send a command string to the radio
@@ -61,7 +58,7 @@ protected:
      *         radio TX queue was full). Existing callers use this in void
      *         context and are unaffected.
      */
-    static esp_err_t sendToRadio(ISerialChannel& radioSerial, std::string_view commandStr);
+    static esp_err_t sendToRadio(ISerialChannel &radioSerial, std::string_view commandStr);
 
     /**
      * @brief Validate a Set against the CAT spec and send the frame rebuilt from its
@@ -69,7 +66,7 @@ protected:
      * @return false when the spec rejects the frame: nothing is sent and the
      *         dispatcher replies "?;" to the local source.
      */
-    static bool forwardSpecSet(const RadioCommand& command, ISerialChannel& radioSerial);
+    static bool forwardSpecSet(const RadioCommand &command, ISerialChannel &radioSerial);
 
     /**
      * @brief True when the frame is one of the command's spec read forms.
@@ -79,14 +76,14 @@ protected:
      * whose read needs a selector, is rejected here instead of drawing "?;" from
      * the radio. Logs the rejection.
      */
-    static bool isSpecRead(const RadioCommand& command);
+    static bool isSpecRead(const RadioCommand &command);
 
     /**
      * @brief Send a response to USB/host
      * @param usbSerial USB serial interface
      * @param responseStr The response string to send (including semicolon)
      */
-    static void sendToUSB(ISerialChannel& usbSerial, std::string_view responseStr);
+    static void sendToUSB(ISerialChannel &usbSerial, std::string_view responseStr);
 
     /**
      * @brief Send response to originating interface based on command source
@@ -96,8 +93,8 @@ protected:
      * @param usbSerial USB serial interface
      * @param radioManager Radio manager for display interface access
      */
-    static void respondToSource(const RadioCommand& command, std::string_view response,
-                              ISerialChannel& usbSerial, const RadioManager& radioManager);
+    static void respondToSource(const RadioCommand &command, std::string_view response, ISerialChannel &usbSerial,
+                                const RadioManager &radioManager);
 
     /**
      * @brief Unified response routing for Answer commands using ForwardingPolicy
@@ -107,8 +104,8 @@ protected:
      * @param usbSerial USB serial interface
      * @param radioManager Radio manager for state and display access
      */
-    static void routeAnswerResponse(const RadioCommand& command, std::string_view response,
-                                   ISerialChannel& usbSerial, const RadioManager& radioManager);
+    static void routeAnswerResponse(const RadioCommand &command, std::string_view response, ISerialChannel &usbSerial,
+                                    const RadioManager &radioManager);
 
     /**
      * @brief Build a CAT command string from prefix and parameters
@@ -125,7 +122,7 @@ protected:
      * @param defaultValue Value to return if parameter missing or invalid
      * @return Parsed integer value
      */
-    int getIntParam(const RadioCommand& command, size_t index, int defaultValue = -1) const;
+    int getIntParam(const RadioCommand &command, size_t index, int defaultValue = -1) const;
 
     /**
      * @brief Parse a string parameter from the command
@@ -134,30 +131,24 @@ protected:
      * @param defaultValue Value to return if parameter missing
      * @return String parameter value
      */
-    static std::string getStringParam(const RadioCommand& command, size_t index, std::string_view defaultValue = "") ;
+    static std::string getStringParam(const RadioCommand &command, size_t index, std::string_view defaultValue = "");
 
     /**
      * @brief Check if command is a query (Read type)
      */
-    static bool isQuery(const RadioCommand& command) {
-        return command.type == CommandType::Read;
-    }
+    static bool isQuery(const RadioCommand &command) { return command.type == CommandType::Read; }
 
     /**
      * @brief Check if command is a set operation (Set type)
      */
-    static bool isSet(const RadioCommand& command) {
-        return command.type == CommandType::Set;
-    }
+    static bool isSet(const RadioCommand &command) { return command.type == CommandType::Set; }
 
     /**
      * @brief Parse an on/off (0/1) parameter from the command
      * @param command The RadioCommand containing parameters
      * @return 0 for off, 1 for on, -1 for invalid/missing
      */
-    int parseOnOffValue(const RadioCommand& command) const {
-        return getIntParam(command, 0, -1);
-    }
+    int parseOnOffValue(const RadioCommand &command) const { return getIntParam(command, 0, -1); }
 
     /**
      * @brief Route SET command responses to AI-enabled interfaces
@@ -168,10 +159,8 @@ protected:
      * @param usbSerial USB serial interface
      * @param radioManager Radio manager for state and display access
      */
-    static void routeSetCommandToAIInterfaces(const RadioCommand& originCommand,
-                                              std::string_view response,
-                                              ISerialChannel& usbSerial,
-                                              const RadioManager& radioManager);
+    static void routeSetCommandToAIInterfaces(const RadioCommand &originCommand, std::string_view response,
+                                              ISerialChannel &usbSerial, const RadioManager &radioManager);
 
     /**
      * @brief Append @p value as a zero-padded field of @p width digits
@@ -179,7 +168,8 @@ protected:
      * Fixed-width CAT fields must never carry a sign or extra digits, so the value
      * is clamped to [0, 10^width - 1] first (e.g. -1 -> "000", 1234 -> "999").
      */
-    static void appendClampedDigits(std::string &out, const int value, const size_t width) {
+    static void appendClampedDigits(std::string &out, const int value, const size_t width)
+    {
         int maxValue = 1;
         for (size_t i = 0; i < width; ++i) {
             maxValue *= 10;
@@ -199,7 +189,8 @@ protected:
      * @param value Integer value to format (clamped to 0-99)
      * @return Formatted response string with semicolon
      */
-    static std::string formatResponse2D(std::string_view prefix, int value) {
+    static std::string formatResponse2D(std::string_view prefix, int value)
+    {
         std::string result;
         result.reserve(prefix.size() + 3); // 2 digits + semicolon
         result.append(prefix);
@@ -214,7 +205,8 @@ protected:
      * @param value Integer value to format (clamped to 0-999)
      * @return Formatted response string with semicolon
      */
-    static std::string formatResponse3D(const std::string_view prefix, const int value) {
+    static std::string formatResponse3D(const std::string_view prefix, const int value)
+    {
         std::string result;
         result.reserve(prefix.size() + 4); // 3 digits + semicolon
         result.append(prefix);
@@ -230,7 +222,8 @@ protected:
      * @param value Integer value to format (clamped to 0-999)
      * @return Formatted response string with semicolon
      */
-    static std::string formatResponseSub3D(const std::string_view prefix, const int subcode, const int value) {
+    static std::string formatResponseSub3D(const std::string_view prefix, const int subcode, const int value)
+    {
         std::string result;
         result.reserve(prefix.size() + 5); // 1 subcode + 3 digits + semicolon
         result.append(prefix);
@@ -246,7 +239,8 @@ protected:
      * @param value Signed integer value (magnitude clamped to 9999)
      * @return Formatted response string with sign and semicolon
      */
-    static std::string formatResponseSigned4D(const std::string_view prefix, const int value) {
+    static std::string formatResponseSigned4D(const std::string_view prefix, const int value)
+    {
         std::string result;
         result.reserve(prefix.size() + 6); // sign + 4 digits + semicolon
         result.append(prefix);
@@ -263,7 +257,8 @@ protected:
      * @param value2 Second integer value (clamped to 0-999)
      * @return Formatted response string with semicolon
      */
-    static std::string formatResponseDual3D(const std::string_view prefix, const int value1, const int value2) {
+    static std::string formatResponseDual3D(const std::string_view prefix, const int value1, const int value2)
+    {
         std::string result;
         result.reserve(prefix.size() + 7); // 3 + 3 digits + semicolon
         result.append(prefix);
@@ -279,7 +274,8 @@ protected:
      * @param value Integer value to format (clamped to 0-9999)
      * @return Formatted response string with semicolon
      */
-    static std::string formatResponse4D(const std::string_view prefix, const int value) {
+    static std::string formatResponse4D(const std::string_view prefix, const int value)
+    {
         std::string result;
         result.reserve(prefix.size() + 5); // 4 digits + semicolon
         result.append(prefix);
@@ -295,8 +291,7 @@ protected:
      * @param ttlUs TTL in microseconds (default: 3 seconds)
      * @return true if cache is fresh (within TTL)
      */
-    static bool isCacheFresh(const RadioManager& radioManager, std::string_view command,
-                             uint64_t ttlUs = 3000000);
+    static bool isCacheFresh(const RadioManager &radioManager, std::string_view command, uint64_t ttlUs = 3000000);
 
     /**
      * @brief Standardized local READ handling (Option A):
@@ -313,26 +308,23 @@ protected:
      * @param readParam Optional parameter for the READ command (e.g., "0" for SM0;)
      * @return true when handled (always returns true)
      */
-    static bool handleLocalQueryStandard(const RadioCommand& command,
-                                         ISerialChannel& radioSerial,
-                                         ISerialChannel& usbSerial,
-                                         RadioManager& radioManager,
-                                         std::string_view key,
+    static bool handleLocalQueryStandard(const RadioCommand &command, ISerialChannel &radioSerial,
+                                         ISerialChannel &usbSerial, RadioManager &radioManager, std::string_view key,
                                          uint64_t ttlUs,
-                                         const std::function<std::string(const RadioState&)>& buildResponse,
+                                         const std::function<std::string(const RadioState &)> &buildResponse,
                                          std::string_view readParam = {});
 
 public:
     // TTL constants for different command categories (in microseconds)
     // Internal polling has been removed; these are retained only to guide
     // cache freshness decisions for local USB responses.
-    static constexpr uint64_t TTL_STATIC_CONFIG = 30000000;  // 30s - Menu/config commands (EX, MF, AN)
-    static constexpr uint64_t TTL_STATUS = 5000000;          // 5s - Status commands (RM, TO, TP, TS, MG, ML)
-    static constexpr uint64_t TTL_DYNAMIC = 2000000;         // 2s - Dynamic operational (SD, MK)  
-    static constexpr uint64_t TTL_MID_FREQ = 950000;         // 0.95s - Mid-frequency polling (MD)
-    static constexpr uint64_t TTL_REALTIME = 500000;         // 0.5s - Real-time data (SM meters)
-    static constexpr uint64_t TTL_HIGH_FREQ = 450000;        // 0.45s - High-frequency polling (IF)
-    static constexpr uint64_t TTL_BURST = 20000;             // 0.02s - kept for compatibility
+    static constexpr uint64_t TTL_STATIC_CONFIG = 30000000; // 30s - Menu/config commands (EX, MF, AN)
+    static constexpr uint64_t TTL_STATUS = 5000000;         // 5s - Status commands (RM, TO, TP, TS, MG, ML)
+    static constexpr uint64_t TTL_DYNAMIC = 2000000;        // 2s - Dynamic operational (SD, MK)
+    static constexpr uint64_t TTL_MID_FREQ = 950000;        // 0.95s - Mid-frequency polling (MD)
+    static constexpr uint64_t TTL_REALTIME = 500000;        // 0.5s - Real-time data (SM meters)
+    static constexpr uint64_t TTL_HIGH_FREQ = 450000;       // 0.45s - High-frequency polling (IF)
+    static constexpr uint64_t TTL_BURST = 20000;            // 0.02s - kept for compatibility
 
     // When the radio is in AI2/AI4 it auto-reports state changes, which refresh the
     // cache the instant they arrive. Client-triggered TTL refresh polling is then

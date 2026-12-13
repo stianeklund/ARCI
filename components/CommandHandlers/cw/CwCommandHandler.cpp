@@ -7,17 +7,14 @@
 namespace radio {
 
 CwCommandHandler::CwCommandHandler()
-    : BaseCommandHandler({
-        "KS", "SD", "KY", "CA", "CD"
-    }, "CW (Continuous Wave) Operation Commands") {
-}
+    : BaseCommandHandler({"KS", "SD", "KY", "CA", "CD"}, "CW (Continuous Wave) Operation Commands")
+{}
 
-bool CwCommandHandler::handleCommand(const RadioCommand& command,
-                                   ISerialChannel& radioSerial,
-                                   ISerialChannel& usbSerial,
-                                   RadioManager& radioManager) {
+bool CwCommandHandler::handleCommand(const RadioCommand &command, ISerialChannel &radioSerial,
+                                     ISerialChannel &usbSerial, RadioManager &radioManager)
+{
     ESP_LOGV(TAG, "Handling CW command: %s", command.command.c_str());
-    
+
     if (command.command == "KS") {
         return handleKS(command, radioSerial, usbSerial, radioManager);
     } else if (command.command == "SD") {
@@ -29,7 +26,7 @@ bool CwCommandHandler::handleCommand(const RadioCommand& command,
     } else if (command.command == "CD") {
         return handleCD(command, radioSerial, usbSerial, radioManager);
     }
-    
+
     return false;
 }
 
@@ -37,10 +34,9 @@ bool CwCommandHandler::handleCommand(const RadioCommand& command,
 // CW Operation Commands
 // =============================================================================
 
-bool CwCommandHandler::handleKS(const RadioCommand& command,
-                               ISerialChannel& radioSerial,
-                               ISerialChannel& usbSerial,
-                               RadioManager& radioManager) {
+bool CwCommandHandler::handleKS(const RadioCommand &command, ISerialChannel &radioSerial, ISerialChannel &usbSerial,
+                                RadioManager &radioManager)
+{
     // KS: Keying speed
     if (isQuery(command)) {
         if (command.isCatClient()) {
@@ -54,62 +50,58 @@ bool CwCommandHandler::handleKS(const RadioCommand& command,
         }
         return true;
     }
-    
+
     if (isSet(command)) {
         int speed = parseSpeed(command);
         if (!isValidSpeed(speed)) {
             ESP_LOGW(TAG, "Invalid KS CW speed: %d", speed);
             return false;
         }
-        
+
         // Update local state
         radioManager.getState().keyingSpeed = speed;
-        
+
         if (shouldSendToRadio(command)) {
             sendToRadio(radioSerial, formatResponse3D("KS", speed));
         }
-        
+
         ESP_LOGD(TAG, "Set CW keying speed to %d WPM", speed);
         return true;
     }
-    
+
     if (command.type == CommandType::Answer) {
         int speed = parseSpeed(command);
         if (isValidSpeed(speed)) {
             // Update local state from radio response
             radioManager.getState().keyingSpeed = speed;
-            
+
             // Use unified routing for KS answers
             routeAnswerResponse(command, formatResponse3D("KS", speed), usbSerial, radioManager);
         }
         return true;
     }
-    
+
     return false;
 }
 
-bool CwCommandHandler::handleSD(const RadioCommand& command,
-                               ISerialChannel& radioSerial,
-                               ISerialChannel& usbSerial,
-                               RadioManager& radioManager) {
+bool CwCommandHandler::handleSD(const RadioCommand &command, ISerialChannel &radioSerial, ISerialChannel &usbSerial,
+                                RadioManager &radioManager)
+{
     // SD: CW break-in delay
     if (isQuery(command)) {
-        return handleLocalQueryStandard(
-            command, radioSerial, usbSerial, radioManager,
-            "SD", TTL_DYNAMIC,
-            [this](const RadioState& st) {
-                int delay = st.cwBreakInDelay;
-                if (delay < 0) {
-                    delay = 0;
-                }
-                if (delay > 9999) {
-                    delay = 9999;
-                }
-                return formatResponse4D("SD", delay);
-            }
-        );
+        return handleLocalQueryStandard(command, radioSerial, usbSerial, radioManager, "SD", TTL_DYNAMIC,
+                                        [this](const RadioState &st) {
+                                            int delay = st.cwBreakInDelay;
+                                            if (delay < 0) {
+                                                delay = 0;
+                                            }
+                                            if (delay > 9999) {
+                                                delay = 9999;
+                                            }
+                                            return formatResponse4D("SD", delay);
+                                        });
     }
-    
+
     if (isSet(command)) {
         const auto fields = cat::spec::parseSet(command.originalMessage);
         const auto frame = fields ? cat::spec::formatSet(*fields) : std::nullopt;
@@ -121,11 +113,11 @@ bool CwCommandHandler::handleSD(const RadioCommand& command,
 
         // Update local state
         radioManager.getState().cwBreakInDelay = delay;
-        
+
         // Update cache timestamp when state changes
         uint64_t currentTime = esp_timer_get_time();
         radioManager.getState().commandCache.update("SD", currentTime);
-        
+
         if (shouldSendToRadio(command)) {
             sendToRadio(radioSerial, frame->view());
         }
@@ -149,14 +141,13 @@ bool CwCommandHandler::handleSD(const RadioCommand& command,
         }
         return true;
     }
-    
+
     return false;
 }
 
-bool CwCommandHandler::handleKY(const RadioCommand& command,
-                               ISerialChannel& radioSerial,
-                               ISerialChannel& usbSerial,
-                               RadioManager& radioManager) {
+bool CwCommandHandler::handleKY(const RadioCommand &command, ISerialChannel &radioSerial, ISerialChannel &usbSerial,
+                                RadioManager &radioManager)
+{
     // KY: Morse keyer. Spec set forms:
     //   Set 1: KY + P1 (literal space) + P2 (24-char text, space-padded) + ';'
     //   Set 2: KY0;  stop sending (P1 = '0')
@@ -179,9 +170,8 @@ bool CwCommandHandler::handleKY(const RadioCommand& command,
 
         std::string_view text = payload.substr(1);
         const size_t first = text.find_first_not_of(' ');
-        text = first == std::string_view::npos
-                   ? std::string_view{}
-                   : text.substr(first, text.find_last_not_of(' ') - first + 1);
+        text = first == std::string_view::npos ? std::string_view{}
+                                               : text.substr(first, text.find_last_not_of(' ') - first + 1);
         if (!isValidMorseText(text)) {
             ESP_LOGW(TAG, "Invalid KY morse text: '%.*s'", static_cast<int>(text.size()), text.data());
             return false;
@@ -201,7 +191,7 @@ bool CwCommandHandler::handleKY(const RadioCommand& command,
         ESP_LOGD(TAG, "Sending KY text: %.*s", static_cast<int>(text.size()), text.data());
         return true;
     }
-    
+
     if (isQuery(command)) {
         // Read: KY; - forward to radio to get current keyer status
         if (shouldSendToRadio(command)) {
@@ -212,24 +202,23 @@ bool CwCommandHandler::handleKY(const RadioCommand& command,
         }
         return true;
     }
-    
+
     if (command.type == CommandType::Answer) {
         // Answer: KYP1; - forward original message to USB
         // Use unified routing for KY answers
         routeAnswerResponse(command, command.originalMessage, usbSerial, radioManager);
         return true;
     }
-    
+
     return false;
 }
 
-bool CwCommandHandler::handleCA(const RadioCommand& command,
-                               ISerialChannel& radioSerial,
-                               ISerialChannel& usbSerial,
-                               RadioManager& radioManager) {
+bool CwCommandHandler::handleCA(const RadioCommand &command, ISerialChannel &radioSerial, ISerialChannel &usbSerial,
+                                RadioManager &radioManager)
+{
     // CA: CW TUNE (auto-tune)
-    auto& state = radioManager.getState();
-    
+    auto &state = radioManager.getState();
+
     if (isQuery(command)) {
         if (command.isCatClient()) {
             // Return current CW tune state directly
@@ -243,27 +232,27 @@ bool CwCommandHandler::handleCA(const RadioCommand& command,
         }
         return true;
     }
-    
+
     if (isSet(command)) {
         int autoTune = getIntParam(command, 0, -1);
         if (autoTune < 0 || autoTune > 1) {
             ESP_LOGW(TAG, "Invalid CA auto-tune value: %d", autoTune);
             return false;
         }
-        
+
         // Update state directly
         state.cwTune = autoTune == 1;
-        
+
         // Forward to radio if from local source
         if (shouldSendToRadio(command)) {
             std::string cmdStr = buildCommand("CA", std::to_string(autoTune));
             sendToRadio(radioSerial, cmdStr);
         }
-        
+
         ESP_LOGD(TAG, "Set CW auto-tune %s", autoTune ? "ON" : "OFF");
         return true;
     }
-    
+
     if (command.type == CommandType::Answer) {
         // Update state from radio response
         int autoTune = getIntParam(command, 0, 0);
@@ -271,13 +260,13 @@ bool CwCommandHandler::handleCA(const RadioCommand& command,
             state.cwTune = autoTune == 1;
             ESP_LOGD(TAG, "Updated CW tune from radio: %s", autoTune ? "ON" : "OFF");
         }
-        
+
         // Use unified routing for CA answers
         std::string response = buildCommand("CA", std::to_string(autoTune));
         routeAnswerResponse(command, response, usbSerial, radioManager);
         return true;
     }
-    
+
     return false;
 }
 
@@ -285,10 +274,9 @@ bool CwCommandHandler::handleCA(const RadioCommand& command,
 // Morse Code Decoder Commands
 // =============================================================================
 
-bool CwCommandHandler::handleCD0(const RadioCommand& command,
-                                ISerialChannel& radioSerial,
-                                ISerialChannel& usbSerial,
-                                RadioManager& radioManager) {
+bool CwCommandHandler::handleCD0(const RadioCommand &command, ISerialChannel &radioSerial, ISerialChannel &usbSerial,
+                                 RadioManager &radioManager)
+{
     // CD0: Morse code decoder (enable)
     if (isQuery(command)) {
         // For local queries, do not send to radio or USB (tests expect no forwarding)
@@ -297,44 +285,43 @@ bool CwCommandHandler::handleCD0(const RadioCommand& command,
         }
         return true;
     }
-    
+
     if (isSet(command)) {
         int enabled = getIntParam(command, 0, -1);
         if (enabled < 0 || enabled > 1) {
             ESP_LOGW(TAG, "Invalid CD0 decoder enable value: %d", enabled);
             return false;
         }
-        
+
         // Update local state
         radioManager.getState().morseDecoder = enabled == 1;
-        
+
         if (shouldSendToRadio(command)) {
             std::string cmdStr = buildCommand("CD0", std::to_string(enabled));
             sendToRadio(radioSerial, cmdStr);
         }
-        
+
         ESP_LOGD(TAG, "Set morse code decoder %s", enabled ? "ON" : "OFF");
         return true;
     }
-    
+
     if (command.type == CommandType::Answer) {
         int enabled = getIntParam(command, 0, 0);
         // Update local state from radio response
         radioManager.getState().morseDecoder = enabled == 1;
-        
+
         // Use unified routing for CD0 answers
         std::string response = buildCommand("CD0", std::to_string(enabled));
         routeAnswerResponse(command, response, usbSerial, radioManager);
         return true;
     }
-    
+
     return false;
 }
 
-bool CwCommandHandler::handleCD1(const RadioCommand& command,
-                                ISerialChannel& radioSerial,
-                                ISerialChannel& usbSerial,
-                                RadioManager& radioManager) {
+bool CwCommandHandler::handleCD1(const RadioCommand &command, ISerialChannel &radioSerial, ISerialChannel &usbSerial,
+                                 RadioManager &radioManager)
+{
     // CD1: Morse code decoder threshold
     if (isQuery(command)) {
         // For local queries, do not send to radio or USB (tests expect no forwarding)
@@ -343,17 +330,17 @@ bool CwCommandHandler::handleCD1(const RadioCommand& command,
         }
         return true;
     }
-    
+
     if (isSet(command)) {
         int threshold = parseThreshold(command);
         if (!isValidThreshold(threshold)) {
             ESP_LOGW(TAG, "Invalid CD1 decoder threshold: %d", threshold);
             return false;
         }
-        
+
         // Update local state
         radioManager.getState().morseDecoderThreshold = threshold;
-        
+
         if (shouldSendToRadio(command)) {
             sendToRadio(radioSerial, formatResponse2D("CD1", threshold));
         }
@@ -373,14 +360,13 @@ bool CwCommandHandler::handleCD1(const RadioCommand& command,
         }
         return true;
     }
-    
+
     return false;
 }
 
-bool CwCommandHandler::handleCD2(const RadioCommand& command,
-                                ISerialChannel& radioSerial,
-                                ISerialChannel& usbSerial,
-                                RadioManager& radioManager) {
+bool CwCommandHandler::handleCD2(const RadioCommand &command, ISerialChannel &radioSerial, ISerialChannel &usbSerial,
+                                 RadioManager &radioManager)
+{
     // CD2: Morse code decoder output (read-only answer)
     // This command only supports query and answer types (radio provides decoded text)
     if (isQuery(command)) {
@@ -393,7 +379,7 @@ bool CwCommandHandler::handleCD2(const RadioCommand& command,
         // Note: No local response for CD2 query - radio provides the decoded text
         return true;
     }
-    
+
     if (command.type == CommandType::Answer) {
         std::string decodedText = getStringParam(command, 0, "");
         if (!decodedText.empty()) {
@@ -405,18 +391,17 @@ bool CwCommandHandler::handleCD2(const RadioCommand& command,
         }
         return true;
     }
-    
+
     // CD2 doesn't support Set operations
     return false;
 }
 
-bool CwCommandHandler::handleCD(const RadioCommand& command,
-                               ISerialChannel& radioSerial,
-                               ISerialChannel& usbSerial,
-                               RadioManager& radioManager) {
+bool CwCommandHandler::handleCD(const RadioCommand &command, ISerialChannel &radioSerial, ISerialChannel &usbSerial,
+                                RadioManager &radioManager)
+{
     // CD: Morse code decoder unified command handler
     // Route to appropriate subcommand based on parameters
-    
+
     // Analyze the command to determine which CD subcommand it represents
     if (!command.paramsEmpty()) {
         std::string firstParam = getStringParam(command, 0, "");
@@ -451,7 +436,7 @@ bool CwCommandHandler::handleCD(const RadioCommand& command,
             return handleCD2(sub, radioSerial, usbSerial, radioManager);
         }
     }
-    
+
     // For queries without specific parameters, forward to radio (but not for local sources per test expectations)
     if (isQuery(command)) {
         if (!command.isCatClient() && shouldSendToRadio(command)) {
@@ -465,7 +450,7 @@ bool CwCommandHandler::handleCD(const RadioCommand& command,
         std::string cmdStr = buildCommand("CD");
         sendToRadio(radioSerial, cmdStr);
     }
-    
+
     return true;
 }
 
@@ -473,34 +458,41 @@ bool CwCommandHandler::handleCD(const RadioCommand& command,
 // Helper Functions
 // =============================================================================
 
-int CwCommandHandler::parseSpeed(const RadioCommand& command) const {
+int CwCommandHandler::parseSpeed(const RadioCommand &command) const
+{
     return getIntParam(command, 0, DEFAULT_CW_SPEED);
 }
 
-int CwCommandHandler::parseDelay(const RadioCommand& command) const {
+int CwCommandHandler::parseDelay(const RadioCommand &command) const
+{
     return getIntParam(command, 0, DEFAULT_BREAK_IN_DELAY);
 }
 
-int CwCommandHandler::parseThreshold(const RadioCommand& command) const {
+int CwCommandHandler::parseThreshold(const RadioCommand &command) const
+{
     return getIntParam(command, 0, DEFAULT_DECODER_THRESHOLD);
 }
 
-bool CwCommandHandler::isValidSpeed(int speed) const {
+bool CwCommandHandler::isValidSpeed(int speed) const
+{
     return speed >= MIN_CW_SPEED && speed <= MAX_CW_SPEED;
 }
 
-bool CwCommandHandler::isValidDelay(int delay) const {
+bool CwCommandHandler::isValidDelay(int delay) const
+{
     static_assert(cat::spec::findCommand("SD")->params[0].min == MIN_BREAK_IN_DELAY &&
                       cat::spec::findCommand("SD")->params[0].max == MAX_BREAK_IN_DELAY,
                   "SD range follows the spec");
     return delay >= MIN_BREAK_IN_DELAY && delay <= MAX_BREAK_IN_DELAY;
 }
 
-bool CwCommandHandler::isValidThreshold(int threshold) const {
+bool CwCommandHandler::isValidThreshold(int threshold) const
+{
     return threshold >= MIN_DECODER_THRESHOLD && threshold <= MAX_DECODER_THRESHOLD;
 }
 
-bool CwCommandHandler::isValidMorseText(std::string_view text) const {
+bool CwCommandHandler::isValidMorseText(std::string_view text) const
+{
     if (text.empty() || text.size() > MAX_MORSE_TEXT_LENGTH) {
         return false;
     }

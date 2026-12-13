@@ -22,7 +22,7 @@ public:
      * @return ESP_OK on success, otherwise an error code
      */
     static esp_err_t init();
-    
+
     /**
      * @brief Write data to USB CDC interface
      *
@@ -36,8 +36,8 @@ public:
      *         required but not asserted; ESP_ERR_NO_MEM when there is no room
      *         for all of it (nothing queued); otherwise an error code
      */
-    static esp_err_t writeData(const uint8_t* data, size_t length, uint8_t instance = 0);
-    
+    static esp_err_t writeData(const uint8_t *data, size_t length, uint8_t instance = 0);
+
     /**
      * @brief Check if USB CDC is connected and ready
      * 
@@ -95,13 +95,13 @@ private:
     // Ring space a write may use: all of it with DTR, 3/4 of the ring without.
     static size_t txRingRoom(uint8_t instance, bool connected);
     // Copies all len bytes into the ring, or nothing (returns false).
-    static bool   txEnqueue(uint8_t instance, const uint8_t* data, size_t len);
+    static bool txEnqueue(uint8_t instance, const uint8_t *data, size_t len);
     // Core drain; caller MUST already hold m_tx_mutex[instance]. Non-blocking.
     // Returns the number of bytes moved into the TinyUSB FIFO.
     static size_t txDequeueToUsbLocked(uint8_t instance);
     // Empties the ring and the TinyUSB FIFO under m_tx_mutex[instance] (bounded
     // wait); reason is logged.
-    static void discardPendingTx(uint8_t instance, const char* reason);
+    static void discardPendingTx(uint8_t instance, const char *reason);
     // Arms (or re-arms) the per-instance drain timer using the current
     // backoff interval (m_tx_drain_interval_us[instance]). Ignores
     // ESP_ERR_INVALID_STATE (timer already armed).
@@ -109,7 +109,7 @@ private:
     // esp_timer callback (arg = instance as uintptr_t): drains the ring,
     // updates the backoff interval based on progress, and re-arms if residue
     // remains.
-    static void txDrainTimerCallback(void* arg);
+    static void txDrainTimerCallback(void *arg);
     static bool m_initialized;
     // Host DTR as last reported per instance, for edge detection. Read and
     // written only on the TinyUSB task.

@@ -65,17 +65,19 @@ public:
         ~ChannelGuard();
 
         // Non-copyable
-        ChannelGuard(const ChannelGuard&) = delete;
-        ChannelGuard& operator=(const ChannelGuard&) = delete;
+        ChannelGuard(const ChannelGuard &) = delete;
+        ChannelGuard &operator=(const ChannelGuard &) = delete;
 
         // Movable: transfers mutex ownership; source becomes a no-op guard
-        ChannelGuard(ChannelGuard&& other) noexcept
-            : m_owner(other.m_owner), m_valid(other.m_valid), m_locked(other.m_locked) {
+        ChannelGuard(ChannelGuard &&other) noexcept
+            : m_owner(other.m_owner), m_valid(other.m_valid), m_locked(other.m_locked)
+        {
             other.m_owner = nullptr;
             other.m_valid = true;
             other.m_locked = false;
         }
-        ChannelGuard& operator=(ChannelGuard&& other) noexcept {
+        ChannelGuard &operator=(ChannelGuard &&other) noexcept
+        {
             if (this != &other) {
                 release();
                 m_owner = other.m_owner;
@@ -94,12 +96,12 @@ public:
 
     private:
         friend class TCA9548Handler;
-        ChannelGuard(TCA9548Handler* owner, uint8_t channel);
+        ChannelGuard(TCA9548Handler *owner, uint8_t channel);
         void release();
 
-        TCA9548Handler* m_owner;
+        TCA9548Handler *m_owner;
         bool m_valid;
-        bool m_locked;  // true while this guard holds the mux mutex
+        bool m_locked; // true while this guard holds the mux mutex
     };
 
     /**
@@ -129,15 +131,15 @@ public:
 
 private:
     static constexpr uint8_t MAX_CHANNELS = 8;
-    static constexpr TickType_t MUTEX_TIMEOUT_MS = 100;  // 100ms timeout for mutex acquisition
+    static constexpr TickType_t MUTEX_TIMEOUT_MS = 100; // 100ms timeout for mutex acquisition
 
     uint8_t m_i2cAddr;
     i2c_master_bus_handle_t m_i2cBusHandle;
     i2c_master_dev_handle_t m_i2cDevHandle;
     uint8_t m_currentChannel;
     bool m_initialized;
-    SemaphoreHandle_t m_mutex;  // Mutex for thread-safe channel switching
+    SemaphoreHandle_t m_mutex; // Mutex for thread-safe channel switching
 
     esp_err_t writeChannelRegister(uint8_t channelMask);
-    esp_err_t readChannelRegister(uint8_t& channelMask);
+    esp_err_t readChannelRegister(uint8_t &channelMask);
 };

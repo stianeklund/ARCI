@@ -15,9 +15,9 @@
 class ISerialChannel;
 
 namespace radio {
-    class RadioManager;
+class RadioManager;
 
-    // Forward declarations
+// Forward declarations
 class ICommandHandler;
 using CommandHandlerPtr = std::unique_ptr<ICommandHandler>;
 
@@ -32,24 +32,27 @@ struct DispatcherStatistics {
     std::atomic<uint32_t> commandsHandled{0};
     std::atomic<uint32_t> commandsUnhandled{0};
     std::atomic<uint32_t> handlerErrors{0};
-    std::atomic<int32_t> currentProcessingDepth{0};  // Current commands being processed simultaneously (signed to catch underflow)
-    std::atomic<int32_t> maxProcessingDepth{0};      // Peak processing depth observed
-    
+    std::atomic<int32_t> currentProcessingDepth{
+        0}; // Current commands being processed simultaneously (signed to catch underflow)
+    std::atomic<int32_t> maxProcessingDepth{0}; // Peak processing depth observed
+
     // Error response tracking for diagnostics
     size_t totalErrorResponses{0};
-    size_t questionMarkErrors{0};        // "?;" responses
-    size_t eErrors{0};                   // "E;" responses  
-    size_t oErrors{0};                   // "O;" responses
-    uint64_t lastErrorTime{0};           // Last error timestamp (microseconds)
-    uint64_t lastCommandTime{0};         // Wire time of the last radio write before the latest error (microseconds)
-    static constexpr size_t CMD_BUF_SIZE = 32;  // CAT commands are short (typically 3-15 chars)
-    char lastCommandBeforeError[CMD_BUF_SIZE]{};  // Last frame written to the radio before the error (fixed buffer, no heap)
-    char lastCommandSource[CMD_BUF_SIZE]{};       // CAT client that requested that frame, or "Internal" (fixed buffer, no heap)
+    size_t questionMarkErrors{0}; // "?;" responses
+    size_t eErrors{0};            // "E;" responses
+    size_t oErrors{0};            // "O;" responses
+    uint64_t lastErrorTime{0};    // Last error timestamp (microseconds)
+    uint64_t lastCommandTime{0};  // Wire time of the last radio write before the latest error (microseconds)
+    static constexpr size_t CMD_BUF_SIZE = 32; // CAT commands are short (typically 3-15 chars)
+    char lastCommandBeforeError
+        [CMD_BUF_SIZE]{}; // Last frame written to the radio before the error (fixed buffer, no heap)
+    char lastCommandSource
+        [CMD_BUF_SIZE]{}; // CAT client that requested that frame, or "Internal" (fixed buffer, no heap)
     uint64_t lastCommandBeforeErrorTime{0}; // Wire time of lastCommandBeforeError (microseconds)
-    uint64_t firstErrorTime{0};          // First error timestamp, used for the true overall interval
-    uint64_t averageErrorInterval{0};    // Overall mean interval between errors
-    size_t errorBursts{0};               // Number of distinct <5s burst groups detected
-    bool inErrorBurst{false};            // Prevents counting every error inside one burst as a new burst
+    uint64_t firstErrorTime{0};             // First error timestamp, used for the true overall interval
+    uint64_t averageErrorInterval{0};       // Overall mean interval between errors
+    size_t errorBursts{0};                  // Number of distinct <5s burst groups detected
+    bool inErrorBurst{false};               // Prevents counting every error inside one burst as a new burst
     static constexpr size_t ERROR_RATE_SAMPLE_COUNT = 10;
     static constexpr uint64_t ERROR_RATE_WINDOW_US = 5'000'000;
     std::array<uint64_t, ERROR_RATE_SAMPLE_COUNT> recentErrorTimes{};
@@ -65,34 +68,26 @@ struct DispatcherStatistics {
     DispatcherStatistics() = default;
 
     // Copy constructor to handle atomic members
-    DispatcherStatistics(const DispatcherStatistics& other)
-        : totalCommandsDispatched(other.totalCommandsDispatched.load()),
-          commandsHandled(other.commandsHandled.load()),
-          commandsUnhandled(other.commandsUnhandled.load()),
-          handlerErrors(other.handlerErrors.load()),
+    DispatcherStatistics(const DispatcherStatistics &other)
+        : totalCommandsDispatched(other.totalCommandsDispatched.load()), commandsHandled(other.commandsHandled.load()),
+          commandsUnhandled(other.commandsUnhandled.load()), handlerErrors(other.handlerErrors.load()),
           currentProcessingDepth(other.currentProcessingDepth.load()),
-          maxProcessingDepth(other.maxProcessingDepth.load()),
-          totalErrorResponses(other.totalErrorResponses),
-          questionMarkErrors(other.questionMarkErrors),
-          eErrors(other.eErrors),
-          oErrors(other.oErrors),
-          lastErrorTime(other.lastErrorTime),
-          lastCommandTime(other.lastCommandTime),
-          lastCommandBeforeErrorTime(other.lastCommandBeforeErrorTime),
-          firstErrorTime(other.firstErrorTime),
-          averageErrorInterval(other.averageErrorInterval),
-          errorBursts(other.errorBursts),
-          inErrorBurst(other.inErrorBurst),
-          recentErrorTimes(other.recentErrorTimes),
-          recentErrorWriteIndex(other.recentErrorWriteIndex),
-          recentErrorSamples(other.recentErrorSamples),
-          highErrorRateActive(other.highErrorRateActive) {
+          maxProcessingDepth(other.maxProcessingDepth.load()), totalErrorResponses(other.totalErrorResponses),
+          questionMarkErrors(other.questionMarkErrors), eErrors(other.eErrors), oErrors(other.oErrors),
+          lastErrorTime(other.lastErrorTime), lastCommandTime(other.lastCommandTime),
+          lastCommandBeforeErrorTime(other.lastCommandBeforeErrorTime), firstErrorTime(other.firstErrorTime),
+          averageErrorInterval(other.averageErrorInterval), errorBursts(other.errorBursts),
+          inErrorBurst(other.inErrorBurst), recentErrorTimes(other.recentErrorTimes),
+          recentErrorWriteIndex(other.recentErrorWriteIndex), recentErrorSamples(other.recentErrorSamples),
+          highErrorRateActive(other.highErrorRateActive)
+    {
         std::memcpy(lastCommandBeforeError, other.lastCommandBeforeError, CMD_BUF_SIZE);
         std::memcpy(lastCommandSource, other.lastCommandSource, CMD_BUF_SIZE);
     }
 
     // Assignment operator to handle atomic members
-    DispatcherStatistics& operator=(const DispatcherStatistics& other) {
+    DispatcherStatistics &operator=(const DispatcherStatistics &other)
+    {
         if (this != &other) {
             totalCommandsDispatched.store(other.totalCommandsDispatched.load());
             commandsHandled.store(other.commandsHandled.load());
@@ -121,13 +116,15 @@ struct DispatcherStatistics {
         return *this;
     }
 
-    static void storeToBuf(char (&buf)[CMD_BUF_SIZE], std::string_view src) {
+    static void storeToBuf(char (&buf)[CMD_BUF_SIZE], std::string_view src)
+    {
         const size_t n = std::min(src.size(), CMD_BUF_SIZE - 1);
         std::memcpy(buf, src.data(), n);
         buf[n] = '\0';
     }
 
-    void reset() {
+    void reset()
+    {
         totalCommandsDispatched.store(0);
         commandsHandled.store(0);
         commandsUnhandled.store(0);
@@ -154,11 +151,16 @@ struct DispatcherStatistics {
     }
 
     // Returns true only when a live burst first crosses 10 errors in 5 seconds.
-    bool recordError(std::string_view errorType, std::string_view lastCmd, std::string_view lastSource, const uint64_t currentTime) {
+    bool recordError(std::string_view errorType, std::string_view lastCmd, std::string_view lastSource,
+                     const uint64_t currentTime)
+    {
         totalErrorResponses++;
-        if (errorType == "?") questionMarkErrors++;
-        else if (errorType == "E") eErrors++;
-        else if (errorType == "O") oErrors++;
+        if (errorType == "?")
+            questionMarkErrors++;
+        else if (errorType == "E")
+            eErrors++;
+        else if (errorType == "O")
+            oErrors++;
 
         if (firstErrorTime == 0) {
             firstErrorTime = currentTime;
@@ -213,12 +215,12 @@ struct DispatcherStatistics {
         return highRateStarted;
     }
 
-    size_t recentErrorCount(const uint64_t currentTime) const {
+    size_t recentErrorCount(const uint64_t currentTime) const
+    {
         size_t count = 0;
         for (size_t i = 0; i < recentErrorSamples; ++i) {
             const uint64_t timestamp = recentErrorTimes[i];
-            if (timestamp > 0 && currentTime >= timestamp &&
-                currentTime - timestamp <= ERROR_RATE_WINDOW_US) {
+            if (timestamp > 0 && currentTime >= timestamp && currentTime - timestamp <= ERROR_RATE_WINDOW_US) {
                 count++;
             }
         }
@@ -226,9 +228,7 @@ struct DispatcherStatistics {
     }
 
     // Wire time of the radio write the next recordError() attributes (0 = none).
-    void recordCommandSent(const uint64_t writeUs) {
-        lastCommandTime = writeUs;
-    }
+    void recordCommandSent(const uint64_t writeUs) { lastCommandTime = writeUs; }
 };
 
 /**
@@ -244,10 +244,10 @@ public:
     ~CommandDispatcher();
 
     // Non-copyable, non-movable for now
-    CommandDispatcher(const CommandDispatcher&) = delete;
-    CommandDispatcher& operator=(const CommandDispatcher&) = delete;
-    CommandDispatcher(CommandDispatcher&&) = delete;
-    CommandDispatcher& operator=(CommandDispatcher&&) = delete;
+    CommandDispatcher(const CommandDispatcher &) = delete;
+    CommandDispatcher &operator=(const CommandDispatcher &) = delete;
+    CommandDispatcher(CommandDispatcher &&) = delete;
+    CommandDispatcher &operator=(CommandDispatcher &&) = delete;
 
     /**
      * @brief Register a command handler for specific commands
@@ -266,10 +266,8 @@ public:
      *
      * Hot path optimization: Marked as frequently called for better code placement
      */
-    bool dispatchCommand(const RadioCommand& command,
-                        ISerialChannel& radioSerial,
-                        ISerialChannel& usbSerial,
-                        RadioManager& radioManager) __attribute__((hot));
+    bool dispatchCommand(const RadioCommand &command, ISerialChannel &radioSerial, ISerialChannel &usbSerial,
+                         RadioManager &radioManager) __attribute__((hot));
 
     /**
      * @brief Get current dispatcher statistics (thread-safe snapshot)
@@ -299,7 +297,8 @@ private:
     //  - Heap allocations for bucket storage
     //  - Cache misses from pointer chasing
     static constexpr size_t HASH_TABLE_SIZE = 26 * 26; // 676 entries, ~5.4KB
-    static constexpr size_t compactHash(char c1, char c2) {
+    static constexpr size_t compactHash(char c1, char c2)
+    {
         // Assumes uppercase A-Z; for safety, mask to valid range
         const size_t idx1 = (static_cast<unsigned char>(c1) - 'A') & 0x1F; // 0-25
         const size_t idx2 = (static_cast<unsigned char>(c2) - 'A') & 0x1F; // 0-25
@@ -307,9 +306,10 @@ private:
     }
 
     std::vector<CommandHandlerPtr> handlers_;
-    std::array<ICommandHandler*, HASH_TABLE_SIZE> commandMap_{};  // Zero-initialized
+    std::array<ICommandHandler *, HASH_TABLE_SIZE> commandMap_{}; // Zero-initialized
     DispatcherStatistics stats_;
-    mutable RtosMutex statsMutex_;  // Protects only the non-atomic error/timing/string fields of stats_ (counters are atomic)
+    mutable RtosMutex
+        statsMutex_; // Protects only the non-atomic error/timing/string fields of stats_ (counters are atomic)
 
     // Small ring of recent local (CAT-client) requests, used to route the radio's
     // '?;' / 'E;' / 'O;' error replies back to the interface that sent the rejected
@@ -327,7 +327,7 @@ private:
         uint64_t timeUs{0}; // 0 == empty/consumed slot
     };
     static constexpr size_t PENDING_REQUEST_RING_SIZE = 8;
-    static constexpr uint64_t PENDING_REQUEST_TTL_US = 2'000'000; // 2s association window
+    static constexpr uint64_t PENDING_REQUEST_TTL_US = 2'000'000;                  // 2s association window
     std::array<PendingLocalRequest, PENDING_REQUEST_RING_SIZE> pendingRequests_{}; // guarded by statsMutex_
     size_t pendingRequestWriteIdx_ = 0; // next slot to write; guarded by statsMutex_
 
@@ -339,7 +339,7 @@ private:
     // `prefix`. On a hit, consumes (removes) that entry and returns its source.
     std::optional<CommandSource> findAndConsumePendingRequest(std::string_view prefix, uint64_t nowUs);
 
-    static constexpr const char* TAG = "CommandDispatcher";
+    static constexpr const char *TAG = "CommandDispatcher";
 };
 
 } // namespace radio

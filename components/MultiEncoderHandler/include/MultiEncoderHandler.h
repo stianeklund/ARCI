@@ -18,11 +18,11 @@
 class MultiEncoderHandler {
 public:
     enum class EncoderId : uint8_t {
-        RF_GAIN = 0,          // EC11E #1 Axis 1 (via PCF8575)
-        AF_GAIN = 1,          // EC11E #1 Axis 2 (via PCF8575)
-        MULTI_KNOB = 2,       // Multi-knob (direct GPIO)
-        EC11E2_ENC1 = 3,      // EC11E #2 Axis 1 (via PCF8575)
-        EC11E2_ENC2 = 4,      // EC11E #2 Axis 2 (via PCF8575)
+        RF_GAIN = 0,     // EC11E #1 Axis 1 (via PCF8575)
+        AF_GAIN = 1,     // EC11E #1 Axis 2 (via PCF8575)
+        MULTI_KNOB = 2,  // Multi-knob (direct GPIO)
+        EC11E2_ENC1 = 3, // EC11E #2 Axis 1 (via PCF8575)
+        EC11E2_ENC2 = 4, // EC11E #2 Axis 2 (via PCF8575)
         COUNT = 5
     };
 
@@ -40,7 +40,7 @@ public:
      */
     using SwitchCallback = std::function<void(EncoderId encoderId, bool isPressed)>;
 
-    explicit MultiEncoderHandler(radio::RadioManager* radioManager);
+    explicit MultiEncoderHandler(radio::RadioManager *radioManager);
 
     /**
      * @brief Initialize all direct GPIO encoders
@@ -53,7 +53,7 @@ public:
      * @param pcf8575Handler Initialized PCF8575 handler
      * @return ESP_OK on success
      */
-    esp_err_t initializeI2CEncoders(PCF8575Handler* pcf8575Handler);
+    esp_err_t initializeI2CEncoders(PCF8575Handler *pcf8575Handler);
 
     /**
      * @brief Register encoder rotation callback
@@ -80,21 +80,21 @@ public:
     void configureDefaultCallbacks();
 
 private:
-    radio::RadioManager* m_radioManager;
+    radio::RadioManager *m_radioManager;
 
     // Direct GPIO encoders (multi-knob only)
     std::unique_ptr<SimpleQuadratureEncoder> m_multiKnobEncoder;
 
     // I2C encoder state (via PCF8575)
-    PCF8575Handler* m_pcf8575;
+    PCF8575Handler *m_pcf8575;
     struct I2CEncoderState {
-        uint8_t lastState;  // 2-bit quadrature state (A:B)
+        uint8_t lastState; // 2-bit quadrature state (A:B)
         bool switchPressed;
-        int64_t lastSwitchPressTime;  // Timestamp of last switch press (microseconds)
-        int8_t accumulator;  // Accumulate transitions before firing callback (for detent encoders)
+        int64_t lastSwitchPressTime; // Timestamp of last switch press (microseconds)
+        int8_t accumulator;          // Accumulate transitions before firing callback (for detent encoders)
         // Speed tracking for acceleration (AF/RF gain only)
-        int64_t lastDetentTime;  // Timestamp of last detent completion (microseconds)
-        uint8_t accelBand;  // Current acceleration band (0-4)
+        int64_t lastDetentTime; // Timestamp of last detent completion (microseconds)
+        uint8_t accelBand;      // Current acceleration band (0-4)
     };
     I2CEncoderState m_rfGainState{};     // EC11E #1 Axis 1 (outer shaft)
     I2CEncoderState m_afGainState{};     // EC11E #1 Axis 2 (inner shaft)
@@ -102,23 +102,23 @@ private:
     I2CEncoderState m_ec11e2Enc2State{}; // EC11E #2 Axis 2
 
     // Debounce settings
-    static constexpr int64_t SWITCH_ROTATION_DEBOUNCE_US = 50000;  // 50ms ignore rotation after switch press
-    static constexpr int8_t ACCUMULATOR_THRESHOLD = 2;  // Require 2 transitions (1 detent) for EC11E encoders
+    static constexpr int64_t SWITCH_ROTATION_DEBOUNCE_US = 50000; // 50ms ignore rotation after switch press
+    static constexpr int8_t ACCUMULATOR_THRESHOLD = 2;            // Require 2 transitions (1 detent) for EC11E encoders
 
     // Acceleration settings - speed thresholds in detents per second
     // More aggressive thresholds than main encoder (gain controls benefit from faster acceleration)
-    static constexpr float ACCEL_BAND1_DETENTS_PER_SEC = 2.0f;   // Slow → Medium (2 detents/sec)
-    static constexpr float ACCEL_BAND2_DETENTS_PER_SEC = 5.0f;   // Medium → Fast (5 detents/sec)
-    static constexpr float ACCEL_BAND3_DETENTS_PER_SEC = 10.0f;  // Fast → Very Fast (10 detents/sec)
-    static constexpr float ACCEL_BAND4_DETENTS_PER_SEC = 20.0f;  // Very Fast → Max (20 detents/sec)
-    static constexpr float ACCEL_HYSTERESIS = 0.20f;  // 20% hysteresis for downshift stability
+    static constexpr float ACCEL_BAND1_DETENTS_PER_SEC = 2.0f;  // Slow → Medium (2 detents/sec)
+    static constexpr float ACCEL_BAND2_DETENTS_PER_SEC = 5.0f;  // Medium → Fast (5 detents/sec)
+    static constexpr float ACCEL_BAND3_DETENTS_PER_SEC = 10.0f; // Fast → Very Fast (10 detents/sec)
+    static constexpr float ACCEL_BAND4_DETENTS_PER_SEC = 20.0f; // Very Fast → Max (20 detents/sec)
+    static constexpr float ACCEL_HYSTERESIS = 0.20f;            // 20% hysteresis for downshift stability
 
     // Acceleration multipliers per band (AF/RF gain encoders only: 0-255 range)
-    static constexpr int32_t ACCEL_MULT_BAND0 = 1;    // Slow: 1x (fine control)
-    static constexpr int32_t ACCEL_MULT_BAND1 = 2;    // Medium: 2x (reduced for better resolution)
-    static constexpr int32_t ACCEL_MULT_BAND2 = 4;    // Fast: 4x (reduced for better resolution)
-    static constexpr int32_t ACCEL_MULT_BAND3 = 8;    // Very Fast: 8x (reduced for better resolution)
-    static constexpr int32_t ACCEL_MULT_BAND4 = 12;   // Max: 12x (reduced for better resolution)
+    static constexpr int32_t ACCEL_MULT_BAND0 = 1;  // Slow: 1x (fine control)
+    static constexpr int32_t ACCEL_MULT_BAND1 = 2;  // Medium: 2x (reduced for better resolution)
+    static constexpr int32_t ACCEL_MULT_BAND2 = 4;  // Fast: 4x (reduced for better resolution)
+    static constexpr int32_t ACCEL_MULT_BAND3 = 8;  // Very Fast: 8x (reduced for better resolution)
+    static constexpr int32_t ACCEL_MULT_BAND4 = 12; // Max: 12x (reduced for better resolution)
 
     // Callbacks
     EncoderCallback m_encoderCallback;
@@ -146,33 +146,35 @@ private:
      * @param lastQueryTime Per-encoder throttle timestamp
      * @return true if a cached value exists and the delta may be applied
      */
-    bool ensureGainPrimed(const char *cacheKey, const char *readCommand,
-                          std::atomic<uint64_t> &lastQueryTime);
+    bool ensureGainPrimed(const char *cacheKey, const char *readCommand, std::atomic<uint64_t> &lastQueryTime);
 
     // PCF8575 pin mapping for EC11E #1 (AF/RF Gain)
     // PCB layout: P0=A1, P1=A2, P2=B1, P3=B2, P4=D1 (interleaved A signals, then B signals)
     // Note: A1/B1 = outer shaft (AF Gain), A2/B2 = inner shaft (RF Gain)
-    static constexpr uint8_t EC11E1_ENC1_A = 1;   // Inner shaft A (RF Gain) - P1 (A2)
-    static constexpr uint8_t EC11E1_ENC1_B = 3;   // Inner shaft B (RF Gain) - P3 (B2)
-    static constexpr uint8_t EC11E1_ENC2_A = 0;   // Outer shaft A (AF Gain) - P0 (A1)
-    static constexpr uint8_t EC11E1_ENC2_B = 2;   // Outer shaft B (AF Gain) - P2 (B1)
-    static constexpr uint8_t EC11E1_SW = 4;       // Outer shaft switch (AF mute, active low) - P4 (D1) ⚠️ Non-standard wiring!
+    static constexpr uint8_t EC11E1_ENC1_A = 1; // Inner shaft A (RF Gain) - P1 (A2)
+    static constexpr uint8_t EC11E1_ENC1_B = 3; // Inner shaft B (RF Gain) - P3 (B2)
+    static constexpr uint8_t EC11E1_ENC2_A = 0; // Outer shaft A (AF Gain) - P0 (A1)
+    static constexpr uint8_t EC11E1_ENC2_B = 2; // Outer shaft B (AF Gain) - P2 (B1)
+    static constexpr uint8_t EC11E1_SW = 4; // Outer shaft switch (AF mute, active low) - P4 (D1) ⚠️ Non-standard wiring!
 
     // PCF8575 pin mapping for EC11E #2 (High Cut/Low Cut control)
     // PCB layout: P10=A1, P11=A2, P12=B1, P13=B2, P14=D1 (interleaved A signals, then B signals)
     // Note: A1/B1 = outer shaft, A2/B2 = inner shaft
     // CRITICAL: PCF8575 uses P10-P17 naming but they map to bits 8-15, NOT bits 10-17!
     //           P10→bit8, P11→bit9, P12→bit10, P13→bit11, P14→bit12
-    static constexpr uint8_t EC11E2_ENC1_A = 8;   // Outer shaft A (High Cut in SSB/AM, IF Shift in CW) - P10 (A1) → bit 8
-    static constexpr uint8_t EC11E2_ENC1_B = 10;  // Outer shaft B (High Cut in SSB/AM, IF Shift in CW) - P12 (B1) → bit 10
-    static constexpr uint8_t EC11E2_ENC2_A = 9;   // Inner shaft A (Low Cut in SSB/AM, Filter Width in CW/FSK/FM) - P11 (A2) → bit 9
-    static constexpr uint8_t EC11E2_ENC2_B = 11;  // Inner shaft B (Low Cut in SSB/AM, Filter Width in CW/FSK/FM) - P13 (B2) → bit 11
-    static constexpr uint8_t EC11E2_SW = 12;      // Outer shaft switch (IF Shift/High Cut reset, active low) - P14 (D1) → bit 12
+    static constexpr uint8_t EC11E2_ENC1_A = 8; // Outer shaft A (High Cut in SSB/AM, IF Shift in CW) - P10 (A1) → bit 8
+    static constexpr uint8_t EC11E2_ENC1_B =
+        10; // Outer shaft B (High Cut in SSB/AM, IF Shift in CW) - P12 (B1) → bit 10
+    static constexpr uint8_t EC11E2_ENC2_A =
+        9; // Inner shaft A (Low Cut in SSB/AM, Filter Width in CW/FSK/FM) - P11 (A2) → bit 9
+    static constexpr uint8_t EC11E2_ENC2_B =
+        11; // Inner shaft B (Low Cut in SSB/AM, Filter Width in CW/FSK/FM) - P13 (B2) → bit 11
+    static constexpr uint8_t EC11E2_SW =
+        12; // Outer shaft switch (IF Shift/High Cut reset, active low) - P14 (D1) → bit 12
 
     void handlePCF8575Change(uint8_t pinNumber, bool newState);
-    void processI2CEncoder(I2CEncoderState& state, bool pinA, bool pinB, bool pinSw,
-                          EncoderId encoderId);
+    void processI2CEncoder(I2CEncoderState &state, bool pinA, bool pinB, bool pinSw, EncoderId encoderId);
     int8_t decodeQuadrature(uint8_t oldState, uint8_t newState);
-    uint8_t updateAccelBand(I2CEncoderState& state, int64_t now);
+    uint8_t updateAccelBand(I2CEncoderState &state, int64_t now);
     static int32_t getAccelMultiplier(uint8_t band);
 };

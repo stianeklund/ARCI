@@ -5,8 +5,7 @@
 #include "esp_log.h"
 #include "esp_timer.h"
 
-namespace radio
-{
+namespace radio {
 
 /**
  * @brief Lightweight profiler for display update latency diagnostics.
@@ -14,12 +13,10 @@ namespace radio
  * Accumulates statistics with minimal overhead (atomic operations only).
  * Call logAndReset() periodically (e.g., every 10s) to emit summary.
  */
-class DisplayLatencyProfiler
-{
-  public:
+class DisplayLatencyProfiler {
+public:
     // Suppression reason codes
-    enum class SuppressReason : uint8_t
-    {
+    enum class SuppressReason : uint8_t {
         None = 0,
         IsTuning,
         GracePeriod,
@@ -43,8 +40,7 @@ class DisplayLatencyProfiler
     {
         const uint64_t now = esp_timer_get_time();
         const uint64_t start = lastFaStartUs_.load(std::memory_order_relaxed);
-        if (start > 0)
-        {
+        if (start > 0) {
             const uint64_t elapsed = now - start;
             updateStats(faProcessUs_, elapsed);
         }
@@ -55,8 +51,7 @@ class DisplayLatencyProfiler
     {
         const uint64_t now = esp_timer_get_time();
         const uint64_t start = lastFaStartUs_.load(std::memory_order_relaxed);
-        if (start > 0)
-        {
+        if (start > 0) {
             const uint64_t elapsed = now - start;
             updateStats(faToDisplayUs_, elapsed);
         }
@@ -67,8 +62,7 @@ class DisplayLatencyProfiler
     void markDisplaySuppressed(SuppressReason reason)
     {
         displaySuppressCount_.fetch_add(1, std::memory_order_relaxed);
-        switch (reason)
-        {
+        switch (reason) {
         case SuppressReason::IsTuning:
             suppressIsTuning_.fetch_add(1, std::memory_order_relaxed);
             break;
@@ -100,8 +94,7 @@ class DisplayLatencyProfiler
     {
         const uint64_t now = esp_timer_get_time();
         const uint64_t last = lastDisplayForwardUs_.exchange(now, std::memory_order_relaxed);
-        if (last > 0)
-        {
+        if (last > 0) {
             const uint64_t interval = now - last;
             updateStats(displayIntervalUs_, interval);
         }
@@ -113,8 +106,7 @@ class DisplayLatencyProfiler
         encoderDirectCount_.fetch_add(1, std::memory_order_relaxed);
         const uint64_t now = esp_timer_get_time();
         const uint64_t last = lastEncoderSendUs_.exchange(now, std::memory_order_relaxed);
-        if (last > 0)
-        {
+        if (last > 0) {
             const uint64_t interval = now - last;
             updateStats(encoderIntervalUs_, interval);
         }
@@ -132,10 +124,7 @@ class DisplayLatencyProfiler
     }
 
     // Called when sendRadioCommand drops a command because the TX queue was full.
-    void markRadioTxDrop()
-    {
-        radioTxDropCount_.fetch_add(1, std::memory_order_relaxed);
-    }
+    void markRadioTxDrop() { radioTxDropCount_.fetch_add(1, std::memory_order_relaxed); }
 
     // Enable/disable logging output (tracking still occurs for minimal overhead)
     static constexpr bool LOGGING_ENABLED = true;
@@ -145,8 +134,7 @@ class DisplayLatencyProfiler
     {
         static constexpr const char *TAG = "DisplayProfiler";
 
-        if constexpr (!LOGGING_ENABLED)
-        {
+        if constexpr (!LOGGING_ENABLED) {
             // Still reset counters to prevent overflow, but don't log
             displayForwardCount_.store(0, std::memory_order_relaxed);
             displaySuppressCount_.store(0, std::memory_order_relaxed);
@@ -194,43 +182,36 @@ class DisplayLatencyProfiler
         const uint64_t rtxPacing = radioTxPacingUs_.exchange(0, std::memory_order_relaxed);
         const uint32_t rtxDrops = radioTxDropCount_.exchange(0, std::memory_order_relaxed);
         const auto rtxStats = resetStats(radioTxQueueUs_);
-        if (rtxCount > 0 || rtxDrops > 0)
-        {
+        if (rtxCount > 0 || rtxDrops > 0) {
             const uint32_t rtxAvg = rtxStats.count > 0 ? static_cast<uint32_t>(rtxStats.sum / rtxStats.count) : 0;
             // Only drops are abnormal: a long queue age without drops is the pacer doing
             // its job during a burst (e.g. boot sync), so it stays a diagnostic.
-            if (rtxDrops > 0)
-            {
-                ESP_LOGW(TAG, "RadioTX abnormal: sends=%lu rate=%lu/s pacingWaitMs=%lu drops=%lu queueMs(avg=%lu max=%lu)",
+            if (rtxDrops > 0) {
+                ESP_LOGW(TAG,
+                         "RadioTX abnormal: sends=%lu rate=%lu/s pacingWaitMs=%lu drops=%lu queueMs(avg=%lu max=%lu)",
                          static_cast<unsigned long>(rtxCount), static_cast<unsigned long>(rtxCount / 10),
                          static_cast<unsigned long>(rtxPacing / 1000), static_cast<unsigned long>(rtxDrops),
                          static_cast<unsigned long>(rtxAvg / 1000), static_cast<unsigned long>(rtxStats.max / 1000));
-            }
-            else
-            {
+            } else {
                 ESP_LOGD(TAG, "RadioTX: sends=%lu rate=%lu/s pacingWaitMs=%lu drops=0 queueMs(avg=%lu max=%lu)",
                          static_cast<unsigned long>(rtxCount), static_cast<unsigned long>(rtxCount / 10),
-                         static_cast<unsigned long>(rtxPacing / 1000),
-                         static_cast<unsigned long>(rtxAvg / 1000), static_cast<unsigned long>(rtxStats.max / 1000));
+                         static_cast<unsigned long>(rtxPacing / 1000), static_cast<unsigned long>(rtxAvg / 1000),
+                         static_cast<unsigned long>(rtxStats.max / 1000));
             }
         }
 
         // Only log if there was any activity
-        if (fwdCount == 0 && supCount == 0 && usbCount == 0 && encCount == 0)
-        {
+        if (fwdCount == 0 && supCount == 0 && usbCount == 0 && encCount == 0) {
             return;
         }
 
         // Main summary line - now includes encoder direct sends
-        ESP_LOGD(TAG, "FA: display(fwd=%lu sup=%lu enc=%lu) USB0=%lu",
-                 static_cast<unsigned long>(fwdCount),
-                 static_cast<unsigned long>(supCount),
-                 static_cast<unsigned long>(encCount),
+        ESP_LOGD(TAG, "FA: display(fwd=%lu sup=%lu enc=%lu) USB0=%lu", static_cast<unsigned long>(fwdCount),
+                 static_cast<unsigned long>(supCount), static_cast<unsigned long>(encCount),
                  static_cast<unsigned long>(usbCount));
 
         // Suppression breakdown (only if suppressions occurred)
-        if (supCount > 0)
-        {
+        if (supCount > 0) {
             ESP_LOGV(TAG, "FA suppress: tuning=%lu grace=%lu debounce=%lu dedup=%lu rate=%lu pending=%lu",
                      static_cast<unsigned long>(supTuning), static_cast<unsigned long>(supGrace),
                      static_cast<unsigned long>(supDebounce), static_cast<unsigned long>(supDedup),
@@ -238,19 +219,16 @@ class DisplayLatencyProfiler
         }
 
         // Encoder interval stats (only if encoder sends occurred)
-        if (encCount > 0 && encIntervalStats.count > 0)
-        {
+        if (encCount > 0 && encIntervalStats.count > 0) {
             const uint32_t avgEncInterval = static_cast<uint32_t>(encIntervalStats.sum / encIntervalStats.count);
             ESP_LOGV(TAG, "Encoder->Display ms: avg=%lu min=%lu max=%lu count=%lu",
                      static_cast<unsigned long>(avgEncInterval / 1000),
                      static_cast<unsigned long>(encIntervalStats.min / 1000),
-                     static_cast<unsigned long>(encIntervalStats.max / 1000),
-                     static_cast<unsigned long>(encCount));
+                     static_cast<unsigned long>(encIntervalStats.max / 1000), static_cast<unsigned long>(encCount));
         }
 
         // Radio echo latency stats (only if forwards occurred)
-        if (fwdCount > 0)
-        {
+        if (fwdCount > 0) {
             const uint32_t avgProc = procStats.count > 0 ? static_cast<uint32_t>(procStats.sum / procStats.count) : 0;
             const uint32_t avgFwd = fwdStats.count > 0 ? static_cast<uint32_t>(fwdStats.sum / fwdStats.count) : 0;
             const uint32_t avgInterval =
@@ -264,19 +242,17 @@ class DisplayLatencyProfiler
         }
     }
 
-  private:
+private:
     DisplayLatencyProfiler() = default;
 
-    struct LatencyStats
-    {
+    struct LatencyStats {
         std::atomic<uint64_t> sum{0};
         std::atomic<uint64_t> min{UINT64_MAX};
         std::atomic<uint64_t> max{0};
         std::atomic<uint32_t> count{0};
     };
 
-    struct StatsSnapshot
-    {
+    struct StatsSnapshot {
         uint64_t sum;
         uint64_t min;
         uint64_t max;
@@ -290,14 +266,12 @@ class DisplayLatencyProfiler
 
         // Update min (relaxed CAS loop)
         uint64_t curMin = stats.min.load(std::memory_order_relaxed);
-        while (value < curMin && !stats.min.compare_exchange_weak(curMin, value, std::memory_order_relaxed))
-        {
+        while (value < curMin && !stats.min.compare_exchange_weak(curMin, value, std::memory_order_relaxed)) {
         }
 
         // Update max (relaxed CAS loop)
         uint64_t curMax = stats.max.load(std::memory_order_relaxed);
-        while (value > curMax && !stats.max.compare_exchange_weak(curMax, value, std::memory_order_relaxed))
-        {
+        while (value > curMax && !stats.max.compare_exchange_weak(curMax, value, std::memory_order_relaxed)) {
         }
     }
 
