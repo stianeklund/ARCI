@@ -388,9 +388,9 @@
     "supports": [
       "set"
     ],
-    "notes": "P1 means one step down; with P1 set (01–99) adjusts by that many steps. In Memory/Quick Memory mode with no P1 acts as channel down.",
+    "notes": "Emulates the microphone DWN key. Without P1 (DN;) the radio steps down once; in Memory and Quick Memory mode DN; is a memory channel down instead. With P1 (01–99) the frequency steps down by that many steps, in every mode. DN00; is accepted and changes nothing. DN; and DN01; are therefore not interchangeable.",
     "formats": {
-      "set": "DNP1P1;"
+      "set": ["DN;", "DNP1P1;"]
     },
     "params": [
       {
@@ -410,9 +410,9 @@
     "supports": [
       "set"
     ],
-    "notes": "P1 means one step up; with P1 set (01–99) adjusts by that many steps. In Memory/Quick Memory mode with no P1 acts as channel up.",
+    "notes": "Emulates the microphone UP key. Without P1 (UP;) the radio steps up once; in Memory and Quick Memory mode UP; is a memory channel up instead. With P1 (01–99) the frequency steps up by that many steps, in every mode. UP00; is accepted and changes nothing. UP; and UP01; are therefore not interchangeable.",
     "formats": {
-      "set": "UPP1P1;"
+      "set": ["UP;", "UPP1P1;"]
     },
     "params": [
       {
