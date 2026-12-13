@@ -1876,7 +1876,10 @@
     ],
     "notes": "If no parameter, defaults to 0 (SEND). Answer is only output when AI is ON.",
     "formats": {
-      "set": "TXP1;",
+      "set": [
+        "TX;",
+        "TXP1;"
+      ],
       "answer": "TXP1;"
     },
     "params": [
@@ -2560,7 +2563,7 @@
       {
         "id": "P1",
         "width": 1,
-        "type": "text",
+        "type": "spaces",
         "description": "Literal space (0x20)"
       },
       {
@@ -2610,11 +2613,11 @@
       "read",
       "answer"
     ],
-    "notes": "Answer P1: 0=buffer space available, 1=no buffer space",
+    "notes": "Set 1 (KY + space + 24-char text) keys the text; P1 is always a space. Set 2 (KY0;) stops Set 1; any value other than 0 is an error. Answer P1: 0=buffer space available, 1=no buffer space.",
     "formats": {
       "set": [
-        "KYP1P2P2P2P2P2P2P2P2P2P2P2P2P2P2P2P2P2P2P2P2P2P2P2P2;",
-        "KYP1;"
+        "KY P2P2P2P2P2P2P2P2P2P2P2P2P2P2P2P2P2P2P2P2P2P2P2P2;",
+        "KY0;"
       ],
       "read": "KY;",
       "answer": "KYP1;"
@@ -2625,16 +2628,16 @@
         "width": 1,
         "type": "enum",
         "enum": {
-          " ": "Set1: literal space",
-          "0": "Set2: stop"
+          "0": "Character buffer space",
+          "1": "No character buffer space"
         },
-        "description": "Control/placeholder"
+        "description": "Keyer buffer state (answer only)"
       },
       {
         "id": "P2",
         "type": "text",
         "width": 24,
-        "description": "Message text (fixed 24 characters, space-padded); A–Z, 0–9, space and symbols ' \" ( ) * + , – . / : = ? @ ; plus abbreviations BT, AR, AS, HH, SK, KN, BK, SN"
+        "description": "Message text (fixed 24 characters, space-padded); A–Z, a–z, 0–9, space and symbols ' \" ( ) * + , – . / : = ? @ plus abbreviations BT, AR, AS, HH, SK, KN, BK, SN. ';' cannot be used."
       }
     ]
   },
