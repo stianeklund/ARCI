@@ -1155,6 +1155,15 @@ void test_LK_lock_commands()
     testRadioManager->getLocalCATHandler().parseMessage("LK00;");
     TEST_ASSERT_FALSE(panelLock.load());
     TEST_ASSERT_EQUAL_UINT32(1, mockUsbSerial.sentMessages.size());
+
+    // AI0 and AI1 clients never get the announcement, even right after their own LK; read
+    for (const uint8_t ai : {uint8_t{0}, uint8_t{1}}) {
+        state.usbCdc0AiMode.store(ai);
+        testRadioManager->getLocalCATHandler().parseMessage("LK;");
+        mockUsbSerial.sentMessages.clear();
+        testRadioManager->setPanelLock(!panelLock.load(), radio::CommandSource::Panel);
+        TEST_ASSERT_TRUE(mockUsbSerial.sentMessages.empty());
+    }
     state.usbCdc0AiMode.store(savedAi);
     tearDownTestRadioManager();
 }
