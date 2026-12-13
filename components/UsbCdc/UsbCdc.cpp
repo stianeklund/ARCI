@@ -350,10 +350,29 @@ void UsbCdc::onLineStateChanged(uint8_t instance, bool dtr) {
     // A host app just opened or closed the port. Whatever is still buffered
     // was meant for nobody or for the app that left (lenient no-DTR mode keeps
     // buffering AI traffic), so it must not be replayed to the next client.
-    const char* const edge = dtr ? "opened" : "closed";
+    discardPendingTx(instance, dtr ? "opened by host" : "closed by host");
+}
+
+void UsbCdc::onBusStateChanged() {
+    // After a mount/unmount the host has forgotten the line state, so the next
+    // DTR assert is a fresh port open.
+    m_host_dtr[0] = false;
+    m_host_dtr[1] = false;
+    // A detach or reset drops TinyUSB's FIFO, so the ring may hold the tail of
+    // a frame whose head is gone, plus frames for a host that has left. Drained
+    // after the next attach, they would reach a client as a torn fragment and
+    // stale replies before any DTR edge could discard them.
+    if (!m_initialized) {
+        return;
+    }
+    discardPendingTx(0, "bus attach/detach");
+    discardPendingTx(1, "bus attach/detach");
+}
+
+void UsbCdc::discardPendingTx(uint8_t instance, const char* reason) {
     TxLock lock(m_tx_mutex[instance], kPortOpenLockWait);
     if (!lock.held()) {
-        ESP_LOGW(TAG, "CDC%d %s by host; TX lock busy, stale TX not discarded", instance, edge);
+        ESP_LOGW(TAG, "CDC%d %s; TX lock busy, stale TX not discarded", instance, reason);
         return;
     }
     const size_t staleRing = txBuffered(instance);
@@ -362,14 +381,7 @@ void UsbCdc::onLineStateChanged(uint8_t instance, bool dtr) {
     m_tx_tail[instance] = 0;
     (void)tud_cdc_n_write_clear(instance);
     m_tx_drain_interval_us[instance] = kTxDrainRetryUs;
-    ESP_LOGI(TAG, "CDC%d %s by host; discarded %zu stale TX bytes", instance, edge, staleRing + staleFifo);
-}
-
-void UsbCdc::onBusStateChanged() {
-    // After a mount/unmount the host has forgotten the line state, so the next
-    // DTR assert is a fresh port open.
-    m_host_dtr[0] = false;
-    m_host_dtr[1] = false;
+    ESP_LOGI(TAG, "CDC%d %s; discarded %zu stale TX bytes", instance, reason, staleRing + staleFifo);
 }
 
 size_t UsbCdc::txFreeSpace(uint8_t instance) {
