@@ -270,7 +270,7 @@ void test_frame_long_param_kept_in_original_message() {
     TEST_ASSERT_NOT_NULL(p0);
     TEST_ASSERT_TRUE(p0->wasTruncated());
 
-    // The KY stop form is a single '0' (spec "KYP1;"), stored without reformatting.
+    // The KY stop form (spec Set 2 "KY0;") keeps its single '0' payload as-is.
     const RadioCommand stop = parseSingle("KY0;", CommandSource::UsbCdc0);
     TEST_ASSERT_EQUAL(CommandType::Set, stop.type);
     TEST_ASSERT_TRUE(stop.getParamFast(0)->asString() == "0");

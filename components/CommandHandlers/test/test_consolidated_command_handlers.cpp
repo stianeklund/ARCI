@@ -2081,7 +2081,7 @@ void test_c1_sq_set_uses_spec_shape() {
     TEST_ASSERT_FALSE(c1SentPrefix(*mockRadioSerial, "SQ"));
 }
 
-// P1b: KY0; (spec "KYP1;", P1 = '0') stops keying as KY0; -- not "KY 0;".
+// P1b: KY0; (spec Set 2 "KY0;") stops keying as KY0; -- not "KY 0;".
 void test_c1_ky_stop_is_ky0() {
     c1Reset();
     testRadioManager->getLocalCATHandler().parseMessage("KY0;");
