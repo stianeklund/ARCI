@@ -309,12 +309,12 @@ public:
     // Send frames to a specific local interface (CDC0/CDC1/Display/Panel)
     void sendToSource(CommandSource src, std::string_view frames) const;
 
-    // Send a state-change frame to every interface that would hear it as AI output
-    // (per ForwardingPolicy) and to the display, never back to the interface it came from.
-    void routeToAIInterfaces(std::string_view frame, CommandSource origin) const;
+    // Send an unsolicited frame to every interface in AI2/AI4 (USB0/1, TCP0/1, display)
+    // except its origin. AI0/AI1 interfaces never receive it.
+    void announceToAIClients(std::string_view frame, CommandSource origin) const;
 
     // ARCI panel lock: CAT LK and ENT long-press. A change is announced as LK10;/LK00;
-    // to AI interfaces other than its origin; setting the current state announces nothing.
+    // to AI2/AI4 interfaces other than its origin; setting the current state announces nothing.
     void setPanelLock(bool locked, CommandSource origin);
 
     /**
