@@ -19,6 +19,11 @@ namespace radio
      *
      * Lock-free; requestRun() may race finishRun() from another task. Whichever side
      * wins the running flag owns the next run, so a request is never dropped.
+     *
+     * requestRun() stores rerunRequested_ then reads running_; finishRun() stores
+     * running_ then reads rerunRequested_. That store-then-load pair on two atomics
+     * only guarantees that at least one side sees the other's store under
+     * memory_order_seq_cst, so every operation here uses the seq_cst default.
      */
     class BootSyncGate
     {
@@ -31,21 +36,21 @@ namespace radio
             {
                 return true;
             }
-            rerunRequested_.store(true, std::memory_order_release);
+            rerunRequested_.store(true);
             // The runner may have released between the failed acquire and the store,
             // after it checked for a re-run request: take the run here in that case.
             return tryAcquire();
         }
 
         // Start of each run: requests made before it are covered by this run.
-        void beginRun() { rerunRequested_.store(false, std::memory_order_release); }
+        void beginRun() { rerunRequested_.store(false); }
 
         // End of a run. True when a re-run was requested and the caller still owns the
         // gate: it must run again. False: the gate is free and the caller exits.
         bool finishRun()
         {
-            running_.store(false, std::memory_order_release);
-            if (!rerunRequested_.exchange(false, std::memory_order_acq_rel))
+            running_.store(false);
+            if (!rerunRequested_.exchange(false))
             {
                 return false;
             }
@@ -53,15 +58,15 @@ namespace radio
         }
 
         // The owner could not start the task: free the gate.
-        void abandon() { running_.store(false, std::memory_order_release); }
+        void abandon() { running_.store(false); }
 
-        bool isRunning() const { return running_.load(std::memory_order_acquire); }
+        bool isRunning() const { return running_.load(); }
 
     private:
         bool tryAcquire()
         {
             bool expected = false;
-            return running_.compare_exchange_strong(expected, true, std::memory_order_acq_rel);
+            return running_.compare_exchange_strong(expected, true);
         }
 
         std::atomic<bool> running_{false};
