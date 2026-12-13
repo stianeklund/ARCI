@@ -138,20 +138,14 @@ namespace radio {
 
     /**
      * @brief Checks whether command prefix should be treated as SET even without parameters
-     * @ref ts590sg_cat_commands_v3.json
      *
      * Two categories:
-     * 1. Pure set-only commands (no read/answer in spec): BD, BU, CH, DN, EM, MK, MW, QD, QI, RC, SR, SV, UP, VV
+     * 1. Set-only commands in the spec table (BD, BU, CH, DN, EM, MK, MW, QD, QI, RC, SR,
+     *    SV, UP, VV). VS is not one: VS1/VS2 are set-only but VS0 is readable.
      * 2. Action commands where no-params still triggers action: RX (receive), TX (transmit)
-     *
-     * Note: VS1/VS2 are set-only but 3-char prefixes not handled here
      */
     CommandType CatParser::setOnlyCommandPrefixes(const std::string_view prefix) {
-        // Pure set-only commands per JSON spec
-        if (prefix == "BD" || prefix == "BU" || prefix == "CH" || prefix == "DN" ||
-            prefix == "EM" || prefix == "MK" || prefix == "MW" || prefix == "QD" ||
-            prefix == "QI" || prefix == "RC" || prefix == "SR" || prefix == "SV" ||
-            prefix == "UP" || prefix == "VV") {
+        if (cat::spec::isSetOnly(prefix)) {
             return CommandType::Set;
         }
         // Action commands - sending without params triggers the action

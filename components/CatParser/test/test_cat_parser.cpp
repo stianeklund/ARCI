@@ -12,79 +12,6 @@ static const char *TAG = "CAT_PARSER_TEST";
 
 // ============== PARSER UTILITY TESTS ==============
 
-void test_parseFrequency_valid_values() {
-    
-    // Test valid frequency values
-    TEST_ASSERT_EQUAL_UINT32(14150000UL, static_cast<uint32_t>(ParserUtils::parseFrequency("14150000")));
-    TEST_ASSERT_EQUAL_UINT32(7100000UL, static_cast<uint32_t>(ParserUtils::parseFrequency("07100000")));
-    TEST_ASSERT_EQUAL_UINT32(28074000UL, static_cast<uint32_t>(ParserUtils::parseFrequency("28074000")));
-    
-}
-
-void test_parseFrequency_boundary_values() {
-    
-    // Test boundary values
-    TEST_ASSERT_EQUAL_UINT32(30000UL, static_cast<uint32_t>(ParserUtils::parseFrequency("00030000")));
-    TEST_ASSERT_EQUAL_UINT32(60000000UL, static_cast<uint32_t>(ParserUtils::parseFrequency("60000000")));
-    
-}
-
-void test_parseFrequency_invalid_values() {
-    
-    // Test invalid frequency values should return 0
-    TEST_ASSERT_EQUAL_UINT32(0UL, static_cast<uint32_t>(ParserUtils::parseFrequency("")));
-    TEST_ASSERT_EQUAL_UINT32(0UL, static_cast<uint32_t>(ParserUtils::parseFrequency("invalid")));
-    TEST_ASSERT_EQUAL_UINT32(0UL, static_cast<uint32_t>(ParserUtils::parseFrequency("14150ABC")));
-    
-}
-
-void test_parseInt_valid_values() {
-    
-    // Test valid integer parsing
-    TEST_ASSERT_EQUAL_INT(123, ParserUtils::parseInt("123"));
-    TEST_ASSERT_EQUAL_INT(0, ParserUtils::parseInt("0"));
-    TEST_ASSERT_EQUAL_INT(255, ParserUtils::parseInt("255"));
-    TEST_ASSERT_EQUAL_INT(1, ParserUtils::parseInt("1"));
-    
-}
-
-void test_parseInt_with_whitespace() {
-    
-    // Test parsing with whitespace
-    TEST_ASSERT_EQUAL_INT(123, ParserUtils::parseInt(" 123"));
-    TEST_ASSERT_EQUAL_INT(123, ParserUtils::parseInt("  123"));
-    TEST_ASSERT_EQUAL_INT(123, ParserUtils::parseInt("\t123"));
-    
-}
-
-void test_parseInt_invalid_values() {
-    
-    // Test invalid integer values should return -1
-    TEST_ASSERT_EQUAL_INT(-1, ParserUtils::parseInt(""));
-    TEST_ASSERT_EQUAL_INT(-1, ParserUtils::parseInt("invalid"));
-    TEST_ASSERT_EQUAL_INT(-1, ParserUtils::parseInt("12A"));
-    
-}
-
-void test_parseBool_valid_values() {
-    
-    // Test valid boolean values
-    TEST_ASSERT_TRUE(ParserUtils::parseBool("1"));
-    TEST_ASSERT_FALSE(ParserUtils::parseBool("0"));
-    
-}
-
-void test_parseBool_invalid_values() {
-    
-    // Test invalid boolean values should return false
-    TEST_ASSERT_FALSE(ParserUtils::parseBool(""));
-    TEST_ASSERT_FALSE(ParserUtils::parseBool("2"));
-    TEST_ASSERT_FALSE(ParserUtils::parseBool("true"));
-    TEST_ASSERT_FALSE(ParserUtils::parseBool("false"));
-    TEST_ASSERT_FALSE(ParserUtils::parseBool("10"));
-    
-}
-
 void test_isValidCAT_valid_commands() {
 
     // Test valid CAT command formats
@@ -148,28 +75,30 @@ void test_getParameters_without_params() {
 void test_validate_FA_parameters(void) {
     // FA carries an 11-digit frequency; ParserUtils must round-trip it and preserve
     // leading zeros in the extracted parameter substring.
-    TEST_ASSERT_EQUAL_UINT32(14150000UL,
-                             static_cast<uint32_t>(ParserUtils::parseFrequency("00014150000")));
-    TEST_ASSERT_TRUE(ParserUtils::getParameters("FA00014150000;") == "00014150000");
+    const std::string_view params = ParserUtils::getParameters("FA00014150000;");
+    TEST_ASSERT_TRUE(params == "00014150000");
+    const auto frequency = ParserUtils::parseNumber<uint64_t>(params);
+    TEST_ASSERT_TRUE(frequency.has_value());
+    TEST_ASSERT_EQUAL_UINT32(14150000UL, static_cast<uint32_t>(*frequency));
 
-    // Non-numeric frequency payloads are rejected (parseFrequency returns 0).
-    TEST_ASSERT_EQUAL_UINT32(0UL, static_cast<uint32_t>(ParserUtils::parseFrequency("14150ABC")));
+    // Non-numeric frequency payloads are rejected.
+    TEST_ASSERT_FALSE(ParserUtils::parseNumber<uint64_t>("14150ABC").has_value());
 }
 
 void test_validate_MD_parameters() {
     // MD carries a single-digit mode; ParserUtils::getParameters extracts it and
-    // parseInt converts each valid mode 1-9 to its integer value.
+    // parseNumber converts each valid mode 1-9 to its integer value.
     for (int mode = 1; mode <= 9; ++mode) {
         const std::string frame = "MD" + std::to_string(mode) + ";";
         const std::string_view params = ParserUtils::getParameters(frame);
         TEST_ASSERT_EQUAL_INT(1, static_cast<int>(params.length()));
-        TEST_ASSERT_EQUAL_INT(mode, ParserUtils::parseInt(params));
+        TEST_ASSERT_EQUAL_INT(mode, ParserUtils::parseNumber<int>(params).value_or(-1));
     }
 
     // A bare "MD;" is a query with no parameter.
     TEST_ASSERT_TRUE(ParserUtils::getParameters("MD;").empty());
     // Non-numeric mode payloads fail integer parsing.
-    TEST_ASSERT_EQUAL_INT(-1, ParserUtils::parseInt("X"));
+    TEST_ASSERT_FALSE(ParserUtils::parseNumber<int>("X").has_value());
 }
 
 // ============== EDGE CASE TESTS ==============
@@ -232,17 +161,6 @@ void test_ui_command_parameters() {
 }
 
 extern "C" void run_cat_parser_tests(void) {
-    RUN_TEST(test_parseFrequency_valid_values);
-    RUN_TEST(test_parseFrequency_boundary_values);
-    RUN_TEST(test_parseFrequency_invalid_values);
-    
-    RUN_TEST(test_parseInt_valid_values);
-    RUN_TEST(test_parseInt_with_whitespace);
-    RUN_TEST(test_parseInt_invalid_values);
-    
-    RUN_TEST(test_parseBool_valid_values);
-    RUN_TEST(test_parseBool_invalid_values);
-    
     RUN_TEST(test_isValidCAT_valid_commands);
     RUN_TEST(test_isValidCAT_invalid_commands);
     
