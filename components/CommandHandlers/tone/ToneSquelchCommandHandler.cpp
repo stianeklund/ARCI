@@ -394,11 +394,13 @@ std::optional<int> ToneSquelchCommandHandler::parseSquelchLevel(const RadioComma
     if (params.size() != 4 || params.front() != '0') {
         return std::nullopt;
     }
-    const auto level = cat::ParserUtils::parseNumber<int>(params.substr(1));
-    if (!level || *level < MIN_SQUELCH_LEVEL || *level > MAX_SQUELCH_LEVEL) {
+    // Unsigned parse: from_chars<int> would accept a sign ("SQ0-00;").
+    const auto level = cat::ParserUtils::parseNumber<unsigned>(params.substr(1));
+    static_assert(MIN_SQUELCH_LEVEL == 0, "an unsigned level needs no lower bound check");
+    if (!level || *level > static_cast<unsigned>(MAX_SQUELCH_LEVEL)) {
         return std::nullopt;
     }
-    return level;
+    return static_cast<int>(*level);
 }
 
 int ToneSquelchCommandHandler::parseDcsCode(const RadioCommand& command) const {
