@@ -9,6 +9,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "freertos/task.h"
+#include "static_task_join.h"
 
 namespace radio {
 
@@ -116,6 +117,10 @@ private:
     std::array<StackType_t, kAsyncTaskStackBytes> asyncTaskStack_{};
     QueueHandle_t asyncQueue_ = nullptr;
     TaskHandle_t asyncTaskHandle_ = nullptr;
+    // The destructor queues this to stop the worker; executeSlotAsync() rejects it
+    // (it is >= kMacroSlotCount), so no caller can queue it.
+    static constexpr uint8_t kStopWorkerSlot = 0xFF;
+    StaticTaskJoin asyncTaskJoin_;
     static void asyncWorkerTask(void* pvParameters);
 
     /**

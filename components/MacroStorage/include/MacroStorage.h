@@ -4,6 +4,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "rtos_mutex.h"
+#include "static_task_join.h"
 #include <array>
 #include <atomic>
 #include <cstddef>
@@ -238,7 +239,7 @@ private:
     void schedulePersist() const;
 
     static void persistTaskEntry(void* arg);
-    [[noreturn]] void persistLoop();
+    void persistLoop();  // Returns once the destructor asks the task to stop
 
     // Persist task only: nvs_set_blob(persistBuffer_) + nvs_commit.
     esp_err_t writeBlobToNvs();
@@ -260,6 +261,8 @@ private:
     StaticTask_t persistTaskTcb_{};
     std::array<StackType_t, kPersistTaskStackBytes> persistTaskStack_{};
     TaskHandle_t persistTask_ = nullptr;
+    std::atomic<bool> stopPersistTask_{false};  // Set by the destructor only
+    StaticTaskJoin persistTaskJoin_;
 
     static constexpr const char* TAG = "MacroStorage";
 };

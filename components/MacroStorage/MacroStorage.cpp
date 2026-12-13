@@ -58,7 +58,11 @@ MacroBlobFormat decodeMacroBlob(const uint8_t* bytes, size_t size, MacroStorageD
 
 MacroStorage::~MacroStorage() {
     if (persistTask_ != nullptr) {
-        vTaskDelete(persistTask_);
+        // The task finishes a write in progress, then parks. The join keeps the TCB
+        // and stack, which are members, alive until the task is off the CPU.
+        stopPersistTask_.store(true);
+        xTaskNotifyGive(persistTask_);
+        persistTaskJoin_.join(persistTask_);
         persistTask_ = nullptr;
     }
     if (nvsHandle_ != 0) {
@@ -152,13 +156,18 @@ void MacroStorage::schedulePersist() const {
 }
 
 void MacroStorage::persistTaskEntry(void* arg) {
-    static_cast<MacroStorage*>(arg)->persistLoop();
+    auto* self = static_cast<MacroStorage*>(arg);
+    self->persistLoop();
+    self->persistTaskJoin_.park();
 }
 
 void MacroStorage::persistLoop() {
     while (true) {
         // Notifications coalesce: several changes before we wake cost one write.
         ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+        if (stopPersistTask_.load()) {
+            return;
+        }
 
         {
             RtosLockGuard<RtosMutex> lock(cacheMutex_);

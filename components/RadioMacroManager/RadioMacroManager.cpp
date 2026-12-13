@@ -40,7 +40,11 @@ RadioMacroManager::RadioMacroManager(RadioManager &radioManager)
 
 RadioMacroManager::~RadioMacroManager() {
     if (asyncTaskHandle_ != nullptr) {
-        vTaskDelete(asyncTaskHandle_);
+        // Front of the queue: the worker stops after the macro it is running, if
+        // any, and before queued ones. The join keeps the TCB and stack, which are
+        // members, alive until the worker is off the CPU.
+        xQueueSendToFront(asyncQueue_, &kStopWorkerSlot, portMAX_DELAY);
+        asyncTaskJoin_.join(asyncTaskHandle_);
         asyncTaskHandle_ = nullptr;
     }
     if (asyncQueue_ != nullptr) {
@@ -54,12 +58,16 @@ void RadioMacroManager::asyncWorkerTask(void *pvParameters) {
     uint8_t slot = 0;
     while (true) {
         if (xQueueReceive(self->asyncQueue_, &slot, portMAX_DELAY) == pdTRUE) {
+            if (slot == kStopWorkerSlot) {
+                break;
+            }
             // Runs OUTSIDE the dispatch lock. Each inner CAT command still goes
             // through dispatchMessage individually, acquiring/releasing the lock
             // briefly per command rather than holding it for the whole macro.
             self->executeSlot(slot);
         }
     }
+    self->asyncTaskJoin_.park();
 }
 
 esp_err_t RadioMacroManager::executeSlotAsync(uint8_t slot) {
