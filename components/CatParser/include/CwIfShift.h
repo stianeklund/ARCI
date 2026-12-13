@@ -10,9 +10,9 @@
  * and an unlisted value the closest lower step (633 -> 600). IS is rejected in
  * every mode other than CW/CW-R.
  *
- * Menu EX040 (sidetone/pitch) has 15 settings, 0-14, assumed to be the same
- * 300-1000 Hz / 50 Hz grid. A shift equal to the pitch centres the passband on
- * the tone being heard.
+ * Menu EX040 (sidetone/pitch) uses the same grid: settings 0-14 are 300-1000 Hz
+ * in 50 Hz steps (manual, EX menu table). A shift equal to the pitch centres the
+ * passband on the tone being heard.
  */
 namespace radio::cat::cw_if_shift {
 
