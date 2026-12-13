@@ -360,6 +360,17 @@ void test_frame_IS_drops_literal_space() {
     TEST_ASSERT_TRUE(is.getParamFast(0)->asString() == "0100");
 }
 
+// TC: "TC P1;" for set and answer. The space is dropped so getIntParam() parses P1.
+void test_frame_TC_drops_literal_space() {
+    const RadioCommand set = parseSingle("TC 1;", CommandSource::UsbCdc0);
+    TEST_ASSERT_EQUAL(CommandType::Set, set.type);
+    TEST_ASSERT_TRUE(set.getParamFast(0)->asString() == "1");
+
+    const RadioCommand answer = parseSingle("TC 0;", CommandSource::Remote);
+    TEST_ASSERT_EQUAL(CommandType::Answer, answer.type);
+    TEST_ASSERT_TRUE(answer.getParamFast(0)->asString() == "0");
+}
+
 extern "C" void run_cat_parser_frame_tests(void) {
     // determineCommandType matrix
     RUN_TEST(test_frame_FA_bare_is_read);
@@ -396,4 +407,5 @@ extern "C" void run_cat_parser_frame_tests(void) {
     RUN_TEST(test_frame_read_selector_ranges_follow_spec);
     RUN_TEST(test_frame_fixed_width_digits_keep_width);
     RUN_TEST(test_frame_IS_drops_literal_space);
+    RUN_TEST(test_frame_TC_drops_literal_space);
 }

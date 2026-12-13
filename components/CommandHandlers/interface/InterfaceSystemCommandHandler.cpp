@@ -1,4 +1,5 @@
 #include "InterfaceSystemCommandHandler.h"
+#include "CatSetFrame.h"
 #include <algorithm>
 #include <atomic>
 #include "RadioManager.h"
@@ -635,7 +636,8 @@ namespace radio
 
         if (isSet(cmd))
         {
-            const int tcState = getIntParam(cmd, 0, -1);
+            // Spec "TC P1;": the space is mandatory, so "TC1;" is rejected like the radio does.
+            const int tcState = cat::spec::validateSet(cmd.originalMessage) ? getIntParam(cmd, 0, -1) : -1;
             if (!isValidTerminalControlState(tcState))
             {
                 ESP_LOGW(TAG, "Invalid terminal control state in '%s'", cmd.originalMessage.c_str());
@@ -653,8 +655,12 @@ namespace radio
 
         if (cmd.type == CommandType::Answer)
         {
-            // Use unified routing for TC answers
-            const int tcState = getIntParam(cmd, 0, TC_ON);
+            const int tcState = getIntParam(cmd, 0, -1);
+            if (!isValidTerminalControlState(tcState))
+            {
+                ESP_LOGW(TAG, "TC answer with invalid state '%s', not forwarding", cmd.originalMessage.c_str());
+                return true;
+            }
             const std::string response = formatTCResponse(tcState);
             routeAnswerResponse(cmd, response, usbSerial, rm);
             return true;
