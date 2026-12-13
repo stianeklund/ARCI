@@ -1305,6 +1305,9 @@ namespace {
     void test_RL_cache_invalidated_by_NR_mode_change() {
         setUpTestRadioManager();
         testRadioManager->clearCommandCache();
+        // The suite shares one RadioManager: the previous test's RL; is still inside
+        // the 200 ms refresh guard and would suppress the query this test expects.
+        testRadioManager->getState().queryTracker.clear();
         const auto sent = [](const MockSerialHandler &serial, const char *frame) {
             return std::find(serial.sentMessages.begin(), serial.sentMessages.end(), frame) !=
                    serial.sentMessages.end();
