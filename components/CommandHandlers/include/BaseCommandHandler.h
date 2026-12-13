@@ -72,6 +72,16 @@ protected:
     static bool forwardSpecSet(const RadioCommand& command, ISerialChannel& radioSerial);
 
     /**
+     * @brief True when the frame is one of the command's spec read forms.
+     *
+     * For reads that are forwarded to the radio as typed (MR, EQ, SS, SU, AS): a
+     * frame the spec does not list as a read, such as a bare "MR;" for a command
+     * whose read needs a selector, is rejected here instead of drawing "?;" from
+     * the radio. Logs the rejection.
+     */
+    static bool isSpecRead(const RadioCommand& command);
+
+    /**
      * @brief Send a response to USB/host
      * @param usbSerial USB serial interface
      * @param responseStr The response string to send (including semicolon)

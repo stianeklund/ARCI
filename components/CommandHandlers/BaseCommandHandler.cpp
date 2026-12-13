@@ -92,6 +92,15 @@ namespace radio {
         return true;
     }
 
+    bool BaseCommandHandler::isSpecRead(const RadioCommand &command) {
+        if (cat::spec::validate(command.originalMessage, cat::spec::FrameKind::Read)) {
+            return true;
+        }
+        ESP_LOGW(BaseCommandHandler::TAG, "%s read rejected by spec: %s", command.command.c_str(),
+                 command.originalMessage.c_str());
+        return false;
+    }
+
     void BaseCommandHandler::sendToUSB(ISerialChannel &usbSerial, const std::string_view responseStr) {
         if (responseStr.empty()) [[unlikely]] {
             ESP_LOGW(BaseCommandHandler::TAG, "Attempted to send empty response to USB");
