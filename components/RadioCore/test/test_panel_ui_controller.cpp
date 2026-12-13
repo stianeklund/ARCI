@@ -140,6 +140,33 @@ namespace {
         TEST_ASSERT_FALSE(f.rm->isUIModeActive());
         TEST_ASSERT_TRUE_MESSAGE(f.radioSerial->sentMessages.empty(), "a timed-out popup applies nothing");
     }
+    // IF shift in CW: the radio applies 300-1000 Hz in 50 Hz steps (manual, IS).
+    void test_if_shift_follows_radio_range() {
+        UiFixture f;
+        f.rm->getState().mode.store(3);  // CW
+        f.rm->setIfShift(633);
+        TEST_ASSERT_TRUE_MESSAGE(f.radioSent("IS 0600;"), "633 Hz is applied as the lower step, 600");
+        f.rm->setIfShift(5000);
+        TEST_ASSERT_TRUE_MESSAGE(f.radioSent("IS 1000;"), "the shift clamps to 1000 Hz");
+        f.rm->setIfShift(0);
+        TEST_ASSERT_TRUE_MESSAGE(f.radioSent("IS 0300;"), "the shift clamps to 300 Hz");
+        f.rm->exitUIMode(false);
+    }
+
+    // Reset centres the passband on the CW pitch (EX040 setting 10 = 800 Hz), or on
+    // the middle of the range while the pitch is unknown. It never sends IS 0000;.
+    void test_if_shift_reset_centres_on_cw_pitch() {
+        UiFixture f;
+        f.rm->getState().mode.store(7);  // CW-R
+        f.rm->resetIfShift();
+        TEST_ASSERT_TRUE_MESSAGE(f.radioSent("IS 0650;"), "unknown pitch: middle of 300-1000");
+
+        f.radioSerial->sentMessages.clear();
+        f.rm->getExtendedMenuState().setValue("040", "10");
+        f.rm->resetIfShift();
+        TEST_ASSERT_TRUE_MESSAGE(f.radioSent("IS 0800;"), "EX040 setting 10 is an 800 Hz pitch");
+        TEST_ASSERT_FALSE(f.radioSent("IS 0000;"));
+    }
 } // namespace
 
 extern "C" void run_panel_ui_controller_tests(void) {
@@ -149,4 +176,6 @@ extern "C" void run_panel_ui_controller_tests(void) {
     RUN_TEST(test_proc_level_adjust_sends_both_levels);
     RUN_TEST(test_detent_waits_for_a_popup_switch_under_the_lock);
     RUN_TEST(test_ui_timeout_dismisses_without_applying);
+    RUN_TEST(test_if_shift_follows_radio_range);
+    RUN_TEST(test_if_shift_reset_centres_on_cw_pitch);
 }
