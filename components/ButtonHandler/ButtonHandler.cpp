@@ -1106,8 +1106,8 @@ void ButtonHandler::handleSplitButton(MatrixButton &)
     m_radioManager.toggleSplit(/*copyVfoBeforeEnable*/ false);
 }
 
-// ENT long press: local-only panel lock. It blocks panel input without telling the
-// radio (the radio's own LK state is separate).
+// ENT long press: ARCI panel lock. It blocks panel input without telling the radio.
+// CAT LK reads and sets this same state; the radio's own LK lock is never used.
 void ButtonHandler::handleLockButton(MatrixButton &button)
 {
     if (!button.wasLongPressed()) {
