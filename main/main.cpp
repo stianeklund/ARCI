@@ -319,7 +319,11 @@ void initializeMultiEncoderHandler()
 
 void initializeSystemComponents()
 {
-    encoderHandler.setup();
+    // Front-panel I/O degrades gracefully: CAT over USB/TCP still works without the knob.
+    if (const esp_err_t err = encoderHandler.setup(); err != ESP_OK)
+    {
+        ESP_LOGE(TAG, "Main tuning encoder unavailable: %s", esp_err_to_name(err));
+    }
     ESP_ERROR_CHECK(radioManager.getMacroStorage().init()); // the only macro_persist task
     radioManager.setMacroManager(&radioMacroManager);
     ESP_ERROR_CHECK(radioSerial.setupUart(57600, PIN_UART1_TX, PIN_UART1_RX));

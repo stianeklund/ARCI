@@ -7,6 +7,7 @@
 #include "freertos/task.h"
 #include "freertos/semphr.h"
 #include "../../RadioCore/include/RadioManager.h" // Include RadioManager header
+#include "static_task_join.h"
 #include <atomic>
 
 // Mode enumeration for type safety and readability
@@ -24,7 +25,17 @@ public:
     EncoderHandler(gpio_num_t pinA, gpio_num_t pinB, radio::RadioManager *radioManager);
     ~EncoderHandler();
 
-    void setup();
+    // The PCNT unit, the wake ISRs and the task all hold `this`.
+    EncoderHandler(const EncoderHandler &) = delete;
+    EncoderHandler &operator=(const EncoderHandler &) = delete;
+    EncoderHandler(EncoderHandler &&) = delete;
+    EncoderHandler &operator=(EncoderHandler &&) = delete;
+
+    /// Claims a PCNT unit, two channels and the wake ISRs on both pins. On failure
+    /// everything claimed so far is released and the knob stays inert.
+    /// ESP_ERR_INVALID_STATE if setup() already succeeded on this instance.
+    esp_err_t setup();
+    /// Starts the encoder task; does nothing unless setup() succeeded.
     void start();
     void stop();
     void task(bool movementDetected);
@@ -37,8 +48,9 @@ private:
     const gpio_num_t m_pinB;
     radio::RadioManager *m_radioManager; // Pointer to the RadioManager object
     TaskHandle_t m_taskHandle;
-    SemaphoreHandle_t m_movementSemaphore; // Semaphore for event-driven processing
-    SemaphoreHandle_t m_stopSemaphore{nullptr}; // Semaphore for clean shutdown synchronization
+    StaticSemaphore_t m_movementSemaphoreBuffer{};
+    SemaphoreHandle_t m_movementSemaphore; // Given by the wake ISR and by stop()
+    StaticTaskJoin m_taskJoin; // stop() waits here until the task has parked
     std::atomic<bool> m_running{false};
 
     std::atomic<int64_t> m_lastMovementTime; // Written by the wake ISR, read by the task
@@ -73,12 +85,22 @@ private:
     int32_t selectStepDiscrete(bool fine, Mode mode) const;
     uint64_t snapToStepGrid(uint64_t frequency, int32_t stepSize) const;
 
-    static void encoderTask(void* arg);
+    esp_err_t configureHardware();
+    // Removes the wake ISRs and waits until no core can still be running one.
+    void removeWakeIsrs();
+    void releasePcnt();
+
+    [[noreturn]] static void encoderTask(void* arg);
     // Lightweight GPIO ISR that wakes the task on any edge; PCNT does the counting
     static void IRAM_ATTR wakeIsrHandler(void* arg);
 
     // PCNT (pulse counter) quadrature decoding
     pcnt_unit_handle_t m_pcntUnit = nullptr;
+    pcnt_channel_handle_t m_pcntChannelA = nullptr; // A edges, B level
+    pcnt_channel_handle_t m_pcntChannelB = nullptr; // B edges, A level
+    bool m_pcntEnabled = false; // pcnt_unit_enable() succeeded; must disable before delete
+    bool m_wakeIsrAddedA = false;
+    bool m_wakeIsrAddedB = false;
     bool m_pcntReady = false; // Set once setup() has the PCNT unit counting
     int m_lastPcntCount = 0;
 };
