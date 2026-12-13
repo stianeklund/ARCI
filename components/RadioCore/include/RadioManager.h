@@ -7,7 +7,6 @@
 #include <optional>
 #include <string_view>
 #include "freertos/FreeRTOS.h"
-#include "freertos/queue.h"
 #include "freertos/task.h"
 #include "rtos_mutex.h"
 #include "CATHandler.h"
@@ -15,8 +14,7 @@
 #include "RadioState.h"
 #include "ISerialChannel.h"
 #include "PacedRadioChannel.h"
-#include "RadioTxCoalescer.h"
-#include "RadioTxBarrier.h"
+#include "RadioTxScheduler.h"
 #include "BootSyncGate.h"
 
 namespace tcp_cat_bridge
@@ -757,14 +755,16 @@ namespace radio
     private:
         // Core components
         RadioState state_;
-        ISerialChannel &radioSerial_;
         ISerialChannel &usbSerial_;
-        // ISerialChannel adapter handed to the 4 CATHandlers below in place of
-        // radioSerial_ directly, so that command handlers calling sendMessage()
-        // on "the radio" (BaseCommandHandler::sendToRadio) go through the paced
-        // TX queue (sendRadioCommand) instead of writing the UART inline. See
-        // PacedRadioChannel.h.
+        // ISerialChannel adapter handed to the 4 CATHandlers below in place of the
+        // radio serial, so that command handlers calling sendMessage() on "the radio"
+        // (BaseCommandHandler::sendToRadio) go through the paced TX queue
+        // (sendRadioCommand) instead of writing the UART inline. See PacedRadioChannel.h.
         PacedRadioChannel pacedRadioSerial_;
+        // The only writer of the radio UART: paced queue, drainer, FA/FB coalescing, RX
+        // barrier, power-off gate, wire attribution record. mutable: the send forwarders
+        // are const (they run on the const dispatch path).
+        mutable RadioTxScheduler radioTx_;
         ISerialChannel *displaySerial_ = nullptr; // Optional mirror sink for SET commands
         ISerialChannel *usbCdc1Serial_ = nullptr; // Optional second CDC output (CDC1)
         tcp_cat_bridge::TcpCatBridge *tcp0Bridge_ = nullptr; // Optional TCP port 0 bridge
@@ -779,62 +779,11 @@ namespace radio
         std::unique_ptr<CATHandler> macroHandler_; // For internal macro commands (Macro source)
         mutable RtosRecursiveMutex dispatchMutex_; // Serializes CAT command dispatch (recursive allows nested macro execution)
 
-        // Global radio-TX pacing queue (replaces the former mutex + inline-sleep gate).
-        // The TS-590SG rejects (?;) commands that arrive faster than it can process, so
-        // the aggregate wire rate to the radio must be bounded (commit f9ab2b6). The old
-        // gate held a mutex across a pacing vTaskDelay; because callers hold the recursive
-        // dispatchMutex_ (via dispatchMessageEx) while sending, that parked the global
-        // dispatch lock on a sleep and stalled radio_task's answer processing — and thus
-        // the remote display. Now sendRadioCommand only validates and enqueues (never
-        // blocks), and a single dedicated drainer task (radioTxDrainTask) owns the min-gap
-        // pacing and the UART write, off every lock. That keeps the aggregate rate bound
-        // while restoring the no-sleep-under-lock invariant (commit 0ac2d8d).
-        //
-        // Queue sizing, the background-producer backpressure helpers and the power-off
-        // TX gate predicate are protected (not private) so unit tests can reach them via
+        // Test hooks below are protected (not private) so unit tests can reach them via
         // TestRadioManager.
     protected:
-        // Depth 64: the drainer writes one frame per 10 ms tick (~100 cmds/s, see
-        // radioTxPacingRemainingUs), so a full queue is roughly 0.64 s of backlog. Sized
-        // for concurrent interactive producers (panel + USB/TCP clients via
-        // PacedRadioChannel); bulk background producers do not rely on depth, they wait for
-        // headroom via sendBackgroundRadioCommand. Absolute FA/FB sets never stack up: they
-        // are coalesced to one queued set per VFO (RadioTxCoalescer).
-        static constexpr size_t RADIO_TX_QUEUE_DEPTH = 64;
-        // Slots bulk background producers (boot sequence, transverter menu sync) must
-        // leave free so interactive traffic (CAT clients, panel) is never dropped while
-        // a long background burst is in flight.
-        static constexpr size_t RADIO_TX_INTERACTIVE_RESERVE = 16;
-        static_assert(RADIO_TX_INTERACTIVE_RESERVE < RADIO_TX_QUEUE_DEPTH,
-                      "interactive reserve must leave room for background traffic");
-
-        // Pure headroom decision for background producers: true when enqueueing one
-        // more background command still leaves the interactive reserve free.
-        static constexpr bool hasBackgroundTxHeadroom(const size_t spacesAvailable)
-        {
-            return spacesAvailable > RADIO_TX_INTERACTIVE_RESERVE;
-        }
-
-        // Frames sendRadioCommand still lets through after a user power-off
-        // (powerOffRequestTime > 0). Any other traffic to the RRC-1258 wakes it back
-        // up, so only PS0; (power-off repeats and replies to the RRC's PS; poll) and RX
-        // (never block returning the radio to receive) pass. PS1; is blocked on purpose:
-        // every local PS1 set (any local source) clears powerOffRequestTime before it is
-        // sent, so a PS1; reaching the gate is the radio-answer echo during the
-        // power-off debounce.
-        static constexpr bool isAllowedWhilePoweredOff(const std::string_view frame)
-        {
-            return frame == "PS0;" || frame.starts_with("RX");
-        }
-
-        // sendRadioCommand for bulk background producers running in their own task.
-        // Blocks (1-tick vTaskDelay polls) until the queue has more than
-        // RADIO_TX_INTERACTIVE_RESERVE free slots, so the drainer sets the pace and the
-        // background burst never starves interactive traffic. Returns false without
-        // sending once the interface is powered off (traffic to the RRC-1258 after a
-        // user power-off wakes it back up), or when sendRadioCommand rejects/drops.
-        // Never call under dispatchMutex_.
-        bool sendBackgroundRadioCommand(std::string_view command) const;
+        // RadioTxScheduler::sendBackground (see there). Never call under dispatchMutex_.
+        bool sendBackgroundRadioCommand(std::string_view command) const { return radioTx_.sendBackground(command); }
 
         // EX menus read by syncTransverterMenuSettings(): EX056 transverter enable,
         // EX059 HF / EX060 VHF linear amplifier control, EX085 DRV connector function.
@@ -854,73 +803,7 @@ namespace radio
             return false;
         }
 
-        // Nominal gap between the starts of two radio writes.
-        static constexpr uint64_t RADIO_TX_MIN_GAP_US = 10'000;
-        // The drainer can only sleep in whole 10 ms ticks and stamps a write shortly
-        // after the tick that woke it. Without slack the 10 ms deadline always lands just
-        // past the next tick, so every frame costs two ticks (20 ms, ~50 frames/s). The
-        // slack lets the next tick satisfy the deadline: the hard floor between write
-        // starts is 8 ms (still >3x the 2.4 ms wire time of a 14-byte frame at 57600
-        // baud) and the steady-state gap is one tick, ~100 frames/s.
-        static constexpr uint64_t RADIO_TX_GAP_WAKE_SLACK_US = 2'000;
-        static_assert(RADIO_TX_GAP_WAKE_SLACK_US < RADIO_TX_MIN_GAP_US, "slack must leave a real gap");
-
-        // Pure pacing decision for the drainer: microseconds it must still wait before
-        // the next write, given when the previous write started (0 = never written).
-        static constexpr uint64_t radioTxPacingRemainingUs(const uint64_t lastTxStartUs, const uint64_t nowUs)
-        {
-            constexpr uint64_t requiredGapUs = RADIO_TX_MIN_GAP_US - RADIO_TX_GAP_WAKE_SLACK_US;
-            if (lastTxStartUs == 0 || nowUs < lastTxStartUs)
-            {
-                return 0;
-            }
-            const uint64_t elapsedUs = nowUs - lastTxStartUs;
-            return elapsedUs >= requiredGapUs ? 0 : requiredGapUs - elapsedUs;
-        }
-
     private:
-        // CAT frames are short; 64 matches SerialHandler::MAX_MESSAGE_LENGTH (the wire cap).
-        static constexpr size_t RADIO_TX_CMD_MAX = 64;
-        struct RadioTxItem
-        {
-            char data[RADIO_TX_CMD_MAX];
-            uint8_t len;
-            // Not None: a marker for the newest FA/FB set held in radioTxCoalescer_ (len 0)
-            RadioTxCoalescer::Kind coalesced;
-            uint64_t enqueueUs; // esp_timer at enqueue; drainer reports enqueue->wire latency
-            uint64_t seq;       // radioTxBarrier_ stamp: an RX cancels keying frames before it
-        };
-        // Enqueues a marker for an absolute FA/FB set, or replaces the set that is still
-        // waiting in the queue. Production path only (needs radioTxQueue_).
-        bool enqueueCoalescedRadioSet(RadioTxCoalescer::Kind kind, std::string_view command) const;
-        // Enqueues command as a normal frame at the back of the queue and closes the open
-        // coalescer slots behind it. Caller holds radioTxEnqueueMutex_. False when full.
-        bool enqueueNormalFrameLocked(std::string_view command, uint64_t nowUs) const;
-        // Queue-full accounting shared by every enqueue path (profiler, counter, W log).
-        void recordRadioTxDrop(std::string_view command) const;
-        mutable RadioTxCoalescer radioTxCoalescer_;
-        // Sequence stamps and the RX barrier for keying frames (see RadioTxBarrier).
-        mutable RadioTxBarrier radioTxBarrier_;
-        // Guards radioTxCoalescer_ and radioTxBarrier_, and keeps each stamp + enqueue
-        // atomic so queue order matches stamp order. Held only for a memcpy and a
-        // non-blocking xQueueSend (producers) or a slot take and barrier check (drainer);
-        // never with a sleep or a UART write.
-        mutable RtosMutex radioTxEnqueueMutex_;
-        // Serializes the drainer's final cancellation check + UART write with the urgent
-        // direct-write fallback. Lock order: wire -> enqueue. Never taken under the
-        // enqueue lock or with a sleep; held only across one frame's UART write.
-        mutable RtosMutex radioTxWireMutex_;
-        // Frames dropped because the radio-TX queue was full (all producers, since boot).
-        mutable std::atomic<uint32_t> radioTxDropCount_{0};
-        QueueHandle_t radioTxQueue_ = nullptr;
-        StaticQueue_t radioTxQueueControl_{};                                   // static queue control block
-        uint8_t radioTxQueueStorage_[RADIO_TX_QUEUE_DEPTH * sizeof(RadioTxItem)]{}; // static item storage
-        TaskHandle_t radioTxDrainTaskHandle_ = nullptr;
-        static void radioTxDrainTask(void *pvParameters);
-        // Start time of the previous radio write. Owned EXCLUSIVELY by radioTxDrainTask once
-        // tasks start, so it needs no lock.
-        mutable uint64_t lastRadioTxUs_ = 0;
-
         // Statistics and monitoring. mutable: incremented from the const dispatch path
         // (dispatchMessageEx), which runs on many tasks, so the counters are atomic.
         mutable std::atomic<uint32_t> totalCommandsProcessed_{0};
@@ -988,23 +871,13 @@ namespace radio
         // command handlers writing through it are paced like every other radio TX.
         friend class PacedRadioChannel;
 
-        // Allocation-free radio send helpers. Return true when the command was
-        // handed off (enqueued in production, or sent inline in unit-test
-        // builds), false when validation rejected it or the paced queue was
-        // full. After a user power-off, frames not allowed by
-        // isAllowedWhilePoweredOff are suppressed and still return true: that is
-        // policy, not a delivery failure. Existing callers use these in void
-        // context and are unaffected.
-        bool sendRadioCommand(std::string_view command) const;
+        // RadioTxScheduler::send (see there): true when handed off or suppressed by the
+        // power-off gate, false when rejected or dropped on a full queue.
+        bool sendRadioCommand(std::string_view command) const { return radioTx_.send(command); }
         bool sendRadioCommand(const char *command) const;
 
         // Frames dropped on a full radio-TX queue since boot (PacedRadioChannel diagnostics).
-        uint32_t radioTxDropCount() const { return radioTxDropCount_.load(std::memory_order_relaxed); }
-
-        // Shared validation for sendRadioCommand/sendUrgentRadioCommand: rejects
-        // empty commands, commands too long for RadioTxItem, and embedded
-        // control characters.
-        bool validateRadioCommand(std::string_view command) const;
+        uint32_t radioTxDropCount() const { return radioTx_.dropCount(); }
 
         static int bandFromFrequency(uint64_t frequencyHz);
         void persistTunerBandSettings() const;
@@ -1025,18 +898,15 @@ namespace radio
         // === Minimal origin-memory routing for query→answer pairing ===
     public:
         // Urgent radio send for safety-critical commands (e.g. "RX;" forced by
-        // TransmitterCommandHandler::handleRX or the TX watchdog). Jumps the
-        // paced TX queue via xQueueSendToFront instead of the back, and if the
-        // queue is saturated, falls back to writing directly to the radio
-        // rather than silently dropping like sendRadioCommand does. An RX frame
-        // also raises the RX barrier: every TX frame queued before it (including
-        // one the drainer already holds) is dropped, so RX cannot be overtaken by
-        // an older TX (see RadioTxBarrier). Returns
-        // true only if the command was actually handed to the queue or
-        // written directly and accepted by the serial channel -- callers that
-        // must not proceed on failure (e.g. handleRX keeping TX ownership)
-        // rely on this being a true delivery signal, not a fire-and-forget one.
-        bool sendUrgentRadioCommand(std::string_view command) const;
+        // TransmitterCommandHandler::handleRX or the TX watchdog): front of the paced
+        // queue, direct write when it is full, and an RX cancels every TX queued before
+        // it. True only on real delivery (queued, or written and accepted). See
+        // RadioTxScheduler::sendUrgent.
+        bool sendUrgentRadioCommand(std::string_view command) const { return radioTx_.sendUrgent(command); }
+
+        // Last frame written to the radio UART and when (wire time, not dispatch time).
+        // CommandDispatcher attributes the radio's ?; / E; / O; replies to it.
+        LastRadioWrite lastRadioWrite() const { return radioTx_.lastWrite(); }
 
         // Record the origin of a just-sent READ for a given 2-char prefix (e.g., "FA")
         // When cacheServed=true, the origin is recorded but routeMatchedAnswerWithSource

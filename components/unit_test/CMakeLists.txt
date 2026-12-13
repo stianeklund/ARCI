@@ -4,6 +4,7 @@ idf_component_register(
          "../ButtonHandler/test/test_button_handler.cpp"
          "../RadioCore/test/test_radiocat_handler.cpp"
          "../RadioCore/test/test_radiomanager_cat_commands.cpp"
+         "../RadioCore/test/test_radio_tx_scheduler.cpp"
          "../RadioCore/test/CATTestUtils.cpp"
          "../CatParser/test/test_cat_parser.cpp"
          "../CatParser/test/test_cat_parser_utils.cpp"

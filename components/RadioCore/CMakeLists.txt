@@ -5,6 +5,7 @@ idf_component_register(
         "CommandDispatcher.cpp"
         "ForwardingPolicy.cpp"
         "PacedRadioChannel.cpp"
+        "RadioTxScheduler.cpp"
     INCLUDE_DIRS 
         "include"
     REQUIRES

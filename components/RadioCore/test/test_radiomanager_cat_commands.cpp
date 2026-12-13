@@ -15,6 +15,7 @@
 #include "InterfaceSystemCommandHandler.h"
 #include "RadioTxCoalescer.h"
 #include "RadioTxBarrier.h"
+#include "RadioTxScheduler.h"
 #include "BootSyncGate.h"
 #include <cstring>
 
@@ -36,14 +37,7 @@ namespace radio {
             m_mockUsbSerial.clearReceivedMessages();
         }
 
-        using RadioManager::RADIO_TX_QUEUE_DEPTH;
-        using RadioManager::RADIO_TX_INTERACTIVE_RESERVE;
-        using RadioManager::hasBackgroundTxHeadroom;
         using RadioManager::sendBackgroundRadioCommand;
-        using RadioManager::isAllowedWhilePoweredOff;
-        using RadioManager::RADIO_TX_MIN_GAP_US;
-        using RadioManager::RADIO_TX_GAP_WAKE_SLACK_US;
-        using RadioManager::radioTxPacingRemainingUs;
         using RadioManager::TRANSVERTER_SYNC_EX_MENUS;
         using RadioManager::isTransverterSyncExMenu;
 
@@ -53,6 +47,7 @@ namespace radio {
 }
 
 using radio::TestRadioManager;
+using radio::RadioTxScheduler;
 
 namespace {
     MockSerialHandler mockRadioSerial;
@@ -2366,8 +2361,11 @@ namespace {
         mockCdc1Serial.clearSentMessages();
         testRadioManager->setUsbCdc1Serial(&mockCdc1Serial);
 
+        // Wired like production (main.cpp): radio writes go through the paced channel,
+        // so the error attribution sees them.
+        radio::PacedRadioChannel pacedRadio(*testRadioManager, mockRadioSerial);
         radio::CATHandler cdc1Handler(testRadioManager->getCommandDispatcher(), *testRadioManager,
-                                      mockRadioSerial, mockCdc1Serial, radio::CommandSource::UsbCdc1);
+                                      pacedRadio, mockCdc1Serial, radio::CommandSource::UsbCdc1);
 
         // CDC1 sends SC; (scan query) -- forwarded to the radio like any local read.
         cdc1Handler.parseMessage("SC;");
@@ -2406,14 +2404,57 @@ namespace {
         tearDownTestRadioManager();
     }
 
+    // R8: a radio error is attributed to the last frame written to the radio, not to the
+    // last dispatched command. CDC0's AG; is answered from the cache after CDC1's SC; was
+    // written, so it never reaches the radio and must not take the '?;' (or the blame).
+    void test_error_attributed_to_last_wire_write_not_cached_query() {
+        setUpTestRadioManager();
+        testRadioManager->clearCommandCache();
+        testRadioManager->getState().queryTracker.clear();
+        mockCdc1Serial.clearSentMessages();
+        testRadioManager->setUsbCdc1Serial(&mockCdc1Serial);
+
+        radio::PacedRadioChannel pacedRadio(*testRadioManager, mockRadioSerial);
+        radio::CATHandler cdc1Handler(testRadioManager->getCommandDispatcher(), *testRadioManager,
+                                      pacedRadio, mockCdc1Serial, radio::CommandSource::UsbCdc1);
+
+        // A local SET fills the AG cache, so the AG; read below is answered locally.
+        testRadioManager->getLocalCATHandler().parseMessage("AG0050;");
+        cdc1Handler.parseMessage("SC;");
+        const radio::LastRadioWrite afterScan = testRadioManager->lastRadioWrite();
+        TEST_ASSERT_TRUE_MESSAGE(afterScan.frame() == "SC;", "SC; must be the last frame written to the radio");
+
+        mockRadioSerial.sentMessages.clear();
+        testRadioManager->getLocalCATHandler().parseMessage("AG;");
+        TEST_ASSERT_TRUE_MESSAGE(mockRadioSerial.sentMessages.empty(), "cached AG; must not reach the radio");
+        TEST_ASSERT_TRUE(testRadioManager->lastRadioWrite().writeUs() == afterScan.writeUs());
+
+        mockUsbSerial.sentMessages.clear();
+        mockCdc1Serial.clearSentMessages();
+        testRadioManager->getRemoteCATHandler().parseMessage("?;");
+
+        const auto contains = [](const std::vector<std::string> &messages, const char *frame) {
+            return std::find(messages.begin(), messages.end(), frame) != messages.end();
+        };
+        TEST_ASSERT_TRUE_MESSAGE(contains(mockCdc1Serial.sentMessages, "?;"), "?; must reach CDC1, which sent SC;");
+        TEST_ASSERT_FALSE_MESSAGE(contains(mockUsbSerial.sentMessages, "?;"), "?; must not reach CDC0 (cached AG;)");
+
+        const radio::DispatcherStatistics stats = testRadioManager->getCommandDispatcher().getStatistics();
+        TEST_ASSERT_TRUE_MESSAGE(stats.lastCommandBeforeErrorView() == "SC;", "error must be attributed to SC;");
+        TEST_ASSERT_TRUE_MESSAGE(stats.lastCommandSourceView() == "UsbCdc1", "SC; was requested by CDC1");
+
+        testRadioManager->setUsbCdc1Serial(nullptr);
+        tearDownTestRadioManager();
+    }
+
     // Background producers (boot sequence, transverter sync) may only enqueue while
-    // more than RADIO_TX_INTERACTIVE_RESERVE slots are free.
+    // more than RadioTxScheduler::INTERACTIVE_RESERVE slots are free.
     void test_background_tx_headroom_leaves_interactive_reserve() {
-        constexpr size_t reserve = TestRadioManager::RADIO_TX_INTERACTIVE_RESERVE;
-        TEST_ASSERT_FALSE(TestRadioManager::hasBackgroundTxHeadroom(0));
-        TEST_ASSERT_FALSE(TestRadioManager::hasBackgroundTxHeadroom(reserve));
-        TEST_ASSERT_TRUE(TestRadioManager::hasBackgroundTxHeadroom(reserve + 1));
-        TEST_ASSERT_TRUE(TestRadioManager::hasBackgroundTxHeadroom(TestRadioManager::RADIO_TX_QUEUE_DEPTH));
+        constexpr size_t reserve = RadioTxScheduler::INTERACTIVE_RESERVE;
+        TEST_ASSERT_FALSE(RadioTxScheduler::hasBackgroundHeadroom(0));
+        TEST_ASSERT_FALSE(RadioTxScheduler::hasBackgroundHeadroom(reserve));
+        TEST_ASSERT_TRUE(RadioTxScheduler::hasBackgroundHeadroom(reserve + 1));
+        TEST_ASSERT_TRUE(RadioTxScheduler::hasBackgroundHeadroom(RadioTxScheduler::QUEUE_DEPTH));
     }
 
     // Regression: a boot sequence started just before a user power-off must stop
@@ -2439,16 +2480,16 @@ namespace {
 
     // After a user power-off only power control and RX; may reach the radio.
     void test_power_off_gate_allow_list() {
-        TEST_ASSERT_TRUE(TestRadioManager::isAllowedWhilePoweredOff("PS0;"));
-        TEST_ASSERT_TRUE(TestRadioManager::isAllowedWhilePoweredOff("RX;"));
-        TEST_ASSERT_FALSE(TestRadioManager::isAllowedWhilePoweredOff("PS1;"));
-        TEST_ASSERT_FALSE(TestRadioManager::isAllowedWhilePoweredOff("PS;"));
-        TEST_ASSERT_FALSE(TestRadioManager::isAllowedWhilePoweredOff("FA;"));
-        TEST_ASSERT_FALSE(TestRadioManager::isAllowedWhilePoweredOff("IF;"));
-        TEST_ASSERT_FALSE(TestRadioManager::isAllowedWhilePoweredOff("FR;"));
-        TEST_ASSERT_FALSE(TestRadioManager::isAllowedWhilePoweredOff("FA00014070000;"));
-        TEST_ASSERT_FALSE(TestRadioManager::isAllowedWhilePoweredOff("EX0560000;"));
-        TEST_ASSERT_FALSE(TestRadioManager::isAllowedWhilePoweredOff("AI2;"));
+        TEST_ASSERT_TRUE(RadioTxScheduler::isAllowedWhilePoweredOff("PS0;"));
+        TEST_ASSERT_TRUE(RadioTxScheduler::isAllowedWhilePoweredOff("RX;"));
+        TEST_ASSERT_FALSE(RadioTxScheduler::isAllowedWhilePoweredOff("PS1;"));
+        TEST_ASSERT_FALSE(RadioTxScheduler::isAllowedWhilePoweredOff("PS;"));
+        TEST_ASSERT_FALSE(RadioTxScheduler::isAllowedWhilePoweredOff("FA;"));
+        TEST_ASSERT_FALSE(RadioTxScheduler::isAllowedWhilePoweredOff("IF;"));
+        TEST_ASSERT_FALSE(RadioTxScheduler::isAllowedWhilePoweredOff("FR;"));
+        TEST_ASSERT_FALSE(RadioTxScheduler::isAllowedWhilePoweredOff("FA00014070000;"));
+        TEST_ASSERT_FALSE(RadioTxScheduler::isAllowedWhilePoweredOff("EX0560000;"));
+        TEST_ASSERT_FALSE(RadioTxScheduler::isAllowedWhilePoweredOff("AI2;"));
     }
 
     // Regression: a PC CAT client polling/setting after a user power-off must not
@@ -2798,17 +2839,17 @@ namespace {
     // wake slack so a 10 ms FreeRTOS tick satisfies it (one frame per tick, not per 2).
     void test_radio_tx_pacing_one_frame_per_tick() {
         constexpr uint64_t requiredUs =
-            TestRadioManager::RADIO_TX_MIN_GAP_US - TestRadioManager::RADIO_TX_GAP_WAKE_SLACK_US;
+            RadioTxScheduler::MIN_GAP_US - RadioTxScheduler::GAP_WAKE_SLACK_US;
         // Nothing written yet
-        TEST_ASSERT_TRUE(TestRadioManager::radioTxPacingRemainingUs(0, 5'000'000) == 0);
+        TEST_ASSERT_TRUE(RadioTxScheduler::pacingRemainingUs(0, 5'000'000) == 0);
         // Immediately after a write the full gap remains
-        TEST_ASSERT_TRUE(TestRadioManager::radioTxPacingRemainingUs(1'000'000, 1'000'000) == requiredUs);
-        TEST_ASSERT_TRUE(TestRadioManager::radioTxPacingRemainingUs(1'000'000, 1'003'000) == requiredUs - 3'000);
+        TEST_ASSERT_TRUE(RadioTxScheduler::pacingRemainingUs(1'000'000, 1'000'000) == requiredUs);
+        TEST_ASSERT_TRUE(RadioTxScheduler::pacingRemainingUs(1'000'000, 1'003'000) == requiredUs - 3'000);
         // One tick later (a wake can land slightly early) the gap is satisfied
-        TEST_ASSERT_TRUE(TestRadioManager::radioTxPacingRemainingUs(1'000'000, 1'000'000 + requiredUs) == 0);
-        TEST_ASSERT_TRUE(TestRadioManager::radioTxPacingRemainingUs(1'000'000, 1'010'000) == 0);
+        TEST_ASSERT_TRUE(RadioTxScheduler::pacingRemainingUs(1'000'000, 1'000'000 + requiredUs) == 0);
+        TEST_ASSERT_TRUE(RadioTxScheduler::pacingRemainingUs(1'000'000, 1'010'000) == 0);
         // Clock sampled before the stamp (another core): no wait, no wrap
-        TEST_ASSERT_TRUE(TestRadioManager::radioTxPacingRemainingUs(1'000'000, 999'000) == 0);
+        TEST_ASSERT_TRUE(RadioTxScheduler::pacingRemainingUs(1'000'000, 999'000) == 0);
     }
 
     // --- Dropped-frame log throttling ---
@@ -2998,6 +3039,7 @@ namespace {
         RUN_TEST(test_light_query_tracker_no_collision_between_vd_and_md);
         RUN_TEST(test_light_query_tracker_saturation_overwrites_oldest);
         RUN_TEST(test_error_reply_routes_to_requesting_interface);
+        RUN_TEST(test_error_attributed_to_last_wire_write_not_cached_query);
 
         // Radio-TX background backpressure
         RUN_TEST(test_background_tx_headroom_leaves_interactive_reserve);

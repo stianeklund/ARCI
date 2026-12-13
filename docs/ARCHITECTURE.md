@@ -37,6 +37,7 @@ USB, TCP network, Display UART2, and Radio serial (routing based on source)
 - **RadioManager**: `components/RadioCore/RadioManager.{h,cpp}` — **Central component**: owns CommandDispatcher/CATHandlers, manages state, provides handler accessors (getLocalCATHandler/getRemoteCATHandler), exposes convenience methods and high-level helpers (e.g., enableSplit/disableSplit) to keep UI CAT‑agnostic
 - **CATHandler**: `components/RadioCore/CATHandler.{h,cpp}` — Source-aware message parser wrapper around CatParser, calls CommandDispatcher directly
 - **CommandDispatcher**: `components/RadioCore/CommandDispatcher.{h,cpp}` — O(1) registry, routes commands to handlers
+- **RadioTxScheduler**: `components/RadioCore/RadioTxScheduler.cpp`, `include/RadioTxScheduler.h` — the only writer of the radio UART, owned by RadioManager (see Radio TX path below)
 - **TcpCatBridge**: `components/TcpCatBridge/TcpCatBridge.{h,cpp}` — TCP server for network-based CAT control, routes to dedicated CATHandler instances
 - **RadioMacroManager**: `components/RadioMacroManager/RadioMacroManager.{h,cpp}` — Unified macro execution (semantic + user-defined)
 - **CatParser**: `components/RadioCore/CatParser.{h,cpp}` — One parser for all sources
@@ -63,6 +64,14 @@ The 16 Handler Categories (category and related CAT commands):
 16. Interface/System: AI, PS, SR, LK, TC
 
 Each handler is the single owner of its commands; no overlap. UI code should not construct CAT frames directly.
+
+**Radio TX path.** Handlers write "the radio" through `PacedRadioChannel`, which calls `RadioManager::sendRadioCommand`; RadioManager forwards every send to its `RadioTxScheduler`:
+- `send` (paced): validate, power-off gate (only `PS0;`/`RX` pass after a user PS0), enqueue without blocking; FA/FB absolute sets coalesce to one per VFO. A full queue drops and counts.
+- `sendBackground` (boot sync, transverter sync): waits for headroom, leaves `INTERACTIVE_RESERVE` slots free. Never under the dispatch lock.
+- `sendUrgent` (RX from handleRX / TX watchdog): front of queue; an RX cancels every TX queued before it (`RadioTxBarrier`); a full queue falls back to a direct write.
+- One drainer task writes the UART, ≥8 ms between write starts (one frame per 10 ms tick). Without a queue (unit tests) frames are written inline.
+- Lock order: dispatch → wire → enqueue. The drainer holds wire across the UART write and releases enqueue before it; the urgent fallback takes wire only after releasing enqueue.
+- Each UART write records the frame and time (`RadioManager::lastRadioWrite()`). The radio's `?;`/`E;`/`O;` are attributed to that frame (not the last dispatched command) and routed to the CAT client whose request has that prefix.
 
 Notes on Split (TS‑590SG):
 - Enabling/disabling split is achieved via VFO selection: `FR` (RX VFO) and `FT` (TX VFO) & parsing of the `IF` command.
