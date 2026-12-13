@@ -74,7 +74,12 @@ public:
         }
 
         if (m_lastDelta != 0 && delta == -m_lastDelta) {
-            if (++m_burstCount >= m_config.burstThreshold) {
+            // Saturate: sustained chatter must not wrap the count back below the
+            // threshold and let transitions through again.
+            if (m_burstCount < m_config.burstThreshold) {
+                ++m_burstCount;
+            }
+            if (m_burstCount >= m_config.burstThreshold) {
                 return {0, true};
             }
         } else {

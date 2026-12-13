@@ -248,6 +248,25 @@ void test_detent_filter_burst_ends_after_quiet_gap(void) {
     TEST_ASSERT_LESS_THAN_INT(0, feedEdges(filter, ccw));
 }
 
+// Sustained chatter on one pin (an edge every 1 ms: slower than the rate limit, inside
+// the burst window). Once the burst rejects, the accepted state must hold for as long
+// as the chatter lasts. Old code wrapped the uint8_t reversal count after 256
+// reversals and let transitions through again.
+void test_detent_filter_sustained_chatter_stays_rejected(void) {
+    quadrature::DetentFilter filter(kKnobFilter, 0);
+    const FilterEdge start[] = {{2, 1000, false}, {0, 2000, false}, {2, 3000, false}, {0, 4000, false}};
+    TEST_ASSERT_EQUAL_INT(0, feedEdges(filter, start));
+    const uint8_t heldState = filter.state();
+
+    int detents = 0;
+    for (uint32_t n = 0; n < 1200; ++n) {
+        const uint8_t pins = (n % 2 == 0) ? 2 : 0;
+        detents += filter.step(pins, 5000 + n * 1000ULL, false).detents;
+        TEST_ASSERT_EQUAL_UINT8(heldState, filter.state());
+    }
+    TEST_ASSERT_EQUAL_INT(0, detents);
+}
+
 // Old code skipped the state update during the switch lockout, so the first edge
 // after it decoded from a stale state (wrong direction).
 void test_detent_filter_follows_pins_during_lockout(void) {
@@ -283,6 +302,7 @@ extern "C" void run_encoder_handler_tests(void) {
     RUN_TEST(test_detent_filter_rate_limited_glitch_cancels);
     RUN_TEST(test_detent_filter_emi_burst_on_idle_knob_reports_nothing);
     RUN_TEST(test_detent_filter_burst_ends_after_quiet_gap);
+    RUN_TEST(test_detent_filter_sustained_chatter_stays_rejected);
     RUN_TEST(test_detent_filter_follows_pins_during_lockout);
     RUN_TEST(test_detent_filter_resyncs_on_missed_edge);
 }
