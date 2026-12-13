@@ -1114,8 +1114,7 @@ void ButtonHandler::handleLockButton(MatrixButton &button)
         return;
     }
 
-    auto &panelLock = m_radioManager.getState().panelLock;
-    const bool newLock = !panelLock.load(std::memory_order_relaxed);
-    panelLock.store(newLock, std::memory_order_relaxed);
+    const bool newLock = !m_radioManager.getState().panelLock.load(std::memory_order_relaxed);
+    m_radioManager.setPanelLock(newLock, radio::CommandSource::Panel);
     ESP_LOGI(TAG, "ENT long press: panel %s", newLock ? "LOCKED" : "UNLOCKED");
 }
