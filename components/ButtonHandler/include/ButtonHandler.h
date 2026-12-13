@@ -14,7 +14,7 @@
 #include "freertos/task.h"
 
 namespace radio {
-    class RadioMacroManager;
+class RadioMacroManager;
 }
 
 /**
@@ -81,7 +81,7 @@ private:
         Panel,    // TCA #1
         Function, // TCA #2 (F1-F6)
     };
-    struct KeyEvent;  // queued keypad edge, defined in ButtonHandler.cpp
+    struct KeyEvent; // queued keypad edge, defined in ButtonHandler.cpp
 
     static constexpr size_t kPanelKeyCount = 25;
     static constexpr size_t kFunctionKeyCount = 6;

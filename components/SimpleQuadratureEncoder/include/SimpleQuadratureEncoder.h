@@ -38,7 +38,8 @@ public:
      * @param pinSW Optional switch pin (GPIO_NUM_NC if no switch)
      * @param glitchFilterNs Glitch filter window in nanoseconds (0 = default, recommended: 2000ns for KY-040)
      */
-    SimpleQuadratureEncoder(gpio_num_t pinA, gpio_num_t pinB, gpio_num_t pinSW = GPIO_NUM_NC, uint32_t glitchFilterNs = 2000);
+    SimpleQuadratureEncoder(gpio_num_t pinA, gpio_num_t pinB, gpio_num_t pinSW = GPIO_NUM_NC,
+                            uint32_t glitchFilterNs = 2000);
 
     ~SimpleQuadratureEncoder();
 
@@ -82,7 +83,7 @@ private:
     gpio_num_t m_pinSW;
 
     // Configuration
-    uint32_t m_glitchFilterNs;  // Glitch filter window in nanoseconds
+    uint32_t m_glitchFilterNs; // Glitch filter window in nanoseconds
 
     // State tracking
     std::atomic<int32_t> m_count;
@@ -101,7 +102,7 @@ private:
     gpio_glitch_filter_handle_t m_filterB;
     gpio_glitch_filter_handle_t m_filterSW;
 
-    std::atomic<uint64_t> m_lastSwitchPressTime{0};  // For rotation lockout after switch press
+    std::atomic<uint64_t> m_lastSwitchPressTime{0}; // For rotation lockout after switch press
 
     // Diagnostics - track ISR activity
     std::atomic<uint32_t> m_isrFireCount{0};
@@ -114,13 +115,13 @@ private:
     static void encoderTask(void *param);
 
     // Debounce constants optimized for KY-040 mechanical encoder
-    static constexpr uint32_t SWITCH_DEBOUNCE_MS = 20;  // Increased from 5ms for mechanical switch
-    static constexpr uint32_t SWITCH_ROTATION_LOCKOUT_MS = 50;  // Ignore rotation for 50ms after switch press
+    static constexpr uint32_t SWITCH_DEBOUNCE_MS = 20;         // Increased from 5ms for mechanical switch
+    static constexpr uint32_t SWITCH_ROTATION_LOCKOUT_MS = 50; // Ignore rotation for 50ms after switch press
     static constexpr quadrature::DetentFilter::Config FILTER_CONFIG{
-        .minTransitionUs = 500,   // Faster than a hand-turned knob: EMI
-        .burstThreshold = 3,      // Reject from the 3rd consecutive direction reversal
-        .burstWindowUs = 10000,   // 10 ms without edges ends a burst (a real reversal is slower)
-        .detentThreshold = 2,     // 2 transitions per physical click
+        .minTransitionUs = 500, // Faster than a hand-turned knob: EMI
+        .burstThreshold = 3,    // Reject from the 3rd consecutive direction reversal
+        .burstWindowUs = 10000, // 10 ms without edges ends a burst (a real reversal is slower)
+        .detentThreshold = 2,   // 2 transitions per physical click
     };
 
     // Rotation filter state. Written only by encoderISR (both A/B edges run in the

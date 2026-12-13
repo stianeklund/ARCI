@@ -21,18 +21,20 @@ namespace {
 // ACQUIRE the lock, never while held) and releases on scope exit.
 class TxLock {
 public:
-    explicit TxLock(SemaphoreHandle_t handle, TickType_t wait = portMAX_DELAY) : m_handle(handle) {
+    explicit TxLock(SemaphoreHandle_t handle, TickType_t wait = portMAX_DELAY) : m_handle(handle)
+    {
         if (m_handle != nullptr && xSemaphoreTake(m_handle, wait) == pdTRUE) {
             m_held = true;
         }
     }
-    ~TxLock() {
+    ~TxLock()
+    {
         if (m_held) {
             xSemaphoreGive(m_handle);
         }
     }
-    TxLock(const TxLock&) = delete;
-    TxLock& operator=(const TxLock&) = delete;
+    TxLock(const TxLock &) = delete;
+    TxLock &operator=(const TxLock &) = delete;
     bool held() const { return m_held; }
 
 private:
@@ -56,7 +58,8 @@ constexpr uint32_t kTxDrainRetryMaxUs = 64000; // backoff cap while no progress 
 // in practice; it keeps the USB stack task from hanging if that ever changes.
 constexpr TickType_t kPortOpenLockWait = pdMS_TO_TICKS(20);
 
-tinyusb_cdcacm_itf_t toCdcItf(uint8_t instance) {
+tinyusb_cdcacm_itf_t toCdcItf(uint8_t instance)
+{
     return instance == 0 ? TINYUSB_CDC_ACM_0 : TINYUSB_CDC_ACM_1;
 }
 } // namespace
@@ -65,25 +68,27 @@ esp_timer_handle_t UsbCdc::m_tx_drain_timer[2] = {nullptr, nullptr};
 uint32_t UsbCdc::m_tx_drain_interval_us[2] = {kTxDrainRetryUs, kTxDrainRetryUs};
 
 // ESP-IDF CDC-ACM callback for RX events
-static void cdc_rx_callback(int itf, cdcacm_event_t *event) {
+static void cdc_rx_callback(int itf, cdcacm_event_t *event)
+{
     switch (event->type) {
-        case CDC_EVENT_RX_WANTED_CHAR:
-            // Frame boundary (';') detected: wake the reader to drain frames
-            ESP_LOGD("UsbCdc", "CDC%d wanted-char received; signaling RX", itf);
-            UsbCdc::notifyRxAvailable(static_cast<uint8_t>(itf));
-            break;
-        case CDC_EVENT_RX:
-            // Wake on generic RX as well; accumulator will split on ';'
-            ESP_LOGV("UsbCdc", "CDC%d RX event; signaling RX", itf);
-            UsbCdc::notifyRxAvailable(static_cast<uint8_t>(itf));
-            break;
-        default:
-            break;
+    case CDC_EVENT_RX_WANTED_CHAR:
+        // Frame boundary (';') detected: wake the reader to drain frames
+        ESP_LOGD("UsbCdc", "CDC%d wanted-char received; signaling RX", itf);
+        UsbCdc::notifyRxAvailable(static_cast<uint8_t>(itf));
+        break;
+    case CDC_EVENT_RX:
+        // Wake on generic RX as well; accumulator will split on ';'
+        ESP_LOGV("UsbCdc", "CDC%d RX event; signaling RX", itf);
+        UsbCdc::notifyRxAvailable(static_cast<uint8_t>(itf));
+        break;
+    default:
+        break;
     }
 }
 
 // ESP-IDF CDC-ACM callback for line state changes
-static void cdc_line_state_callback(int itf, cdcacm_event_t *event) {
+static void cdc_line_state_callback(int itf, cdcacm_event_t *event)
+{
     if (event->type == CDC_EVENT_LINE_STATE_CHANGED) {
         bool dtr = event->line_state_changed_data.dtr;
         bool rts = event->line_state_changed_data.rts;
@@ -93,7 +98,8 @@ static void cdc_line_state_callback(int itf, cdcacm_event_t *event) {
 }
 
 // ESP-IDF CDC-ACM callback for line coding changes
-static void cdc_line_coding_callback(int itf, cdcacm_event_t *event) {
+static void cdc_line_coding_callback(int itf, cdcacm_event_t *event)
+{
     if (event->type == CDC_EVENT_LINE_CODING_CHANGED) {
         uint32_t baud_rate = event->line_coding_changed_data.p_line_coding->bit_rate;
         ESP_LOGD("UsbCdc", "CDC%d line coding: baud=%ul", itf, baud_rate);
@@ -101,22 +107,24 @@ static void cdc_line_coding_callback(int itf, cdcacm_event_t *event) {
 }
 
 // TinyUSB 2.x device event handler (replaces tud_mount_cb/tud_umount_cb)
-static void tinyusb_device_event_handler(tinyusb_event_t *event, void *arg) {
+static void tinyusb_device_event_handler(tinyusb_event_t *event, void *arg)
+{
     switch (event->id) {
-        case TINYUSB_EVENT_ATTACHED:
-            ESP_LOGI("UsbCdc", "USB device mounted");
-            UsbCdc::onBusStateChanged();
-            break;
-        case TINYUSB_EVENT_DETACHED:
-            ESP_LOGI("UsbCdc", "USB device unmounted");
-            UsbCdc::onBusStateChanged();
-            break;
-        default:
-            break;
+    case TINYUSB_EVENT_ATTACHED:
+        ESP_LOGI("UsbCdc", "USB device mounted");
+        UsbCdc::onBusStateChanged();
+        break;
+    case TINYUSB_EVENT_DETACHED:
+        ESP_LOGI("UsbCdc", "USB device unmounted");
+        UsbCdc::onBusStateChanged();
+        break;
+    default:
+        break;
     }
 }
 
-esp_err_t UsbCdc::init() {
+esp_err_t UsbCdc::init()
+{
     if (m_initialized) {
         ESP_LOGW(TAG, "USB CDC already initialized");
         return ESP_OK;
@@ -139,13 +147,11 @@ esp_err_t UsbCdc::init() {
     }
 
     // Initialize first CDC instance
-    tinyusb_config_cdcacm_t acm_cfg_0 = {
-        .cdc_port = TINYUSB_CDC_ACM_0,
-        .callback_rx = nullptr,  // Will set via register_callback
-        .callback_rx_wanted_char = nullptr,
-        .callback_line_state_changed = nullptr,
-        .callback_line_coding_changed = nullptr
-    };
+    tinyusb_config_cdcacm_t acm_cfg_0 = {.cdc_port = TINYUSB_CDC_ACM_0,
+                                         .callback_rx = nullptr, // Will set via register_callback
+                                         .callback_rx_wanted_char = nullptr,
+                                         .callback_line_state_changed = nullptr,
+                                         .callback_line_coding_changed = nullptr};
     err = tinyusb_cdcacm_init(&acm_cfg_0);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "Failed to initialize CDC ACM 0: %s", esp_err_to_name(err));
@@ -156,13 +162,11 @@ esp_err_t UsbCdc::init() {
     tud_cdc_n_set_wanted_char(0, ';');
 
     // Initialize second CDC instance
-    tinyusb_config_cdcacm_t acm_cfg_1 = {
-        .cdc_port = TINYUSB_CDC_ACM_1,
-        .callback_rx = nullptr,  // Will set via register_callback
-        .callback_rx_wanted_char = nullptr,
-        .callback_line_state_changed = nullptr,
-        .callback_line_coding_changed = nullptr
-    };
+    tinyusb_config_cdcacm_t acm_cfg_1 = {.cdc_port = TINYUSB_CDC_ACM_1,
+                                         .callback_rx = nullptr, // Will set via register_callback
+                                         .callback_rx_wanted_char = nullptr,
+                                         .callback_line_state_changed = nullptr,
+                                         .callback_line_coding_changed = nullptr};
     err = tinyusb_cdcacm_init(&acm_cfg_1);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "Failed to initialize CDC ACM 1: %s", esp_err_to_name(err));
@@ -257,7 +261,8 @@ esp_err_t UsbCdc::init() {
     return ESP_OK;
 }
 
-esp_err_t UsbCdc::writeData(const uint8_t* data, size_t length, uint8_t instance) {
+esp_err_t UsbCdc::writeData(const uint8_t *data, size_t length, uint8_t instance)
+{
     if (!m_initialized) {
         return ESP_ERR_INVALID_STATE;
     }
@@ -318,8 +323,8 @@ esp_err_t UsbCdc::writeData(const uint8_t* data, size_t length, uint8_t instance
     if (written < length) {
         if (!txEnqueue(instance, data + written, length - written)) {
             // Unreachable while the capacity invariant above holds.
-            ESP_LOGE(TAG, "CDC%d ring overflow after capacity check: %zu of %zu bytes lost",
-                     instance, length - written, length);
+            ESP_LOGE(TAG, "CDC%d ring overflow after capacity check: %zu of %zu bytes lost", instance, length - written,
+                     length);
             return ESP_FAIL;
         }
         // Residue is now in the ring: arm the drain timer so it goes out even
@@ -335,7 +340,8 @@ esp_err_t UsbCdc::writeData(const uint8_t* data, size_t length, uint8_t instance
     return ESP_OK;
 }
 
-void UsbCdc::onLineStateChanged(uint8_t instance, bool dtr) {
+void UsbCdc::onLineStateChanged(uint8_t instance, bool dtr)
+{
     if (instance > 1) {
         return;
     }
@@ -353,7 +359,8 @@ void UsbCdc::onLineStateChanged(uint8_t instance, bool dtr) {
     discardPendingTx(instance, dtr ? "opened by host" : "closed by host");
 }
 
-void UsbCdc::onBusStateChanged() {
+void UsbCdc::onBusStateChanged()
+{
     // After a mount/unmount the host has forgotten the line state, so the next
     // DTR assert is a fresh port open.
     m_host_dtr[0] = false;
@@ -369,7 +376,8 @@ void UsbCdc::onBusStateChanged() {
     discardPendingTx(1, "bus attach/detach");
 }
 
-void UsbCdc::discardPendingTx(uint8_t instance, const char* reason) {
+void UsbCdc::discardPendingTx(uint8_t instance, const char *reason)
+{
     TxLock lock(m_tx_mutex[instance], kPortOpenLockWait);
     if (!lock.held()) {
         ESP_LOGW(TAG, "CDC%d %s; TX lock busy, stale TX not discarded", instance, reason);
@@ -384,7 +392,8 @@ void UsbCdc::discardPendingTx(uint8_t instance, const char* reason) {
     ESP_LOGI(TAG, "CDC%d %s; discarded %zu stale TX bytes", instance, reason, staleRing + staleFifo);
 }
 
-size_t UsbCdc::txFreeSpace(uint8_t instance) {
+size_t UsbCdc::txFreeSpace(uint8_t instance)
+{
     const size_t head = m_tx_head[instance];
     const size_t tail = m_tx_tail[instance];
     if (head >= tail) {
@@ -394,14 +403,16 @@ size_t UsbCdc::txFreeSpace(uint8_t instance) {
     }
 }
 
-size_t UsbCdc::txBuffered(uint8_t instance) {
+size_t UsbCdc::txBuffered(uint8_t instance)
+{
     const size_t head = m_tx_head[instance];
     const size_t tail = m_tx_tail[instance];
     if (head >= tail) return head - tail;
     return TX_BUFFER_SIZE - (tail - head);
 }
 
-size_t UsbCdc::txContigAvailable(uint8_t instance) {
+size_t UsbCdc::txContigAvailable(uint8_t instance)
+{
     const size_t head = m_tx_head[instance];
     const size_t tail = m_tx_tail[instance];
     if (tail <= head) {
@@ -411,7 +422,8 @@ size_t UsbCdc::txContigAvailable(uint8_t instance) {
     }
 }
 
-size_t UsbCdc::txRingRoom(uint8_t instance, bool connected) {
+size_t UsbCdc::txRingRoom(uint8_t instance, bool connected)
+{
     const size_t free = txFreeSpace(instance);
     if (connected) {
         return free;
@@ -422,7 +434,8 @@ size_t UsbCdc::txRingRoom(uint8_t instance, bool connected) {
     return free > kDisconnectedReserve ? free - kDisconnectedReserve : 0;
 }
 
-bool UsbCdc::txEnqueue(uint8_t instance, const uint8_t* data, size_t len) {
+bool UsbCdc::txEnqueue(uint8_t instance, const uint8_t *data, size_t len)
+{
     if (len > txFreeSpace(instance)) {
         return false;
     }
@@ -439,7 +452,8 @@ bool UsbCdc::txEnqueue(uint8_t instance, const uint8_t* data, size_t len) {
 
 // Caller MUST already hold m_tx_mutex[instance]. All work here is non-blocking:
 // write_queue/write_flush(0) only move bytes into the TinyUSB FIFO.
-size_t UsbCdc::txDequeueToUsbLocked(uint8_t instance) {
+size_t UsbCdc::txDequeueToUsbLocked(uint8_t instance)
+{
     if (!tud_mounted()) return 0;
     // Gate on connection only when DTR is required; in lenient mode (the
     // TS-590SG default) TinyUSB itself does not gate IN transfers on DTR, so
@@ -472,7 +486,8 @@ size_t UsbCdc::txDequeueToUsbLocked(uint8_t instance) {
     return moved;
 }
 
-void UsbCdc::armDrainTimer(uint8_t instance) {
+void UsbCdc::armDrainTimer(uint8_t instance)
+{
     if (m_tx_drain_timer[instance] == nullptr) {
         return;
     }
@@ -482,7 +497,8 @@ void UsbCdc::armDrainTimer(uint8_t instance) {
     }
 }
 
-void UsbCdc::txDrainTimerCallback(void* arg) {
+void UsbCdc::txDrainTimerCallback(void *arg)
+{
     // Runs on the shared esp_timer task: must never block. Try-lock only; if
     // some writer/drainer currently holds m_tx_mutex[instance], just re-arm
     // and retry shortly rather than stalling every other esp_timer callback
@@ -515,14 +531,22 @@ void UsbCdc::txDrainTimerCallback(void* arg) {
     }
 }
 
-bool UsbCdc::isConnected() { return tud_mounted() && tud_cdc_n_connected(0); }
-bool UsbCdc::isConnected(uint8_t instance) { return tud_mounted() && tud_cdc_n_connected(instance); }
+bool UsbCdc::isConnected()
+{
+    return tud_mounted() && tud_cdc_n_connected(0);
+}
+bool UsbCdc::isConnected(uint8_t instance)
+{
+    return tud_mounted() && tud_cdc_n_connected(instance);
+}
 
-void UsbCdc::setRxCallback(RxCallback cb) {
+void UsbCdc::setRxCallback(RxCallback cb)
+{
     m_rx_callback = cb;
 }
 
-void UsbCdc::notifyRxAvailable(uint8_t instance) {
+void UsbCdc::notifyRxAvailable(uint8_t instance)
+{
     if (m_rx_callback) {
         m_rx_callback(instance);
     }

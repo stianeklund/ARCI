@@ -4,18 +4,13 @@
 
 namespace radio {
 
-ScanCommandHandler::ScanCommandHandler()
-    : BaseCommandHandler({
-        "SC", "SS", "SU"
-    }, "Scan & Sweep Commands") {
-}
+ScanCommandHandler::ScanCommandHandler() : BaseCommandHandler({"SC", "SS", "SU"}, "Scan & Sweep Commands") {}
 
-bool ScanCommandHandler::handleCommand(const RadioCommand& command,
-                                     ISerialChannel& radioSerial,
-                                     ISerialChannel& usbSerial,
-                                     RadioManager& radioManager) {
+bool ScanCommandHandler::handleCommand(const RadioCommand &command, ISerialChannel &radioSerial,
+                                       ISerialChannel &usbSerial, RadioManager &radioManager)
+{
     ESP_LOGV(TAG, "Handling scan command: %s", command.describe().c_str());
-    
+
     if (command.command == "SC") {
         return handleSC(command, radioSerial, usbSerial, radioManager);
     } else if (command.command == "SS") {
@@ -23,14 +18,13 @@ bool ScanCommandHandler::handleCommand(const RadioCommand& command,
     } else if (command.command == "SU") {
         return handleSU(command, radioSerial, usbSerial, radioManager);
     }
-    
+
     return false;
 }
 
-bool ScanCommandHandler::handleSC(const RadioCommand& command,
-                                 ISerialChannel& radioSerial,
-                                 ISerialChannel& usbSerial,
-                                 RadioManager& radioManager) {
+bool ScanCommandHandler::handleSC(const RadioCommand &command, ISerialChannel &radioSerial, ISerialChannel &usbSerial,
+                                  RadioManager &radioManager)
+{
     // SC - Scan start/stop
     if (isQuery(command)) {
         if (shouldSendToRadio(command)) {
@@ -59,28 +53,25 @@ bool ScanCommandHandler::handleSC(const RadioCommand& command,
     return false;
 }
 
-bool ScanCommandHandler::handleSU(const RadioCommand& command,
-                                 ISerialChannel& radioSerial,
-                                 ISerialChannel& usbSerial,
-                                 RadioManager& radioManager) {
+bool ScanCommandHandler::handleSU(const RadioCommand &command, ISerialChannel &radioSerial, ISerialChannel &usbSerial,
+                                  RadioManager &radioManager)
+{
     // SU - Program scan section / memory scan group.
     // Read SUP1; set/answer SUP1..P13; (13 one-digit flags, each 0 or 1).
     return handleForwardedEntry(command, radioSerial, usbSerial, radioManager);
 }
 
-bool ScanCommandHandler::handleSS(const RadioCommand& command,
-                                 ISerialChannel& radioSerial,
-                                 ISerialChannel& usbSerial,
-                                 RadioManager& radioManager) {
+bool ScanCommandHandler::handleSS(const RadioCommand &command, ISerialChannel &radioSerial, ISerialChannel &usbSerial,
+                                  RadioManager &radioManager)
+{
     // SS - Program slow scan frequency.
     // Read SSP1P2; set/answer SSP1P2 + 11-digit frequency (P1 0-9, P2 0-4).
     return handleForwardedEntry(command, radioSerial, usbSerial, radioManager);
 }
 
-bool ScanCommandHandler::handleForwardedEntry(const RadioCommand& command,
-                                              ISerialChannel& radioSerial,
-                                              ISerialChannel& usbSerial,
-                                              RadioManager& radioManager) {
+bool ScanCommandHandler::handleForwardedEntry(const RadioCommand &command, ISerialChannel &radioSerial,
+                                              ISerialChannel &usbSerial, RadioManager &radioManager)
+{
     // ARCI keeps no copy of these tables: reads go to the radio with the query
     // origin recorded, sets are checked against the spec and rebuilt, answers routed.
     if (isQuery(command)) {

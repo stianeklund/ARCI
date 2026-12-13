@@ -8,10 +8,9 @@
 
 namespace radio {
 
-bool MXCommandHandler::handleCommand(const RadioCommand &command,
-                                     ISerialChannel &radioSerial,
-                                     ISerialChannel &usbSerial,
-                                     RadioManager &radioManager) {
+bool MXCommandHandler::handleCommand(const RadioCommand &command, ISerialChannel &radioSerial,
+                                     ISerialChannel &usbSerial, RadioManager &radioManager)
+{
     std::string rawCommand = command.originalMessage;
 
     // Extract subcommand (MX + 1 char: W, R, A, E, D)
@@ -39,9 +38,8 @@ bool MXCommandHandler::handleCommand(const RadioCommand &command,
     }
 }
 
-bool MXCommandHandler::handleMXW(const RadioCommand &command,
-                                 ISerialChannel &usbSerial,
-                                 RadioManager &radioManager) {
+bool MXCommandHandler::handleMXW(const RadioCommand &command, ISerialChannel &usbSerial, RadioManager &radioManager)
+{
     // Write/Save macro definition
     // Command format: MXW<ID>,<name>,<commands>;
     // Example: MXW01,20M FT8,FA00014074000|MD2|DA1;
@@ -88,8 +86,7 @@ bool MXCommandHandler::handleMXW(const RadioCommand &command,
     std::string commands = raw.substr(second_comma + 1, semi_pos - second_comma - 1);
 
     // Validate lengths
-    if (name.length() >= storage::kMacroNameMaxLength ||
-        commands.length() >= storage::kMacroCommandMaxLength) {
+    if (name.length() >= storage::kMacroNameMaxLength || commands.length() >= storage::kMacroCommandMaxLength) {
         ESP_LOGW(TAG, "MXW name or commands too long");
         return true;
     }
@@ -124,9 +121,8 @@ bool MXCommandHandler::handleMXW(const RadioCommand &command,
     return true;
 }
 
-bool MXCommandHandler::handleMXR(const RadioCommand &command,
-                                 ISerialChannel &usbSerial,
-                                 RadioManager &radioManager) {
+bool MXCommandHandler::handleMXR(const RadioCommand &command, ISerialChannel &usbSerial, RadioManager &radioManager)
+{
     // Read macro by ID
     // Command format: MXR<ID>; (e.g., MXR01;)
     // Response format: MXR<ID>,<name>,<commands>;
@@ -153,9 +149,8 @@ bool MXCommandHandler::handleMXR(const RadioCommand &command,
     return true;
 }
 
-bool MXCommandHandler::handleMXA(const RadioCommand &command,
-                                 ISerialChannel &usbSerial,
-                                 RadioManager &radioManager) {
+bool MXCommandHandler::handleMXA(const RadioCommand &command, ISerialChannel &usbSerial, RadioManager &radioManager)
+{
     // F-button slot assignment query/set
     // Query: MXA;
     //   Response: MXA01,02,03,04,05,00; (F1-F6 macro IDs, 00 = empty)
@@ -176,7 +171,7 @@ bool MXCommandHandler::handleMXA(const RadioCommand &command,
         // Parse slot number (1-2 digits)
         if (raw[4] == ',') {
             // Single digit slot (1-9)
-            slot = raw[3] - '1';  // Convert '1'-'9' to 0-8
+            slot = raw[3] - '1'; // Convert '1'-'9' to 0-8
             macro_id_pos = 5;
         } else if (raw.size() >= 9 && raw[4] >= '0' && raw[4] <= '2' && raw[5] == ',') {
             // Two digit slot (10-12)
@@ -185,7 +180,7 @@ bool MXCommandHandler::handleMXA(const RadioCommand &command,
                 ESP_LOGW(TAG, "Invalid MXA slot: %d (must be 1-12)", slot_num);
                 return true;
             }
-            slot = slot_num - 1;  // Convert 10-12 to 9-11
+            slot = slot_num - 1; // Convert 10-12 to 9-11
             macro_id_pos = 6;
         } else {
             ESP_LOGW(TAG, "Invalid MXA format: %s", raw.c_str());
@@ -213,8 +208,7 @@ bool MXCommandHandler::handleMXA(const RadioCommand &command,
 
         esp_err_t err = macroStorage_.setSlotAssignment(slot, macro_id);
         if (err != ESP_OK) {
-            ESP_LOGE(TAG, "Failed to set slot %d to macro %d: %s",
-                     slot + 1, macro_id, esp_err_to_name(err));
+            ESP_LOGE(TAG, "Failed to set slot %d to macro %d: %s", slot + 1, macro_id, esp_err_to_name(err));
             return true;
         }
 
@@ -250,9 +244,8 @@ bool MXCommandHandler::handleMXA(const RadioCommand &command,
     return true;
 }
 
-bool MXCommandHandler::handleMXE(const RadioCommand &command,
-                                 ISerialChannel &radioSerial,
-                                 RadioManager &radioManager) {
+bool MXCommandHandler::handleMXE(const RadioCommand &command, ISerialChannel &radioSerial, RadioManager &radioManager)
+{
     // Execute macro from F-button slot
     // Command format: MXE<slot>; where slot is 1-12 (1-6: short press, 7-12: long press)
 
@@ -280,7 +273,8 @@ bool MXCommandHandler::handleMXE(const RadioCommand &command,
     return true;
 }
 
-std::optional<uint8_t> MXCommandHandler::parseExecuteSlot(std::string_view raw) {
+std::optional<uint8_t> MXCommandHandler::parseExecuteSlot(std::string_view raw)
+{
     constexpr std::string_view kPrefix = "MXE";
     if (raw.substr(0, kPrefix.size()) != kPrefix) {
         return std::nullopt;
@@ -308,9 +302,8 @@ std::optional<uint8_t> MXCommandHandler::parseExecuteSlot(std::string_view raw) 
     return static_cast<uint8_t>(value - 1);
 }
 
-bool MXCommandHandler::handleMXD(const RadioCommand &command,
-                                 ISerialChannel &usbSerial,
-                                 RadioManager &radioManager) {
+bool MXCommandHandler::handleMXD(const RadioCommand &command, ISerialChannel &usbSerial, RadioManager &radioManager)
+{
     // Delete macro by ID
     // Command format: MXD<ID>; (e.g., MXD05;)
 
@@ -345,7 +338,8 @@ bool MXCommandHandler::handleMXD(const RadioCommand &command,
     return true;
 }
 
-std::string MXCommandHandler::buildMXRResponse(uint8_t macro_id) const {
+std::string MXCommandHandler::buildMXRResponse(uint8_t macro_id) const
+{
     storage::MacroDefinition macro{};
 
     if (macroStorage_.getMacro(macro_id, macro) != ESP_OK) {
@@ -369,13 +363,13 @@ std::string MXCommandHandler::buildMXRResponse(uint8_t macro_id) const {
     return response;
 }
 
-uint8_t MXCommandHandler::parseMacroId(std::string_view param) {
+uint8_t MXCommandHandler::parseMacroId(std::string_view param)
+{
     // Parse 2-digit zero-padded ID (01-50)
     if (param.size() < 2) return 0;
 
     // Handle digits properly
-    if (!std::isdigit(static_cast<unsigned char>(param[0])) ||
-        !std::isdigit(static_cast<unsigned char>(param[1]))) {
+    if (!std::isdigit(static_cast<unsigned char>(param[0])) || !std::isdigit(static_cast<unsigned char>(param[1]))) {
         return 0;
     }
 

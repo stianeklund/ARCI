@@ -6,7 +6,8 @@
 
 namespace test_utils {
 
-uint64_t arrayToUint64(const std::array<char, 12>& arr) {
+uint64_t arrayToUint64(const std::array<char, 12> &arr)
+{
     const auto end_it = std::ranges::find(arr, '\0');
     const size_t length = std::distance(arr.begin(), end_it);
     if (length == 0) return 0;
@@ -15,11 +16,12 @@ uint64_t arrayToUint64(const std::array<char, 12>& arr) {
     char buffer[13];
     std::memcpy(buffer, arr.data(), length);
     buffer[length] = '\0';
-    
+
     return static_cast<uint64_t>(std::atoll(buffer));
 }
 
-uint32_t arrayToUint32(const std::array<char, 12>& arr) {
+uint32_t arrayToUint32(const std::array<char, 12> &arr)
+{
     const auto end = std::ranges::find(arr, '\0');
     size_t length = std::distance(arr.begin(), end);
     if (length == 0) return 0;
@@ -28,11 +30,12 @@ uint32_t arrayToUint32(const std::array<char, 12>& arr) {
     char buffer[13];
     std::memcpy(buffer, arr.data(), length);
     buffer[length] = '\0';
-    
+
     return static_cast<uint32_t>(std::atol(buffer));
 }
 
-uint8_t arrayToUint8(const std::array<char, 9>& arr) {
+uint8_t arrayToUint8(const std::array<char, 9> &arr)
+{
     const auto end_it = std::ranges::find(arr, '\0');
     const size_t length = std::distance(arr.begin(), end_it);
     if (length == 0) return 0;
@@ -41,13 +44,14 @@ uint8_t arrayToUint8(const std::array<char, 9>& arr) {
     char buffer[10];
     std::memcpy(buffer, arr.data(), length);
     buffer[length] = '\0';
-    
+
     return static_cast<uint8_t>(std::atoi(buffer));
 }
 
 std::string buildIFResponse(const uint64_t vfoAFrequency, const int32_t ritXitOffset, const bool ritOn,
-                            const bool xitOn, int memoryChannel, const bool isTx, const int mode,
-                            const bool split, const int toneEnabled, const int toneNumber) {
+                            const bool xitOn, int memoryChannel, const bool isTx, const int mode, const bool split,
+                            const int toneEnabled, const int toneNumber)
+{
     std::string ifResponse;
     ifResponse.reserve(40);
 

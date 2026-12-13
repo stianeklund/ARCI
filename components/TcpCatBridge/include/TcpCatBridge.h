@@ -55,7 +55,7 @@ namespace tcp_cat_bridge {
  */
 class TcpCatBridge {
 public:
-    static constexpr const char* TAG = "TcpCatBridge";
+    static constexpr const char *TAG = "TcpCatBridge";
 
     /**
      * @brief Construct a TCP-CAT bridge
@@ -76,10 +76,10 @@ public:
     void setIncomingFrameCallback(std::function<void(std::string_view)> callback);
 
     // Non-copyable, non-movable
-    TcpCatBridge(const TcpCatBridge&) = delete;
-    TcpCatBridge& operator=(const TcpCatBridge&) = delete;
-    TcpCatBridge(TcpCatBridge&&) = delete;
-    TcpCatBridge& operator=(TcpCatBridge&&) = delete;
+    TcpCatBridge(const TcpCatBridge &) = delete;
+    TcpCatBridge &operator=(const TcpCatBridge &) = delete;
+    TcpCatBridge(TcpCatBridge &&) = delete;
+    TcpCatBridge &operator=(TcpCatBridge &&) = delete;
 
     /**
      * @brief Start the TCP bridge server
@@ -151,7 +151,7 @@ private:
      * @brief Main bridge task - handles all I/O
      * @param arg Pointer to TcpCatBridge instance
      */
-    static void bridgeTask(void* arg);
+    static void bridgeTask(void *arg);
 
     /**
      * @brief Initialize TCP listening socket
@@ -198,7 +198,7 @@ private:
      * client is requested to preserve whole-frame semantics. Any task.
      * @return true if queued, false if a close was requested on overflow
      */
-    bool appendPendingTxLocked(int clientIdx, const char* data, size_t length);
+    bool appendPendingTxLocked(int clientIdx, const char *data, size_t length);
 
     /**
      * @brief Validate an unauthenticated client's first frame against the auth token
@@ -215,7 +215,7 @@ private:
      * @param data Received data
      * @param length Data length
      */
-    void processClientInput(int clientIdx, const uint8_t* data, size_t length);
+    void processClientInput(int clientIdx, const uint8_t *data, size_t length);
 
     /**
      * @brief Ask the bridge task to close a client (caller holds clientsMutex_)
@@ -287,32 +287,32 @@ private:
     // Client connection state
     struct ClientState {
         int socket = -1;
-        bool connected = false;       // slot holds an open socket (only the bridge task clears it)
-        bool closePending = false;    // close requested by any task; the bridge task closes it
-        bool authenticated = false;   // true once AUTH accepted (or immediately if auth disabled)
-        TickType_t acceptTick = 0;    // tick at accept, for the auth deadline
+        bool connected = false;     // slot holds an open socket (only the bridge task clears it)
+        bool closePending = false;  // close requested by any task; the bridge task closes it
+        bool authenticated = false; // true once AUTH accepted (or immediately if auth disabled)
+        TickType_t acceptTick = 0;  // tick at accept, for the auth deadline
         uint64_t bytesRx = 0;
         uint64_t bytesTx = 0;
         CatFrameAssembler<MAX_FRAME_LEN> rxFrames;    // partial inbound frame
         std::array<char, PENDING_TX_SIZE> txBuffer{}; // unsent frame remainder (would-block)
-        size_t txPending = 0;                          // bytes queued in txBuffer
+        size_t txPending = 0;                         // bytes queued in txBuffer
     };
 
     // State
-    uint8_t bridgeId_;      // Bridge identifier (0 or 1) for CommandSource::Tcp0/Tcp1
-    uint16_t serverPort_;   // TCP port for this bridge
+    uint8_t bridgeId_;    // Bridge identifier (0 or 1) for CommandSource::Tcp0/Tcp1
+    uint16_t serverPort_; // TCP port for this bridge
     int serverSocket_ = -1;
     ClientState clients_[MAX_CLIENTS]{};
-    TaskHandle_t taskHandle_ = nullptr;    // owner task only (start/stop)
+    TaskHandle_t taskHandle_ = nullptr; // owner task only (start/stop)
     std::atomic<bool> stopRequested_{false};
-    std::atomic<bool> taskExited_{true};   // true while no bridge task runs; set by the task as its last access to *this
-    TickType_t lastAcceptTick_ = 0;        // tick of last accepted connection (rate limit)
+    std::atomic<bool> taskExited_{true}; // true while no bridge task runs; set by the task as its last access to *this
+    TickType_t lastAcceptTick_ = 0;      // tick of last accepted connection (rate limit)
     std::atomic<uint8_t> clientCount_{0};
     std::atomic<uint64_t> bytesReceived_{0};
     std::atomic<uint64_t> bytesSent_{0};
     std::function<void(std::string_view)> incomingFrameCallback_;
     mutable RtosMutex callbackMutex_;
-    mutable RtosMutex clientsMutex_;  // Protects clients_[] access across tasks
+    mutable RtosMutex clientsMutex_; // Protects clients_[] access across tasks
 };
 
 } // namespace tcp_cat_bridge

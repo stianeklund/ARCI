@@ -21,7 +21,7 @@ public:
     esp_err_t sendMessage(std::string_view message) override;
     uint32_t getSendFailureCount() const override { return sendFailures_.load(); }
     void setOnFrameCallback(std::function<void()> cb) override { onFrameCallback_ = std::move(cb); }
-    
+
     // Test helper methods
     std::vector<std::string> sentMessages;
     void queueReceivedMessage(std::string_view message);
@@ -38,8 +38,6 @@ private:
 
 class ErrorMockSerialHandler : public MockSerialHandler {
 public:
-    esp_err_t sendMessage(std::string_view message) override {
-        return ESP_FAIL;
-    }
+    esp_err_t sendMessage(std::string_view message) override { return ESP_FAIL; }
 };
 #endif //MOCKSERIALHANDLER_H

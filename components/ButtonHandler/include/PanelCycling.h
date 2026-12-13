@@ -7,16 +7,14 @@
 // Pure front-panel stepping rules: no radio access, so they are tested directly.
 // Band numbers follow the TS-590SG BU/BD P1 enum (00 = 1.8 MHz ... 09 = 50 MHz,
 // 10 = GENE). Mode numbers follow the MD P1 enum (0 and 8 are "setting failure").
-namespace panel
-{
+namespace panel {
 
-enum class Step : uint8_t
-{
+enum class Step : uint8_t {
     Up,
     Down,
 };
 
-inline constexpr int kHighestHamBand = 9;  // 50 MHz; BND+/BND- never select GENE
+inline constexpr int kHighestHamBand = 9; // 50 MHz; BND+/BND- never select GENE
 inline constexpr int kGeneBand = 10;
 
 inline constexpr int8_t kModeLsb = 1;
@@ -30,8 +28,8 @@ inline constexpr int8_t kModeFskR = 9;
 
 inline constexpr std::array<const char *, kGeneBand + 1> kBandNames{
     "1.8MHz", "3.5MHz", "7MHz", "10MHz", "14MHz", "18MHz", "21MHz", "24MHz", "28MHz", "50MHz", "GENE"};
-inline constexpr std::array<const char *, 10> kModeNames{
-    "Invalid", "LSB", "USB", "CW", "FM", "AM", "FSK", "CW-R", "Invalid", "FSK-R"};
+inline constexpr std::array<const char *, 10> kModeNames{"Invalid", "LSB", "USB",  "CW",      "FM",
+                                                         "AM",      "FSK", "CW-R", "Invalid", "FSK-R"};
 
 // Every BU/BD band number, GENE included, has band stacking slots.
 constexpr bool hasBandSlots(const int band)
@@ -43,8 +41,7 @@ constexpr bool hasBandSlots(const int band)
 // out-of-range values enter it at the wrap point (Up -> 1.8 MHz, Down -> 50 MHz).
 constexpr int nextBand(const int band, const Step step)
 {
-    if (step == Step::Up)
-    {
+    if (step == Step::Up) {
         return (band < 0 || band >= kHighestHamBand) ? 0 : band + 1;
     }
     return (band <= 0 || band > kHighestHamBand) ? kHighestHamBand : band - 1;
@@ -71,10 +68,8 @@ constexpr int8_t nextCycleMode(const int8_t currentMode, const uint64_t rxFreque
     else if (normalized == kModeFm)
         normalized = kModeAm;
 
-    for (size_t i = 0; i < cycle.size(); ++i)
-    {
-        if (cycle[i] == normalized)
-        {
+    for (size_t i = 0; i < cycle.size(); ++i) {
+        if (cycle[i] == normalized) {
             return cycle[(i + 1) % cycle.size()];
         }
     }
@@ -85,8 +80,7 @@ constexpr int8_t nextCycleMode(const int8_t currentMode, const uint64_t rxFreque
 // without a pair gets LSB at or below 10 MHz, else USB.
 constexpr int8_t alternateMode(const int8_t currentMode, const uint64_t frequencyHz)
 {
-    switch (currentMode)
-    {
+    switch (currentMode) {
     case kModeLsb:
         return kModeUsb;
     case kModeUsb:
@@ -117,7 +111,7 @@ constexpr const char *bandName(const int band)
 constexpr const char *modeName(const int mode)
 {
     return (mode >= 0 && static_cast<size_t>(mode) < kModeNames.size()) ? kModeNames[static_cast<size_t>(mode)]
-                                                                          : "Unknown";
+                                                                        : "Unknown";
 }
 
-}  // namespace panel
+} // namespace panel

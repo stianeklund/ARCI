@@ -18,14 +18,16 @@ static std::vector<std::pair<std::string, uint32_t>> suiteFailures;
 // Storage for individual failing test names
 static std::vector<std::string> individualFailingTests;
 
-extern "C" void register_failing_test(const char* test_name) {
+extern "C" void register_failing_test(const char *test_name)
+{
     if (test_name && *test_name) {
         individualFailingTests.emplace_back(test_name);
     }
 }
 
 // Helper to run test suites and track failures per suite
-static void runTestSuiteWithFailureTracking(const char* suiteName, void (*testFunc)()) {
+static void runTestSuiteWithFailureTracking(const char *suiteName, void (*testFunc)())
+{
     ESP_LOGI(TAG, "Running %s tests...", suiteName);
 
     const uint32_t failuresBeforeSuite = Unity.TestFailures;
@@ -60,19 +62,20 @@ extern "C" void run_transverter_tests(void);
 extern "C" void run_consolidated_command_handlers_tests(void);
 extern "C" void run_serial_handler_queue_tests(void);
 
-extern "C" void run_all_tests(void) {
+extern "C" void run_all_tests(void)
+{
     ESP_LOGI(TAG, "Starting unit tests...");
-    
+
     // Clear previous failure tracking
     suiteFailures.clear();
     individualFailingTests.clear();
-    
+
     UNITY_BEGIN();
-    
+
     // Store initial test stats
     uint32_t initial_tests_run = Unity.NumberOfTests;
     uint32_t initial_failures = Unity.TestFailures;
-    
+
     runTestSuiteWithFailureTracking("ButtonHandler", run_button_handler_tests);
     runTestSuiteWithFailureTracking("CAT Parser Utils", run_cat_parser_utils_tests);
     runTestSuiteWithFailureTracking("Radio CAT Handler", run_radiocat_handler_tests);
@@ -90,14 +93,14 @@ extern "C" void run_all_tests(void) {
     runTestSuiteWithFailureTracking("RadioMacroManager", run_radio_macro_manager_tests);
     runTestSuiteWithFailureTracking("Consolidated Command Handlers", run_consolidated_command_handlers_tests);
     runTestSuiteWithFailureTracking("SerialHandler Queue", run_serial_handler_queue_tests);
-    
+
     UNITY_END();
-    
+
     // Calculate final results
     uint32_t total_tests = Unity.NumberOfTests - initial_tests_run;
     uint32_t total_failures = Unity.TestFailures - initial_failures;
     uint32_t total_passed = total_tests - total_failures;
-    
+
     ESP_LOGI(TAG, "");
     ESP_LOGI(TAG, "================== TEST SUMMARY ==================");
     ESP_LOGI(TAG, "Total Tests:  %lu", total_tests);
@@ -105,37 +108,37 @@ extern "C" void run_all_tests(void) {
     ESP_LOGI(TAG, "Failed:       %lu", total_failures);
     ESP_LOGI(TAG, "Success Rate: %.1f%%", total_tests > 0 ? (100.0 * total_passed / total_tests) : 100.0);
     ESP_LOGI(TAG, "==================================================");
-    
+
     if (total_failures > 0) {
         ESP_LOGE(TAG, "%lu test(s) failed in the following test suites:", total_failures);
         ESP_LOGE(TAG, "");
-        
+
         // Show which suites had failures
         if (!suiteFailures.empty()) {
             ESP_LOGE(TAG, "FAILING TEST SUITES:");
-            for (const auto& [suiteName, failureCount] : suiteFailures) {
+            for (const auto &[suiteName, failureCount] : suiteFailures) {
                 ESP_LOGE(TAG, "   - %s: %lu failure(s)", suiteName.c_str(), failureCount);
             }
         }
-        
+
         ESP_LOGE(TAG, "");
         ESP_LOGE(TAG, "FAILING TEST DETAILS:");
         ESP_LOGE(TAG, "   Scroll up to find lines containing ':FAIL:' in format:");
         ESP_LOGE(TAG, "   test_function_name:FAIL: Expected 116000000 Was 0");
         ESP_LOGE(TAG, "");
         ESP_LOGE(TAG, "FAILING TESTS SUMMARY:");
-        
+
         // Display individual failing test names
         if (!individualFailingTests.empty()) {
             ESP_LOGE(TAG, "   Individual failing tests:");
-            for (const auto& testName : individualFailingTests) {
+            for (const auto &testName : individualFailingTests) {
                 ESP_LOGE(TAG, "   - %s:FAIL", testName.c_str());
             }
         } else {
             ESP_LOGE(TAG, "   Run the specific failing test suites listed above to see individual test names.");
             ESP_LOGE(TAG, "   Each failing test shows as: 'test_name:FAIL: reason'");
         }
-        
+
         ESP_LOGE(TAG, "");
     } else {
         ESP_LOGI(TAG, "All tests passed!");

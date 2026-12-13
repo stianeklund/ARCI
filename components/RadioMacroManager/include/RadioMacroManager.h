@@ -39,12 +39,12 @@ public:
      *
      * @param radioManager Reference to RadioManager for dispatching commands
      */
-    explicit RadioMacroManager(RadioManager& radioManager);
+    explicit RadioMacroManager(RadioManager &radioManager);
     ~RadioMacroManager();
 
     // Non-copyable, non-movable (owns a FreeRTOS task + queue)
-    RadioMacroManager(const RadioMacroManager&) = delete;
-    RadioMacroManager& operator=(const RadioMacroManager&) = delete;
+    RadioMacroManager(const RadioMacroManager &) = delete;
+    RadioMacroManager &operator=(const RadioMacroManager &) = delete;
 
     // =========================================================================
     // Semantic Macros (hardcoded complex operations)
@@ -99,17 +99,17 @@ public:
     std::string getLastError() const { return lastError_.load(std::memory_order_acquire); }
 
 private:
-    RadioManager& radioManager_;
+    RadioManager &radioManager_;
     // Points at a string literal (static storage), so concurrent set/get can
     // never tear or free a buffer the reader is using.
-    std::atomic<const char*> lastError_{""};
+    std::atomic<const char *> lastError_{""};
 
     // Macro worker: every user macro run (F-key or MXE) is queued here and
     // executed one at a time by executeSlot() on this task, off the dispatch
     // lock. Queue items are slot indices. Buffers are members so creation is
     // static and cannot fail.
     static constexpr size_t kAsyncQueueDepth = 4;
-    static constexpr uint32_t kAsyncTaskStackBytes = 4096;  // IDF: stack depth in bytes
+    static constexpr uint32_t kAsyncTaskStackBytes = 4096; // IDF: stack depth in bytes
     static constexpr UBaseType_t kAsyncTaskPriority = 5;
     StaticQueue_t asyncQueueBuffer_{};
     std::array<uint8_t, kAsyncQueueDepth * sizeof(uint8_t)> asyncQueueStorage_{};
@@ -121,7 +121,7 @@ private:
     // (it is >= kMacroSlotCount), so no caller can queue it.
     static constexpr uint8_t kStopWorkerSlot = 0xFF;
     StaticTaskJoin asyncTaskJoin_;
-    static void asyncWorkerTask(void* pvParameters);
+    static void asyncWorkerTask(void *pvParameters);
 
     /**
      * @brief Execute the macro assigned to an F-button slot (worker task only)
@@ -146,33 +146,33 @@ private:
      * @param delayMs Delay between commands in milliseconds (default 20ms)
      * @return true if all commands sent successfully
      */
-    bool sendCommandSequence(const std::vector<std::string>& commands, int delayMs = 20) const;
+    bool sendCommandSequence(const std::vector<std::string> &commands, int delayMs = 20) const;
 
     /**
      * @brief Execute a single CAT command
      * @param command Command string (with or without trailing semicolon)
      * @return ESP_OK on success, ESP_ERR_TIMEOUT on dispatch failure
      */
-    esp_err_t executeSingleCommand(const std::string& command);
+    esp_err_t executeSingleCommand(const std::string &command);
 
     /**
      * @brief Parse pipe-separated command string into vector
      * @param commands Pipe-separated command string (e.g., "FA00014074000|MD2|DA1")
      * @return Vector of individual command strings
      */
-    static std::vector<std::string> parseCommandSequence(const std::string& commands);
+    static std::vector<std::string> parseCommandSequence(const std::string &commands);
 
     /**
      * @brief Set error message for failed operations
      * @param error String literal (must have static storage duration)
      */
-    void setError(const char* error);
+    void setError(const char *error);
 
     // Transverter macro helpers
     static std::vector<std::string> readTransverterState();
-    static std::vector<std::string> generateTransverterCommands(bool enable, RadioManager& radioManager);
+    static std::vector<std::string> generateTransverterCommands(bool enable, RadioManager &radioManager);
 
-    static constexpr const char* TAG = "RadioMacroManager";
+    static constexpr const char *TAG = "RadioMacroManager";
 };
 
 } // namespace radio

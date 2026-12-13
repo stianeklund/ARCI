@@ -25,17 +25,15 @@ public:
      * @param radioManager Reference to the radio manager for state access
      * @return true if command was handled successfully, false otherwise
      */
-    virtual bool handleCommand(const RadioCommand& command,
-                               ISerialChannel& radioSerial,
-                               ISerialChannel& usbSerial,
-                               RadioManager& radioManager) = 0;
+    virtual bool handleCommand(const RadioCommand &command, ISerialChannel &radioSerial, ISerialChannel &usbSerial,
+                               RadioManager &radioManager) = 0;
 
     /**
      * @brief Check if this handler can process the given command
      * @param command The command to check
      * @return true if this handler can process the command
      */
-    virtual bool canHandle(const RadioCommand& command) const = 0;
+    virtual bool canHandle(const RadioCommand &command) const = 0;
 
     /**
      * @brief Get a description of what commands this handler processes

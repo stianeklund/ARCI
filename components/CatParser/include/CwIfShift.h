@@ -25,10 +25,14 @@ inline constexpr int kMidHz = 650;
 inline constexpr int kModeCw = 3;
 inline constexpr int kModeCwR = 7;
 
-constexpr bool appliesInMode(const int mode) { return mode == kModeCw || mode == kModeCwR; }
+constexpr bool appliesInMode(const int mode)
+{
+    return mode == kModeCw || mode == kModeCwR;
+}
 
 /// The shift the radio applies for a requested value (any int, not only 0-9999).
-constexpr int effectiveHz(const int requestedHz) {
+constexpr int effectiveHz(const int requestedHz)
+{
     if (requestedHz <= kMinHz) {
         return kMinHz;
     }
@@ -39,7 +43,8 @@ constexpr int effectiveHz(const int requestedHz) {
 }
 
 /// CW pitch in Hz for an EX040 setting (0-14); nullopt outside that range.
-constexpr std::optional<int> pitchHzFromMenu040(const int setting) {
+constexpr std::optional<int> pitchHzFromMenu040(const int setting)
+{
     constexpr int kSettings = (kMaxHz - kMinHz) / kStepHz + 1;
     if (setting < 0 || setting >= kSettings) {
         return std::nullopt;

@@ -11,19 +11,23 @@ namespace {
 struct NvsHandleGuard {
     nvs_handle_t handle = 0;
     bool open = false;
-    ~NvsHandleGuard() { if (open) nvs_close(handle); }
+    ~NvsHandleGuard()
+    {
+        if (open) nvs_close(handle);
+    }
 };
 } // namespace
 
 // Static instance for callback access
-NvsManager* NvsManager::s_instance = nullptr;
+NvsManager *NvsManager::s_instance = nullptr;
 
-NvsManager::NvsManager(radio::RadioManager& radioManager)
-    : m_radioManager(radioManager) {
+NvsManager::NvsManager(radio::RadioManager &radioManager) : m_radioManager(radioManager)
+{
     s_instance = this;
 }
 
-esp_err_t NvsManager::init() {
+esp_err_t NvsManager::init()
+{
 #ifdef CONFIG_ENABLE_NVS_PERSISTENCE
     esp_err_t ret = nvs_flash_init();
     if (ret == ESP_ERR_NVS_NO_FREE_PAGES || ret == ESP_ERR_NVS_NEW_VERSION_FOUND) {
@@ -38,7 +42,8 @@ esp_err_t NvsManager::init() {
 #endif
 }
 
-void NvsManager::setupPowerStateCallback() {
+void NvsManager::setupPowerStateCallback()
+{
     // Start the deferred-save worker before registering the callback so a very early
     // power-off event always has a task to signal.
     if (m_saveTaskHandle == nullptr) {
@@ -51,8 +56,9 @@ void NvsManager::setupPowerStateCallback() {
     m_radioManager.setPowerStateChangeCallback(&NvsManager::onPowerStateChange);
 }
 
-void NvsManager::saveWorkerTask(void* arg) {
-    auto* self = static_cast<NvsManager*>(arg);
+void NvsManager::saveWorkerTask(void *arg)
+{
+    auto *self = static_cast<NvsManager *>(arg);
     while (true) {
         // Block until dispatch context requests a save. Performing the flash commits
         // here keeps them off dispatchMutex_ and radio_task. All bits clear on exit, so
@@ -79,10 +85,10 @@ void NvsManager::saveWorkerTask(void* arg) {
 
         if ((pending & SAVE_TUNER_BANDS) != 0) {
             // Read at save time: the latest masks win over the requests that woke us.
-            const auto& state = self->m_radioManager.getState();
-            const esp_err_t ret = self->saveTunerBandSettings(
-                state.tunerConfiguredBands.load(std::memory_order_relaxed),
-                state.tunerEnabledBands.load(std::memory_order_relaxed));
+            const auto &state = self->m_radioManager.getState();
+            const esp_err_t ret =
+                self->saveTunerBandSettings(state.tunerConfiguredBands.load(std::memory_order_relaxed),
+                                            state.tunerEnabledBands.load(std::memory_order_relaxed));
             if (ret == ESP_OK) {
                 ESP_LOGD(TAG, "ATU band settings saved (deferred)");
             } else {
@@ -92,7 +98,8 @@ void NvsManager::saveWorkerTask(void* arg) {
     }
 }
 
-void NvsManager::requestTunerBandSave() {
+void NvsManager::requestTunerBandSave()
+{
     if (m_saveTaskHandle == nullptr) {
         ESP_LOGW(TAG, "Save worker unavailable - ATU band settings kept in RAM until the next power-off save");
         return;
@@ -100,24 +107,25 @@ void NvsManager::requestTunerBandSave() {
     xTaskNotify(m_saveTaskHandle, SAVE_TUNER_BANDS, eSetBits);
 }
 
-esp_err_t NvsManager::loadAndSyncOnStartup() {
+esp_err_t NvsManager::loadAndSyncOnStartup()
+{
     ESP_LOGD(TAG, "Starting load and sync sequence");
-    
+
     // Load previously saved state
     esp_err_t ret = loadRadioState();
     if (ret != ESP_OK) {
         ESP_LOGW(TAG, "Failed to load radio state: %s", esp_err_to_name(ret));
         // Continue with defaults
     }
-    
+
     // If interface is powered on and radio is connected, sync and save
     if (m_radioManager.getOnOffState() == 1 && m_radioManager.isRadioConnected()) {
         ESP_LOGI(TAG, "Interface powered on - syncing transverter settings and saving updated state");
         m_radioManager.syncTransverterMenuSettings();
-        
+
         // Small delay to allow sync to complete
         vTaskDelay(pdMS_TO_TICKS(100));
-        
+
         // Save the synchronized state
         ret = saveRadioState();
         if (ret == ESP_OK) {
@@ -128,11 +136,12 @@ esp_err_t NvsManager::loadAndSyncOnStartup() {
     } else {
         ESP_LOGD(TAG, "Interface off or radio disconnected - skipping sync");
     }
-    
+
     return ESP_OK;
 }
 
-void NvsManager::onPowerStateChange(bool powerOn, bool oldState) {
+void NvsManager::onPowerStateChange(bool powerOn, bool oldState)
+{
     if (!s_instance) {
         ESP_LOGE("NvsManager", "Static instance not available for callback");
         return;
@@ -155,7 +164,8 @@ void NvsManager::onPowerStateChange(bool powerOn, bool oldState) {
     }
 }
 
-esp_err_t NvsManager::saveRadioState() {
+esp_err_t NvsManager::saveRadioState()
+{
 #ifdef CONFIG_ENABLE_NVS_PERSISTENCE
     // RAII guard closes the handle on any early return below (audit M5).
     NvsHandleGuard guard;
@@ -166,7 +176,7 @@ esp_err_t NvsManager::saveRadioState() {
     }
     guard.open = true;
 
-    const auto& state = m_radioManager.getState();
+    const auto &state = m_radioManager.getState();
 
     err = nvs_set_u64(guard.handle, "vfoA", state.vfoAFrequency.load());
     if (err != ESP_OK) return err;
@@ -181,7 +191,8 @@ esp_err_t NvsManager::saveRadioState() {
     err = nvs_set_u8(guard.handle, "transverter", state.transverter.load(std::memory_order_relaxed) ? 1 : 0);
     if (err != ESP_OK) return err;
 
-    err = nvs_set_u8(guard.handle, "tvr_offset_plus", state.transverterOffsetPlus.load(std::memory_order_relaxed) ? 1 : 0);
+    err = nvs_set_u8(guard.handle, "tvr_offset_plus",
+                     state.transverterOffsetPlus.load(std::memory_order_relaxed) ? 1 : 0);
     if (err != ESP_OK) return err;
 
     err = nvs_set_u64(guard.handle, "tvr_offset_hz", state.transverterOffsetHz.load(std::memory_order_relaxed));
@@ -213,19 +224,21 @@ esp_err_t NvsManager::saveRadioState() {
 #endif
 }
 
-esp_err_t NvsManager::loadRadioState() {
+esp_err_t NvsManager::loadRadioState()
+{
 #ifdef CONFIG_ENABLE_NVS_PERSISTENCE
     nvs_handle_t my_handle;
     esp_err_t err = nvs_open(STORAGE_NAMESPACE, NVS_READONLY, &my_handle);
     if (err == ESP_ERR_NVS_NOT_FOUND) {
-        ESP_LOGI(TAG, "NVS namespace '%s' not found. This is normal on first boot. Using default state.", STORAGE_NAMESPACE);
+        ESP_LOGI(TAG, "NVS namespace '%s' not found. This is normal on first boot. Using default state.",
+                 STORAGE_NAMESPACE);
         return ESP_OK; // Not an error, just no state to load.
     } else if (err != ESP_OK) {
         ESP_LOGE(TAG, "Error (%s) opening NVS handle!", esp_err_to_name(err));
         return err; // A real error occurred.
     }
 
-    auto& state = m_radioManager.getState();
+    auto &state = m_radioManager.getState();
 
     uint64_t vfoA = 0;
     err = nvs_get_u64(my_handle, "vfoA", &vfoA);
@@ -282,7 +295,8 @@ esp_err_t NvsManager::loadRadioState() {
 #endif
 }
 
-esp_err_t NvsManager::saveTunerBandSettings(const uint16_t configuredBands, const uint16_t enabledBands) {
+esp_err_t NvsManager::saveTunerBandSettings(const uint16_t configuredBands, const uint16_t enabledBands)
+{
 #ifdef CONFIG_ENABLE_NVS_PERSISTENCE
     NvsHandleGuard guard;
     esp_err_t err = nvs_open(STORAGE_NAMESPACE, NVS_READWRITE, &guard.handle);
@@ -304,7 +318,8 @@ esp_err_t NvsManager::saveTunerBandSettings(const uint16_t configuredBands, cons
 #endif
 }
 
-esp_err_t NvsManager::saveExMenuBlob(const ExNvsData& data) {
+esp_err_t NvsManager::saveExMenuBlob(const ExNvsData &data)
+{
 #ifdef CONFIG_ENABLE_NVS_PERSISTENCE
     nvs_handle_t handle;
     esp_err_t err = nvs_open(EX_MENU_NAMESPACE, NVS_READWRITE, &handle);
@@ -333,7 +348,8 @@ esp_err_t NvsManager::saveExMenuBlob(const ExNvsData& data) {
 #endif
 }
 
-esp_err_t NvsManager::loadExMenuBlob(ExNvsData& data) {
+esp_err_t NvsManager::loadExMenuBlob(ExNvsData &data)
+{
 #ifdef CONFIG_ENABLE_NVS_PERSISTENCE
     nvs_handle_t handle;
     esp_err_t err = nvs_open(EX_MENU_NAMESPACE, NVS_READONLY, &handle);
@@ -364,7 +380,8 @@ esp_err_t NvsManager::loadExMenuBlob(ExNvsData& data) {
 #endif
 }
 
-esp_err_t NvsManager::saveExtendedMenu() {
+esp_err_t NvsManager::saveExtendedMenu()
+{
     static_assert(sizeof(ExNvsData::values) == sizeof(radio::ExtendedMenuState::SnapshotValues),
                   "EX NVS blob layout must match the menu snapshot layout");
 
@@ -382,7 +399,8 @@ esp_err_t NvsManager::saveExtendedMenu() {
     return err;
 }
 
-esp_err_t NvsManager::loadExtendedMenu() {
+esp_err_t NvsManager::loadExtendedMenu()
+{
     ExNvsData data{};
     esp_err_t err = loadExMenuBlob(data);
     if (err == ESP_ERR_NOT_FOUND) {
@@ -398,7 +416,7 @@ esp_err_t NvsManager::loadExtendedMenu() {
         return ESP_OK;
     }
 
-    auto& menuState = m_radioManager.getExtendedMenuState();
+    auto &menuState = m_radioManager.getExtendedMenuState();
     size_t loaded = 0;
     for (size_t i = 0; i < EX_MENU_COUNT; i++) {
         data.values[i][7] = '\0'; // ensure null-termination

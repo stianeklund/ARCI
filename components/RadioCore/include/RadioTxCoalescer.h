@@ -6,10 +6,9 @@
 #include <cstring>
 #include <string_view>
 
-namespace radio
-{
+namespace radio {
 
-    /**
+/**
      * @brief Latest-value-wins slots for absolute VFO frequency sets on the radio-TX queue.
      *
      * An absolute set (FAnnnnnnnnnnn; / FBnnnnnnnnnnn;) supersedes every earlier unsent
@@ -39,120 +38,106 @@ namespace radio
      * Pure (no RTOS calls): the owner serialises access (RadioTxScheduler holds its
      * enqueue mutex).
      */
-    class RadioTxCoalescer
+class RadioTxCoalescer {
+public:
+    enum class Kind : uint8_t {
+        None, // not coalesced: queued as a normal frame
+        VfoA, // FA absolute set
+        VfoB  // FB absolute set
+    };
+
+    // "FA" + 11 frequency digits + ';' (spec: set format FAP1x11;)
+    static constexpr size_t FREQUENCY_SET_LEN = 14;
+
+    struct Frame {
+        char data[FREQUENCY_SET_LEN]{};
+        uint8_t len = 0;
+        uint64_t firstOfferUs = 0; // when the oldest superseded set was offered
+    };
+
+    static constexpr Kind classify(const std::string_view frame)
     {
-    public:
-        enum class Kind : uint8_t
-        {
-            None, // not coalesced: queued as a normal frame
-            VfoA, // FA absolute set
-            VfoB  // FB absolute set
-        };
-
-        // "FA" + 11 frequency digits + ';' (spec: set format FAP1x11;)
-        static constexpr size_t FREQUENCY_SET_LEN = 14;
-
-        struct Frame
-        {
-            char data[FREQUENCY_SET_LEN]{};
-            uint8_t len = 0;
-            uint64_t firstOfferUs = 0; // when the oldest superseded set was offered
-        };
-
-        static constexpr Kind classify(const std::string_view frame)
-        {
-            if (frame.size() != FREQUENCY_SET_LEN || frame[0] != 'F' || frame.back() != ';')
-            {
-                return Kind::None;
-            }
-            for (size_t i = 2; i < FREQUENCY_SET_LEN - 1; ++i)
-            {
-                if (frame[i] < '0' || frame[i] > '9')
-                {
-                    return Kind::None;
-                }
-            }
-            if (frame[1] == 'A')
-            {
-                return Kind::VfoA;
-            }
-            if (frame[1] == 'B')
-            {
-                return Kind::VfoB;
-            }
+        if (frame.size() != FREQUENCY_SET_LEN || frame[0] != 'F' || frame.back() != ';') {
             return Kind::None;
         }
-
-        enum class Offer : uint8_t
-        {
-            NeedsMarker, // slot was empty: enqueue a marker for this kind
-            Replaced,    // replaced the unsent set in place: its marker is already queued
-            SendPlain    // slot closed, its marker still queued: enqueue frame as a normal item
-        };
-
-        // Stores frame as the newest set of its kind (see Offer). kind must match
-        // classify(frame) and must not be Kind::None.
-        Offer offer(const Kind kind, const std::string_view frame, const uint64_t nowUs)
-        {
-            Slot &slot = slotFor(kind);
-            if (slot.pending && !slot.open)
-            {
-                return Offer::SendPlain;
-            }
-            const Offer result = slot.pending ? Offer::Replaced : Offer::NeedsMarker;
-            if (result == Offer::NeedsMarker)
-            {
-                slot.pending = true;
-                slot.open = true;
-                slot.frame.firstOfferUs = nowUs;
-            }
-            std::memcpy(slot.frame.data, frame.data(), FREQUENCY_SET_LEN);
-            slot.frame.len = static_cast<uint8_t>(FREQUENCY_SET_LEN);
-            return result;
-        }
-
-        // A normal frame is being enqueued behind every queued marker: later sets must
-        // not replace the frames those markers will send.
-        void close()
-        {
-            for (Slot &slot : slots_)
-            {
-                slot.open = false;
+        for (size_t i = 2; i < FREQUENCY_SET_LEN - 1; ++i) {
+            if (frame[i] < '0' || frame[i] > '9') {
+                return Kind::None;
             }
         }
-
-        // Moves the newest frame of kind into out and empties the slot. Returns false
-        // when nothing is pending.
-        bool take(const Kind kind, Frame &out)
-        {
-            Slot &slot = slotFor(kind);
-            if (!slot.pending)
-            {
-                return false;
-            }
-            out = slot.frame;
-            slot = Slot{};
-            return true;
+        if (frame[1] == 'A') {
+            return Kind::VfoA;
         }
+        if (frame[1] == 'B') {
+            return Kind::VfoB;
+        }
+        return Kind::None;
+    }
 
-        // Empties the slot without sending (its marker could not be enqueued).
-        void discard(const Kind kind) { slotFor(kind) = Slot{}; }
-
-        bool isPending(const Kind kind) const { return slots_[indexOf(kind)].pending; }
-        bool isOpen(const Kind kind) const { return slots_[indexOf(kind)].open; }
-
-    private:
-        struct Slot
-        {
-            Frame frame{};
-            bool pending = false; // a marker for this frame is queued
-            bool open = false;    // nothing was queued after that marker: offers replace
-        };
-
-        static constexpr size_t indexOf(const Kind kind) { return kind == Kind::VfoB ? 1 : 0; }
-        Slot &slotFor(const Kind kind) { return slots_[indexOf(kind)]; }
-
-        std::array<Slot, 2> slots_{};
+    enum class Offer : uint8_t {
+        NeedsMarker, // slot was empty: enqueue a marker for this kind
+        Replaced,    // replaced the unsent set in place: its marker is already queued
+        SendPlain    // slot closed, its marker still queued: enqueue frame as a normal item
     };
+
+    // Stores frame as the newest set of its kind (see Offer). kind must match
+    // classify(frame) and must not be Kind::None.
+    Offer offer(const Kind kind, const std::string_view frame, const uint64_t nowUs)
+    {
+        Slot &slot = slotFor(kind);
+        if (slot.pending && !slot.open) {
+            return Offer::SendPlain;
+        }
+        const Offer result = slot.pending ? Offer::Replaced : Offer::NeedsMarker;
+        if (result == Offer::NeedsMarker) {
+            slot.pending = true;
+            slot.open = true;
+            slot.frame.firstOfferUs = nowUs;
+        }
+        std::memcpy(slot.frame.data, frame.data(), FREQUENCY_SET_LEN);
+        slot.frame.len = static_cast<uint8_t>(FREQUENCY_SET_LEN);
+        return result;
+    }
+
+    // A normal frame is being enqueued behind every queued marker: later sets must
+    // not replace the frames those markers will send.
+    void close()
+    {
+        for (Slot &slot : slots_) {
+            slot.open = false;
+        }
+    }
+
+    // Moves the newest frame of kind into out and empties the slot. Returns false
+    // when nothing is pending.
+    bool take(const Kind kind, Frame &out)
+    {
+        Slot &slot = slotFor(kind);
+        if (!slot.pending) {
+            return false;
+        }
+        out = slot.frame;
+        slot = Slot{};
+        return true;
+    }
+
+    // Empties the slot without sending (its marker could not be enqueued).
+    void discard(const Kind kind) { slotFor(kind) = Slot{}; }
+
+    bool isPending(const Kind kind) const { return slots_[indexOf(kind)].pending; }
+    bool isOpen(const Kind kind) const { return slots_[indexOf(kind)].open; }
+
+private:
+    struct Slot {
+        Frame frame{};
+        bool pending = false; // a marker for this frame is queued
+        bool open = false;    // nothing was queued after that marker: offers replace
+    };
+
+    static constexpr size_t indexOf(const Kind kind) { return kind == Kind::VfoB ? 1 : 0; }
+    Slot &slotFor(const Kind kind) { return slots_[indexOf(kind)]; }
+
+    std::array<Slot, 2> slots_{};
+};
 
 } // namespace radio

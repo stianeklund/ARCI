@@ -2,15 +2,11 @@
 #include "esp_log.h"
 #include <cstring>
 
-static const char* TAG = "TCA9548Handler";
+static const char *TAG = "TCA9548Handler";
 
 TCA9548Handler::TCA9548Handler(uint8_t i2cAddr)
-    : m_i2cAddr(i2cAddr)
-    , m_i2cBusHandle(nullptr)
-    , m_i2cDevHandle(nullptr)
-    , m_currentChannel(0xFF)
-    , m_initialized(false)
-    , m_mutex(nullptr)
+    : m_i2cAddr(i2cAddr), m_i2cBusHandle(nullptr), m_i2cDevHandle(nullptr), m_currentChannel(0xFF),
+      m_initialized(false), m_mutex(nullptr)
 {
     // Create mutex for thread-safe channel switching
     m_mutex = xSemaphoreCreateMutex();
@@ -104,7 +100,7 @@ esp_err_t TCA9548Handler::selectChannel(uint8_t channel)
     esp_err_t ret = writeChannelRegister(channelMask);
     if (ret != ESP_OK) {
         ESP_LOGE(TAG, "Failed to select channel %d", channel);
-        xSemaphoreGive(m_mutex);  // Release mutex on error
+        xSemaphoreGive(m_mutex); // Release mutex on error
         return ret;
     }
 
@@ -123,10 +119,8 @@ TCA9548Handler::ChannelGuard TCA9548Handler::lockChannel(uint8_t channel)
     return ChannelGuard(this, channel);
 }
 
-TCA9548Handler::ChannelGuard::ChannelGuard(TCA9548Handler* owner, uint8_t channel)
-    : m_owner(owner)
-    , m_valid(false)
-    , m_locked(false)
+TCA9548Handler::ChannelGuard::ChannelGuard(TCA9548Handler *owner, uint8_t channel)
+    : m_owner(owner), m_valid(false), m_locked(false)
 {
     if (owner == nullptr) {
         return;
@@ -161,9 +155,9 @@ TCA9548Handler::ChannelGuard::ChannelGuard(TCA9548Handler* owner, uint8_t channe
     esp_err_t ret = owner->writeChannelRegister(channelMask);
     if (ret != ESP_OK) {
         ESP_LOGE(TAG, "Failed to select channel %d", channel);
-        xSemaphoreGive(owner->m_mutex);  // Release mutex; channel not secured
+        xSemaphoreGive(owner->m_mutex); // Release mutex; channel not secured
         m_locked = false;
-        return;  // m_valid stays false -> caller must bail out
+        return; // m_valid stays false -> caller must bail out
     }
 
     owner->m_currentChannel = channel;
@@ -211,7 +205,7 @@ esp_err_t TCA9548Handler::writeChannelRegister(uint8_t channelMask)
     return ret;
 }
 
-esp_err_t TCA9548Handler::readChannelRegister(uint8_t& channelMask)
+esp_err_t TCA9548Handler::readChannelRegister(uint8_t &channelMask)
 {
     // TCA9548 has no register address - read directly returns channel mask
     esp_err_t ret = i2c_master_receive(m_i2cDevHandle, &channelMask, 1, 1000);

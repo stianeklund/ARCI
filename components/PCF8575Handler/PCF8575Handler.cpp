@@ -2,25 +2,17 @@
 #include "TCA9548Handler.h"
 #include "esp_log.h"
 
-static const char* TAG = "PCF8575Handler";
+static const char *TAG = "PCF8575Handler";
 
 PCF8575Handler::PCF8575Handler(uint8_t i2cAddr, gpio_num_t interruptPin)
-    : m_i2cAddr(i2cAddr)
-    , m_interruptPin(interruptPin)
-    , m_i2cBusHandle(nullptr)
-    , m_i2cDevHandle(nullptr)
-    , m_initialized(false)
-    , m_useInterrupt(interruptPin != GPIO_NUM_NC)
-    , m_outputMask(0x0000)    // All inputs initially
-    , m_outputState(0xFFFF)   // Outputs high
-    , m_lastPinState(0xFFFF)
-    , m_taskHandle(nullptr)
-    , m_interruptSemaphore(nullptr)
-    , m_changeCallback(nullptr)
-    , m_muxHandler(nullptr)
-    , m_muxChannel(0)
-{
-}
+    : m_i2cAddr(i2cAddr), m_interruptPin(interruptPin), m_i2cBusHandle(nullptr), m_i2cDevHandle(nullptr),
+      m_initialized(false), m_useInterrupt(interruptPin != GPIO_NUM_NC), m_outputMask(0x0000) // All inputs initially
+      ,
+      m_outputState(0xFFFF) // Outputs high
+      ,
+      m_lastPinState(0xFFFF), m_taskHandle(nullptr), m_interruptSemaphore(nullptr), m_changeCallback(nullptr),
+      m_muxHandler(nullptr), m_muxChannel(0)
+{}
 
 PCF8575Handler::~PCF8575Handler()
 {
@@ -121,24 +113,20 @@ esp_err_t PCF8575Handler::initialize(i2c_master_bus_handle_t i2cBusHandle)
         }
 
         // Create interrupt task
-        BaseType_t taskRet = xTaskCreate(
-            interruptTask,
-            "pcf8575_isr",
-            5120,  // Balanced stack size for I2C ops + logging + callbacks
-            this,
-            12, // High priority for encoder responsiveness
-            &m_taskHandle
-        );
+        BaseType_t taskRet = xTaskCreate(interruptTask, "pcf8575_isr",
+                                         5120, // Balanced stack size for I2C ops + logging + callbacks
+                                         this,
+                                         12, // High priority for encoder responsiveness
+                                         &m_taskHandle);
         if (taskRet != pdPASS) {
             ESP_LOGE(TAG, "Failed to create interrupt task");
             return ESP_ERR_NO_MEM;
         }
-
     }
 
     m_initialized = true;
-    ESP_LOGI(TAG, "PCF8575 initialized at 0x%02X (%s mode)",
-             m_i2cAddr, (m_interruptPin != GPIO_NUM_NC) ? "interrupt" : "polling");
+    ESP_LOGI(TAG, "PCF8575 initialized at 0x%02X (%s mode)", m_i2cAddr,
+             (m_interruptPin != GPIO_NUM_NC) ? "interrupt" : "polling");
     return ESP_OK;
 }
 
@@ -154,9 +142,9 @@ esp_err_t PCF8575Handler::setPinMode(uint8_t pinNumber, bool isInput)
 
     // Update output mask
     if (isInput) {
-        m_outputMask &= ~(1 << pinNumber);  // Clear bit = input
+        m_outputMask &= ~(1 << pinNumber); // Clear bit = input
     } else {
-        m_outputMask |= (1 << pinNumber);   // Set bit = output
+        m_outputMask |= (1 << pinNumber); // Set bit = output
     }
 
     // Recalculate port value (outputs use m_outputState, inputs are high)
@@ -164,7 +152,7 @@ esp_err_t PCF8575Handler::setPinMode(uint8_t pinNumber, bool isInput)
     return writePort(portValue);
 }
 
-esp_err_t PCF8575Handler::readAllPins(uint16_t& pins)
+esp_err_t PCF8575Handler::readAllPins(uint16_t &pins)
 {
     return readPort(pins);
 }
@@ -178,7 +166,7 @@ void PCF8575Handler::setChangeCallback(PinChangeCallback callback)
     m_callbackReady.store(true, std::memory_order_release);
 }
 
-void PCF8575Handler::setMuxChannel(TCA9548Handler* muxHandler, uint8_t channel)
+void PCF8575Handler::setMuxChannel(TCA9548Handler *muxHandler, uint8_t channel)
 {
     m_muxHandler = muxHandler;
     m_muxChannel = channel;
@@ -188,8 +176,8 @@ esp_err_t PCF8575Handler::writePort(uint16_t value)
 {
     // PCF8575: Write 2 bytes (LSB first)
     uint8_t buf[2];
-    buf[0] = value & 0xFF;         // P0-P7
-    buf[1] = (value >> 8) & 0xFF;  // P10-P17
+    buf[0] = value & 0xFF;        // P0-P7
+    buf[1] = (value >> 8) & 0xFF; // P10-P17
 
     // Hold the mux on this device's channel across the whole transaction so a
     // preempting task cannot switch the mux between channel-select and this write.
@@ -209,7 +197,7 @@ esp_err_t PCF8575Handler::writePort(uint16_t value)
     return ret;
 }
 
-esp_err_t PCF8575Handler::readPort(uint16_t& value)
+esp_err_t PCF8575Handler::readPort(uint16_t &value)
 {
     // No software debounce: MultiEncoderHandler's quadrature state machine and
     // detent accumulator filter encoder bounce.
@@ -246,8 +234,8 @@ esp_err_t PCF8575Handler::readPort(uint16_t& value)
     // was returning old data during the callback.
     if (value != m_lastPinState) {
         const uint16_t oldState = m_lastPinState;
-        m_lastPinState = value;  // Update FIRST
-        processChanges(value, oldState);  // Then notify with both states
+        m_lastPinState = value;          // Update FIRST
+        processChanges(value, oldState); // Then notify with both states
     }
 
     return ESP_OK;
@@ -273,9 +261,9 @@ void PCF8575Handler::processChanges(uint16_t newState, uint16_t oldState)
     }
 }
 
-void IRAM_ATTR PCF8575Handler::interruptHandler(void* arg)
+void IRAM_ATTR PCF8575Handler::interruptHandler(void *arg)
 {
-    PCF8575Handler* handler = static_cast<PCF8575Handler*>(arg);
+    PCF8575Handler *handler = static_cast<PCF8575Handler *>(arg);
     if (handler != nullptr && handler->m_interruptSemaphore != nullptr) {
         // For ANYEDGE interrupts, no need to disable - edge-triggered won't storm
         BaseType_t higherPriorityTaskWoken = pdFALSE;
@@ -284,9 +272,9 @@ void IRAM_ATTR PCF8575Handler::interruptHandler(void* arg)
     }
 }
 
-void PCF8575Handler::interruptTask(void* param)
+void PCF8575Handler::interruptTask(void *param)
 {
-    PCF8575Handler* handler = static_cast<PCF8575Handler*>(param);
+    PCF8575Handler *handler = static_cast<PCF8575Handler *>(param);
     if (handler == nullptr) {
         vTaskDelete(nullptr);
         return;
@@ -309,20 +297,18 @@ void PCF8575Handler::interruptTask(void* param)
             esp_err_t ret = handler->readPort(pins);
             if (ret != ESP_OK) {
                 failedReads++;
-                ESP_LOGE(TAG, "Failed to read port on interrupt (count: %lu/%lu failed, err: %s)",
-                         failedReads, interruptCount, esp_err_to_name(ret));
+                ESP_LOGE(TAG, "Failed to read port on interrupt (count: %lu/%lu failed, err: %s)", failedReads,
+                         interruptCount, esp_err_to_name(ret));
 
                 // Log diagnostic info every 10 failures
                 if (failedReads % 10 == 0) {
-                    ESP_LOGE(TAG, "PCF8575 failure rate: %lu/%lu (%.1f%%)",
-                             failedReads, interruptCount,
+                    ESP_LOGE(TAG, "PCF8575 failure rate: %lu/%lu (%.1f%%)", failedReads, interruptCount,
                              (failedReads * 100.0f) / interruptCount);
                 }
             }
             // processChanges() called within readPort()
             // No need to re-enable interrupt with ANYEDGE (edge-triggered)
-        } else if (handler->m_interruptPin != GPIO_NUM_NC &&
-                   gpio_get_level(handler->m_interruptPin) == 0) {
+        } else if (handler->m_interruptPin != GPIO_NUM_NC && gpio_get_level(handler->m_interruptPin) == 0) {
             // Timed out with INT still asserted => an edge was missed. Read the port
             // to service and clear it (readPort() logs its own I2C errors and invokes
             // processChanges()); this releases the stuck INT line.

@@ -8,7 +8,7 @@
 #include "freertos/queue.h"
 
 namespace radio {
-    class RadioManager;
+class RadioManager;
 }
 
 class ADCHandler {
@@ -34,7 +34,7 @@ private:
     adc_oneshot_unit_handle_t m_adc1_handle;
     TaskHandle_t adcTaskHandle;
 
-    static void adcTaskFunction(void* parameter);
+    static void adcTaskFunction(void *parameter);
     static adc_channel_t gpioToAdcChannel(gpio_num_t gpio);
     int readAndMap(gpio_num_t pin, int minVal, int maxVal) const;
     static int map(int x, int in_min, int in_max, int out_min, int out_max);

@@ -28,26 +28,28 @@ namespace quadrature {
 class DetentFilter {
 public:
     struct Config {
-        uint32_t minTransitionUs;  // Faster accepted transitions are treated as EMI
-        uint8_t burstThreshold;    // Reject from this many consecutive direction reversals
-        uint32_t burstWindowUs;    // A gap this long between edges ends a burst
-        int8_t detentThreshold;    // Transitions per reported detent
+        uint32_t minTransitionUs; // Faster accepted transitions are treated as EMI
+        uint8_t burstThreshold;   // Reject from this many consecutive direction reversals
+        uint32_t burstWindowUs;   // A gap this long between edges ends a burst
+        int8_t detentThreshold;   // Transitions per reported detent
     };
 
     struct Result {
-        int8_t detents;  // +1 CW detent completed, -1 CCW, 0 none
-        bool rejected;   // Edge decoded as movement but was not counted
+        int8_t detents; // +1 CW detent completed, -1 CCW, 0 none
+        bool rejected;  // Edge decoded as movement but was not counted
     };
 
     constexpr DetentFilter(const Config &config, const uint8_t initialState)
-        : m_config(config), m_state(static_cast<uint8_t>(initialState & 0x03)) {}
+        : m_config(config), m_state(static_cast<uint8_t>(initialState & 0x03))
+    {}
 
     /**
      * @param newState  Current 2-bit pin state (A << 1 | B)
      * @param nowUs     Edge timestamp in microseconds
      * @param lockedOut Rotation deliberately ignored (e.g. just after a switch press)
      */
-    Result step(const uint8_t newState, const uint64_t nowUs, const bool lockedOut) {
+    Result step(const uint8_t newState, const uint64_t nowUs, const bool lockedOut)
+    {
         const int8_t delta = decode(m_state, newState);
 
         if (lockedOut) {
@@ -59,7 +61,7 @@ public:
         }
 
         if (delta == 0) {
-            m_state = newState;  // No change, or a missed edge: resync to the pins
+            m_state = newState; // No change, or a missed edge: resync to the pins
             return {0, false};
         }
 
@@ -106,12 +108,12 @@ public:
 
 private:
     Config m_config;
-    uint8_t m_state;              // Last accepted 2-bit state
-    int8_t m_lastDelta = 0;       // Direction of the last accepted transition
-    uint8_t m_burstCount = 0;     // Consecutive reversals inside the burst window
-    int8_t m_accumulator = 0;     // Transitions toward the next detent
+    uint8_t m_state;          // Last accepted 2-bit state
+    int8_t m_lastDelta = 0;   // Direction of the last accepted transition
+    uint8_t m_burstCount = 0; // Consecutive reversals inside the burst window
+    int8_t m_accumulator = 0; // Transitions toward the next detent
     uint64_t m_lastAcceptedUs = 0;
-    uint64_t m_lastEdgeUs = 0;    // Last decoded edge, accepted or rejected
+    uint64_t m_lastEdgeUs = 0; // Last decoded edge, accepted or rejected
 };
 
-}  // namespace quadrature
+} // namespace quadrature

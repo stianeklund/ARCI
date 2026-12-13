@@ -5,14 +5,15 @@
 #include <string>
 
 extern "C" {
-    // Unity will call this for every character it prints when UNITY_OUTPUT_CHAR is set
-    int capture_unity_char(int c);
+// Unity will call this for every character it prints when UNITY_OUTPUT_CHAR is set
+int capture_unity_char(int c);
 }
 
 // Buffer a single line of Unity output until newline
 static std::string g_unity_line_buf;
 
-static void flush_line_filtered(const std::string& line) {
+static void flush_line_filtered(const std::string &line)
+{
     // Hide per-test PASS lines: they contain ":PASS" in Unity's default format
     if (line.find(":PASS") != std::string::npos) {
         return; // suppress
@@ -25,7 +26,8 @@ static void flush_line_filtered(const std::string& line) {
     std::fflush(stdout);
 }
 
-extern "C" int capture_unity_char(int c) {
+extern "C" int capture_unity_char(int c)
+{
     // Normalize CR to LF handling; treat both as end-of-line
     if (c == '\n' || c == '\r') {
         if (!g_unity_line_buf.empty()) {
@@ -39,4 +41,3 @@ extern "C" int capture_unity_char(int c) {
     g_unity_line_buf.push_back(static_cast<char>(c));
     return c;
 }
-

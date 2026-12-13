@@ -34,14 +34,10 @@ using radio::RadioManager;
 class TestRadioManager : public RadioManager {
 public:
     TestRadioManager(MockSerialHandler &radioSerial, MockSerialHandler &usbSerial)
-        : RadioManager(radioSerial, usbSerial),
-          m_mockRadioSerial(radioSerial),
-          m_mockUsbSerial(usbSerial) {
-    }
+        : RadioManager(radioSerial, usbSerial), m_mockRadioSerial(radioSerial), m_mockUsbSerial(usbSerial)
+    {}
 
-    void resetMockSerials() {
-        test_utils::CATTestHelper::clearMockSerials(m_mockRadioSerial, m_mockUsbSerial);
-    }
+    void resetMockSerials() { test_utils::CATTestHelper::clearMockSerials(m_mockRadioSerial, m_mockUsbSerial); }
 
     MockSerialHandler &m_mockRadioSerial;
     MockSerialHandler &m_mockUsbSerial;
@@ -51,7 +47,8 @@ static std::unique_ptr<MockSerialHandler> mockRadioSerial;
 static std::unique_ptr<MockSerialHandler> mockUsbSerial;
 static TestRadioManager *testRadioManager = nullptr;
 
-static void setUp_Cache() {
+static void setUp_Cache()
+{
     mockRadioSerial = std::make_unique<MockSerialHandler>();
     mockUsbSerial = std::make_unique<MockSerialHandler>();
 
@@ -68,7 +65,8 @@ static void setUp_Cache() {
     mockUsbSerial->sentMessages.clear();
 }
 
-static void tearDown_Cache() {
+static void tearDown_Cache()
+{
     delete testRadioManager;
     testRadioManager = nullptr;
     mockRadioSerial.reset();
@@ -79,7 +77,8 @@ static void tearDown_Cache() {
 // Cache Hit/Miss Tests
 // =============================================================================
 
-void test_cache_hit_returns_cached_value_without_radio_traffic() {
+void test_cache_hit_returns_cached_value_without_radio_traffic()
+{
     setUp_Cache();
 
     // 1. Set a value to populate the cache and its timestamp.
@@ -104,7 +103,8 @@ void test_cache_hit_returns_cached_value_without_radio_traffic() {
     tearDown_Cache();
 }
 
-void test_cache_miss_on_stale_data_queries_radio() {
+void test_cache_miss_on_stale_data_queries_radio()
+{
     setUp_Cache();
 
     // 1. Set a value to populate the cache.
@@ -132,7 +132,8 @@ void test_cache_miss_on_stale_data_queries_radio() {
     tearDown_Cache();
 }
 
-void test_mode_query_responds_immediately_when_cache_stale() {
+void test_mode_query_responds_immediately_when_cache_stale()
+{
     setUp_Cache();
 
     // Seed mode state via remote update
@@ -153,9 +154,9 @@ void test_mode_query_responds_immediately_when_cache_stale() {
     testRadioManager->getLocalCATHandler().parseMessage("MD;");
 
     TEST_ASSERT_FALSE_MESSAGE(mockUsbSerial->sentMessages.empty(),
-                             "Expected immediate USB response for stale MD cache");
+                              "Expected immediate USB response for stale MD cache");
     TEST_ASSERT_EQUAL_STRING_MESSAGE("MD2;", mockUsbSerial->sentMessages.front().c_str(),
-                                    "Immediate response should reflect cached mode");
+                                     "Immediate response should reflect cached mode");
 
     bool queriedRadio = false;
     for (const auto &msg : mockRadioSerial->sentMessages) {
@@ -165,8 +166,7 @@ void test_mode_query_responds_immediately_when_cache_stale() {
         }
     }
 
-    TEST_ASSERT_TRUE_MESSAGE(queriedRadio,
-                             "Expected stale MD cache to trigger radio refresh query");
+    TEST_ASSERT_TRUE_MESSAGE(queriedRadio, "Expected stale MD cache to trigger radio refresh query");
 
     tearDown_Cache();
 }
@@ -175,7 +175,8 @@ void test_mode_query_responds_immediately_when_cache_stale() {
 // Cache Timestamp Update Tests
 // =============================================================================
 
-void test_cache_timestamp_updated_on_local_set_command() {
+void test_cache_timestamp_updated_on_local_set_command()
+{
     setUp_Cache();
 
     // 1. Get the initial timestamp for 'MG' (Mic Gain), which should be 0.
@@ -194,7 +195,8 @@ void test_cache_timestamp_updated_on_local_set_command() {
     tearDown_Cache();
 }
 
-void test_cache_timestamp_updated_on_remote_answer() {
+void test_cache_timestamp_updated_on_remote_answer()
+{
     setUp_Cache();
 
     // 1. Query the radio for 'PC' (Power Control) to simulate a pending query.
@@ -217,7 +219,8 @@ void test_cache_timestamp_updated_on_remote_answer() {
     tearDown_Cache();
 }
 
-void test_frequency_cache_read_does_not_renew_authoritative_timestamp() {
+void test_frequency_cache_read_does_not_renew_authoritative_timestamp()
+{
     setUp_Cache();
 
     testRadioManager->getRemoteCATHandler().parseMessage("FA00014150000;");
@@ -241,7 +244,8 @@ void test_frequency_cache_read_does_not_renew_authoritative_timestamp() {
 // EX Menu Cache Tests
 // =============================================================================
 
-void test_ex_menu_cache_clear_forces_radio_query() {
+void test_ex_menu_cache_clear_forces_radio_query()
+{
     setUp_Cache();
 
     // 1. Set an EX value to populate the cache
@@ -271,7 +275,8 @@ void test_ex_menu_cache_clear_forces_radio_query() {
     tearDown_Cache();
 }
 
-void test_ex_menu_cache_clear_removes_values() {
+void test_ex_menu_cache_clear_removes_values()
+{
     setUp_Cache();
 
     // 1. Set multiple EX values to populate the cache
@@ -301,7 +306,8 @@ void test_ex_menu_cache_clear_removes_values() {
     tearDown_Cache();
 }
 
-void test_command_cache_clear_forces_radio_query() {
+void test_command_cache_clear_forces_radio_query()
+{
     setUp_Cache();
 
     // 1. Set AG (AF Gain) to populate the general command cache
@@ -315,8 +321,8 @@ void test_command_cache_clear_forces_radio_query() {
 
     // 3. Query should use cache (no radio traffic, response to USB)
     testRadioManager->getLocalCATHandler().parseMessage("AG;");
-    TEST_ASSERT_TRUE(mockRadioSerial->sentMessages.empty());  // No radio traffic
-    TEST_ASSERT_FALSE(mockUsbSerial->sentMessages.empty());   // Response sent to USB
+    TEST_ASSERT_TRUE(mockRadioSerial->sentMessages.empty()); // No radio traffic
+    TEST_ASSERT_FALSE(mockUsbSerial->sentMessages.empty());  // Response sent to USB
     TEST_ASSERT_EQUAL_STRING("AG0050;", mockUsbSerial->sentMessages.back().c_str());
 
     // 4. Clear the general command cache
@@ -339,7 +345,8 @@ void test_command_cache_clear_forces_radio_query() {
 // State Consistency Tests
 // =============================================================================
 
-void test_state_consistency_across_vfos() {
+void test_state_consistency_across_vfos()
+{
     setUp_Cache();
 
     // Set both VFOs
@@ -358,7 +365,8 @@ void test_state_consistency_across_vfos() {
     tearDown_Cache();
 }
 
-void test_split_mode_cache_interactions() {
+void test_split_mode_cache_interactions()
+{
     setUp_Cache();
 
     // Set up split operation
@@ -383,7 +391,8 @@ void test_split_mode_cache_interactions() {
 // Boundary Condition Tests
 // =============================================================================
 
-void test_cache_with_boundary_frequencies() {
+void test_cache_with_boundary_frequencies()
+{
     setUp_Cache();
 
     // Test minimum frequency
@@ -399,7 +408,8 @@ void test_cache_with_boundary_frequencies() {
     tearDown_Cache();
 }
 
-void test_cache_with_all_modes() {
+void test_cache_with_all_modes()
+{
     setUp_Cache();
 
     // Test all valid modes
@@ -416,7 +426,8 @@ void test_cache_with_all_modes() {
 // Error Recovery Tests
 // =============================================================================
 
-void test_cache_behavior_after_errors() {
+void test_cache_behavior_after_errors()
+{
     setUp_Cache();
 
     // Set valid state
@@ -437,7 +448,8 @@ void test_cache_behavior_after_errors() {
     tearDown_Cache();
 }
 
-void test_state_recovery_after_radio_disconnect() {
+void test_state_recovery_after_radio_disconnect()
+{
     setUp_Cache();
 
     // Set state
@@ -458,7 +470,8 @@ void test_state_recovery_after_radio_disconnect() {
 // Test Runner
 // =============================================================================
 
-extern "C" void run_cache_tests(void) {
+extern "C" void run_cache_tests(void)
+{
     // Cache hit/miss tests
     RUN_TEST(test_cache_hit_returns_cached_value_without_radio_traffic);
     RUN_TEST(test_cache_miss_on_stale_data_queries_radio);

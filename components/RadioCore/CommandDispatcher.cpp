@@ -1,5 +1,5 @@
 #include "CommandDispatcher.h"
-#include "ICommandHandler.h"  // Need full definition for implementation
+#include "ICommandHandler.h" // Need full definition for implementation
 #include "esp_log.h"
 #include "esp_timer.h"
 #include <algorithm>
@@ -12,34 +12,35 @@
 
 namespace radio {
 
-    // SET prefixes that are confirmed by an automatic READ after a successful local SET.
-    // This list is ARCI policy; the READ frame itself comes from the spec table
-    // (cat::spec::fixedReadFrame, e.g. AG -> "AG0;", SQ -> "SQ0;").
-    constexpr std::array<std::string_view, 28> AUTO_CONFIRM_SET_PREFIXES{
-        "FA", "FB", "FR", "FT", "MD", "DA", "FS", "SP", "RT", "XT",  // frequency and VFO
-        "AG", "RG", "MG", "PC", "GT", "SH", "SL",                    // audio and RF
-        "MC",                                                        // memory
-        "AN", "RA", "PA",                                            // antenna and front end
-        "TN", "TO", "SQ",                                            // tone and squelch
-        "NB", "NR", "BC", "NT",                                      // DSP and filters
-    };
+// SET prefixes that are confirmed by an automatic READ after a successful local SET.
+// This list is ARCI policy; the READ frame itself comes from the spec table
+// (cat::spec::fixedReadFrame, e.g. AG -> "AG0;", SQ -> "SQ0;").
+constexpr std::array<std::string_view, 28> AUTO_CONFIRM_SET_PREFIXES{
+    "FA", "FB", "FR", "FT", "MD", "DA", "FS", "SP", "RT", "XT", // frequency and VFO
+    "AG", "RG", "MG", "PC", "GT", "SH", "SL",                   // audio and RF
+    "MC",                                                       // memory
+    "AN", "RA", "PA",                                           // antenna and front end
+    "TN", "TO", "SQ",                                           // tone and squelch
+    "NB", "NR", "BC", "NT",                                     // DSP and filters
+};
 
-    // Every listed prefix must be a spec SET whose READ needs no caller-supplied value.
-    static_assert(std::ranges::all_of(AUTO_CONFIRM_SET_PREFIXES, [](const std::string_view prefix) {
-        const cat::spec::CommandSpec* command = cat::spec::findCommand(prefix);
-        return command != nullptr && cat::spec::supports(*command, cat::spec::FrameKind::Set) &&
-               !command->fixedRead.empty();
-    }));
+// Every listed prefix must be a spec SET whose READ needs no caller-supplied value.
+static_assert(std::ranges::all_of(AUTO_CONFIRM_SET_PREFIXES, [](const std::string_view prefix) {
+    const cat::spec::CommandSpec *command = cat::spec::findCommand(prefix);
+    return command != nullptr && cat::spec::supports(*command, cat::spec::FrameKind::Set) &&
+           !command->fixedRead.empty();
+}));
 
-    /// The READ that confirms a SET with this prefix, or empty when it is not auto-confirmed.
-    static std::string_view confirmReadFor(const std::string_view setPrefix) {
-        if (std::ranges::find(AUTO_CONFIRM_SET_PREFIXES, setPrefix) == AUTO_CONFIRM_SET_PREFIXES.end()) {
-            return {};
-        }
-        return cat::spec::fixedReadFrame(setPrefix);
+/// The READ that confirms a SET with this prefix, or empty when it is not auto-confirmed.
+static std::string_view confirmReadFor(const std::string_view setPrefix)
+{
+    if (std::ranges::find(AUTO_CONFIRM_SET_PREFIXES, setPrefix) == AUTO_CONFIRM_SET_PREFIXES.end()) {
+        return {};
     }
+    return cat::spec::fixedReadFrame(setPrefix);
+}
 
-    /**
+/**
      * @brief Check if automatic READ query should be sent after SET command
      *
      * Always-on behavior (not gated by Kconfig). After a local SET, sends the
@@ -51,496 +52,509 @@ namespace radio {
      * @param radioManager Reference to radio manager for AI mode check
      * @return true if auto-query should be sent
      */
-    static bool shouldAutoQuery(const RadioCommand& command, const RadioManager& radioManager) {
-        // Only auto-query for SET commands from local (USB) source
-        if (command.type != CommandType::Set || !(command.isUsb() || command.source == CommandSource::Panel)) {
-            return false;
-        }
-
-        // Don't auto-query if in AI2 or AI4 mode (radio auto-sends updates)
-        if (const int aiMode = radioManager.getState().aiMode.load(); aiMode == 2 || aiMode == 4) {
-            return false;
-        }
-
-        if (confirmReadFor(command.command).empty()) {
-            return false;
-        }
-
-        // Special handling for frequency commands (FA/FB) during active tuning
-        // Skip auto-query during encoder/button tuning to prevent race conditions
-        if (command.command == "FA" || command.command == "FB") {
-            const auto& state = radioManager.getState();
-
-            // Skip if local tuning is currently active (encoder being turned)
-            if (state.isTuning.load()) {
-                ESP_LOGD("CommandDispatcher", "Skipping auto-query for %s (local tuning active)",
-                         command.command.c_str());
-                return false;
-            }
-
-            // Also skip if very recent encoder/button activity (within last 100ms)
-            const uint64_t currentTime = esp_timer_get_time();
-            const uint64_t lastEncoderActivity = state.lastEncoderActivityTime.load();
-            const uint64_t lastButtonActivity = state.lastButtonActivityTime.load();
-
-            if (constexpr uint64_t recentActivityThreshold = 100000; (currentTime - lastEncoderActivity) < recentActivityThreshold ||
-                                                                     (currentTime - lastButtonActivity) < recentActivityThreshold) {
-                ESP_LOGD("CommandDispatcher", "Skipping auto-query for %s (recent user activity)",
-                         command.command.c_str());
-                return false;
-            }
-        }
-
-        return true;
-    }
-
-    CommandDispatcher::CommandDispatcher() {
-        // Performance: Pre-allocate handler storage
-        handlers_.reserve(16);
-
-        // commandMap_ is std::array - zero-initialized at construction, no dynamic allocation
-
-        ESP_LOGD(CommandDispatcher::TAG, "CommandDispatcher initialized with perfect hash table (%zu bytes)",
-                 sizeof(commandMap_));
-    }
-
-    CommandDispatcher::~CommandDispatcher() {
-        ESP_LOGD(CommandDispatcher::TAG, "CommandDispatcher destroyed with %zu handlers", handlers_.size());
-    }
-
-    bool CommandDispatcher::registerHandler(CommandHandlerPtr handler) {
-        if (!handler) {
-            ESP_LOGE(CommandDispatcher::TAG, "Attempted to register null handler");
-            return false;
-        }
-
-        const std::string_view description = handler->getDescription();
-        ESP_LOGD(CommandDispatcher::TAG, "Registering handler: %.*s", (int)description.size(), description.data());
-
-        handlers_.push_back(std::move(handler));
-
-        for (ICommandHandler *raw = handlers_.back().get(); const auto &prefix: raw->getPrefixes()) {
-            if (prefix.size() != 2) {
-                // 4-char prefixes (UI meta commands) are intentional - log at debug level
-                ESP_LOGD(CommandDispatcher::TAG, "Skipping non-2char prefix '%.*s' from handler '%.*s'",
-                         (int)prefix.size(), prefix.data(), (int)description.size(), description.data());
-                continue;
-            }
-
-            // Perfect hash: direct array indexing based on 2-char command
-            const size_t hashIdx = compactHash(prefix[0], prefix[1]);
-
-            if (commandMap_[hashIdx] != nullptr) {
-                ESP_LOGE(CommandDispatcher::TAG, "Duplicate handler registration for prefix '%.*s' (hash collision at %zu)",
-                         (int)prefix.size(), prefix.data(), hashIdx);
-                // Prefer first-registered; skip duplicate to avoid ambiguity
-                continue;
-            }
-
-            commandMap_[hashIdx] = raw;
-            ESP_LOGV(CommandDispatcher::TAG, "Mapped prefix '%.*s' -> %.*s (hash: %zu)",
-                     (int)prefix.size(), prefix.data(), (int)description.size(), description.data(), hashIdx);
-        }
-        return true;
-    }
-
-    bool CommandDispatcher::dispatchCommand(const RadioCommand &command,
-                                            ::ISerialChannel &radioSerial,
-                                            ::ISerialChannel &usbSerial,
-                                            RadioManager &radioManager) {
-        stats_.totalCommandsDispatched++;
-        
-        // RAII-style depth tracker to ensure proper increment/decrement
-        [[maybe_unused]] struct DepthTracker {
-            DispatcherStatistics& stats;
-            bool valid;
-            explicit DepthTracker(DispatcherStatistics& s) : stats(s), valid(true) {
-                const int32_t newDepth = stats.currentProcessingDepth.fetch_add(1) + 1;
-                // Track peak processing depth atomically
-                int32_t expectedMax = stats.maxProcessingDepth.load();
-                while (newDepth > expectedMax && 
-                       !stats.maxProcessingDepth.compare_exchange_weak(expectedMax, newDepth)) {
-                    // Retry if another thread updated maxProcessingDepth
-                }
-            }
-            ~DepthTracker() { 
-                if (valid) {
-                    const int32_t prevDepth = stats.currentProcessingDepth.fetch_sub(1);
-                    if (prevDepth <= 0) {
-                        ESP_LOGE("CommandDispatcher", "DEPTH UNDERFLOW: Depth was %lu before decrement!", prevDepth);
-                    }
-                }
-            }
-        } depthTracker(stats_);
-
-        // Log PS queries at DEBUG level (answers are too frequent to log)
-        if (command.command == "PS" && command.type == CommandType::Read) {
-            ESP_LOGV(CommandDispatcher::TAG, "PS query from %s",
-                     command.source == CommandSource::Remote ? "Remote" : "Local");
-        }
-
-        // Log local commands at INFO to diagnose programmer tool issues
-        if (command.isUsb() || command.isTcp()) {
-            ESP_LOGV(CommandDispatcher::TAG, "%s %s from %s: '%s'",
-                     command.type == CommandType::Set ? "SET" :
-                     command.type == CommandType::Read ? "READ" : "ANS",
-                     command.command.c_str(),
-                     (command.source == CommandSource::UsbCdc0 ? "CDC0" :
-                      command.source == CommandSource::UsbCdc1 ? "CDC1" :
-                      command.source == CommandSource::Tcp0 ? "TCP0" : "TCP1"),
-                     command.originalMessage.c_str());
-
-            // Record per-interface queries so ForwardingPolicy can distinguish
-            // "this interface queried IF" from "the display queried IF" in AI0 mode.
-            // Parameterised reads (SQ0;, EQ00;, MR0 05;, ...) are typed Read by the
-            // parser from cat::PARAMETERIZED_READ_FORMS, so setters such as AI0;
-            // never create a pending query.
-            if (command.type == CommandType::Read) {
-                radioManager.getState().accessForwardState(command.source)
-                    .localQueryTracker.recordQuery(command.command, esp_timer_get_time());
-            }
-
-            // Remember every local Set/Read that is about to reach the radio (see
-            // recordPendingLocalRequest) so a later error reply ('?;'/'E;'/'O;')
-            // can be routed back to the interface that actually sent it, instead
-            // of always assuming CDC0. Must happen before the handler runs.
-            if (command.shouldSendToRadio()) {
-                recordPendingLocalRequest(command.command, command.source, esp_timer_get_time());
-            }
-        }
-
-        ESP_LOGV(CommandDispatcher::TAG, "Dispatching command: '%s' (type: %s, source: %s, depth: %lu)",
-                 command.command.c_str(),
-                 command.type == CommandType::Set ? "Set" :
-                 command.type == CommandType::Read ? "Read" : "Answer",
-                 (command.source == CommandSource::UsbCdc0 ? "Usb0" : (command.source == CommandSource::UsbCdc1 ? "Usb1" :
-                 (command.source == CommandSource::Display ? "Display" :
-                 (command.source == CommandSource::Panel ? "Panel" : "Remote")))),
-                 stats_.currentProcessingDepth.load());
-
-        if (command.command == ";") {
-            if (command.isUsb()) {
-                // Usb wakeup/keepalive from USB: respond with ID (no error marker needed)
-                ESP_LOGV(CommandDispatcher::TAG, "USB ';' received; responding with ID");
-
-                // Build ID response from Kconfig
-                auto idResp = std::string("ID");
-                if constexpr (CONFIG_RADIOCORE_ID_STRING != nullptr) {
-                    idResp += CONFIG_RADIOCORE_ID_STRING;
-                    idResp += ";";
-                } else {
-                    // ReSharper disable once CppDFAUnreachableCode
-                    idResp += "023;";
-                }
-
-                // Build PS response directly to avoid stack-heavy std::ostringstream
-                std::string ps_state = "PS";
-                ps_state += static_cast<char>('0' + static_cast<int>(radioManager.getPowerState()));
-                ps_state += ';';
-                radioManager.sendToSource(command.source, ps_state);
-
-                radioManager.sendToSource(command.source, idResp);
-            } else {
-                // Remote stray ';' – ignore
-                ESP_LOGV(CommandDispatcher::TAG, "Ignoring remote standalone ';' frame");
-            }
-            stats_.commandsHandled++;
-            return true;
-        }
-
-        // Performance: Check for error responses with likely branch prediction
-        // Error responses are uncommon in normal operation
-        if (command.source == CommandSource::Remote &&
-            command.type == CommandType::Answer &&
-            (command.command == "?" || command.command == "E" || command.command == "O")) {
-
-            // The radio's ?; / E; / O; carries no prefix: attribute it to the last frame
-            // written to the radio UART. That record is made at the write, so queries
-            // answered from the cache and the drainer's reordering do not leak in (R8).
-            // The CAT client that asked for that prefix comes from pendingRequests_;
-            // frames sent for ARCI itself, the panel, the display or a macro have no
-            // entry there and are reported as "Internal".
-            const LastRadioWrite lastWrite = radioManager.lastRadioWrite();
-            const std::string_view lastFrame = lastWrite.frame();
-            const uint64_t currentTime = esp_timer_get_time();
-            std::optional<CommandSource> requester;
-            if (lastFrame.size() >= 2) {
-                requester = findAndConsumePendingRequest(lastFrame.substr(0, 2), currentTime);
-            }
-            const std::string_view lastSource = requester ? RadioCommand::sourceName(*requester) : "Internal";
-
-            // Thread-safe: capture stats under lock, then log outside lock
-            uint64_t lastErrorTimeCopy;
-            size_t totalErrors, qErrors, eErrorsCnt, oErrorsCnt;
-            uint64_t avgInterval;
-            size_t bursts;
-            bool highErrorRateStarted;
-            {
-                RtosLockGuard<RtosMutex> lock(statsMutex_);
-                lastErrorTimeCopy = stats_.lastErrorTime;
-                stats_.recordCommandSent(lastWrite.writeUs());
-                highErrorRateStarted = stats_.recordError(command.command, lastFrame, lastSource, currentTime);
-                // Capture post-recordError stats for logging
-                totalErrors = stats_.totalErrorResponses;
-                qErrors = stats_.questionMarkErrors;
-                eErrorsCnt = stats_.eErrors;
-                oErrorsCnt = stats_.oErrors;
-                avgInterval = stats_.averageErrorInterval;
-                bursts = stats_.errorBursts;
-            }
-
-            // Calculate time since the attributed write for rate analysis
-            const uint64_t timeSinceLastCmd = lastWrite.writeUs() > 0 && currentTime >= lastWrite.writeUs() ?
-                currentTime - lastWrite.writeUs() : 0;
-            const std::string_view lastCmdForLog = lastFrame.empty() ? std::string_view{"unknown"} : lastFrame;
-
-            if (highErrorRateStarted) {
-                ESP_LOGW(CommandDispatcher::TAG,
-                         "High radio error rate: %zu responses within %llums (latest='%s;', lastCmd='%.*s')",
-                         DispatcherStatistics::ERROR_RATE_SAMPLE_COUNT,
-                         static_cast<unsigned long long>(DispatcherStatistics::ERROR_RATE_WINDOW_US / 1000),
-                         command.command.c_str(), static_cast<int>(lastCmdForLog.size()), lastCmdForLog.data());
-            } else if (command.command == "E" || command.command == "O") {
-                ESP_LOGW(CommandDispatcher::TAG, "Radio communication error '%s;' after '%.*s'",
-                         command.command.c_str(), static_cast<int>(lastCmdForLog.size()), lastCmdForLog.data());
-            }
-
-            // '?;' can be an unsolicited high-rate radio response. Its counters and
-            // interval/burst statistics are reported periodically by Diagnostics;
-            // printing this block for every frame can itself disturb the CAT stream.
-            // Keep detailed per-frame context behind DEBUG. E;/O; remain visible at
-            // normal levels because they are exceptional and normally rare.
-            const bool logErrorDetails = esp_log_level_get(CommandDispatcher::TAG) >= ESP_LOG_VERBOSE;
-            if (logErrorDetails) {
-                ESP_LOGV(CommandDispatcher::TAG, "=== ERROR RESPONSE DETECTED ===");
-                ESP_LOGV(CommandDispatcher::TAG, "Error Type: '%s;'", command.command.c_str());
-                ESP_LOGV(CommandDispatcher::TAG, "Last Command Sent: '%.*s' (from %.*s)",
-                         static_cast<int>(lastFrame.size()), lastFrame.data(),
-                         static_cast<int>(lastSource.size()), lastSource.data());
-                ESP_LOGV(CommandDispatcher::TAG, "Time Since Last Cmd: %.1fms", timeSinceLastCmd / 1000.0);
-                ESP_LOGV(CommandDispatcher::TAG, "Error Interval: %.1fms",
-                         (lastErrorTimeCopy > 0) ? (currentTime - lastErrorTimeCopy) / 1000.0 : 0.0);
-                ESP_LOGV(CommandDispatcher::TAG, "Total Errors: %zu (?;=%zu E;=%zu O;=%zu)",
-                         totalErrors, qErrors, eErrorsCnt, oErrorsCnt);
-
-                if (lastFrame.find("RM") != std::string_view::npos) {
-                    ESP_LOGV(CommandDispatcher::TAG, "Error followed RM command");
-                }
-
-                if (totalErrors > 1) {
-                    ESP_LOGV(CommandDispatcher::TAG, "Error Pattern: Avg interval=%.1fms, Bursts=%zu",
-                             avgInterval / 1000.0, bursts);
-                }
-
-                if (timeSinceLastCmd > 0 && timeSinceLastCmd < 100000) {
-                    ESP_LOGV(CommandDispatcher::TAG, "Fast error (%.1fms after command)",
-                             timeSinceLastCmd / 1000.0);
-                }
-                ESP_LOGV(CommandDispatcher::TAG, "===============================");
-            }
-            
-            ESP_LOGV(CommandDispatcher::TAG,
-                     "Processing error response '%s;' from radio",
-                     command.command.c_str());
-            
-            // Route 'E;'/'O;'/'?;' back to the CAT client that sent the rejected frame
-            // (requester above) instead of always assuming CDC0. A ring miss -- nothing
-            // recorded for this prefix within PENDING_REQUEST_TTL_US, e.g. an unsolicited
-            // or stale frame, a frame ARCI sent itself, or the ring's 8 slots having
-            // wrapped under heavy traffic -- falls back: 'E;'/'O;' still go to CDC0 via
-            // sendDirectResponse; '?;' falls back to the global queryTracker check and is
-            // forwarded to CDC0 only if that also has a recent matching query, otherwise
-            // it is suppressed to avoid flooding clients.
-            if (command.command != "?") {
-                if (requester) {
-                    ESP_LOGV(CommandDispatcher::TAG, "Routing error response '%s;' to originating interface (source=%d)",
-                             command.command.c_str(), static_cast<int>(*requester));
-                    radioManager.sendToSource(*requester, command.originalMessage);
-                } else {
-                    ESP_LOGV(CommandDispatcher::TAG, "Forwarding error response '%s;' to USB", command.command.c_str());
-                    radioManager.sendDirectResponse(command.originalMessage);
-                }
-            } else if (lastFrame.size() >= 2) {
-                const std::string_view prefix = lastFrame.substr(0, 2);
-                if (requester) {
-                    ESP_LOGV(CommandDispatcher::TAG, "Forwarding '?;' to originating interface - response to pending query '%.*s'", 2, prefix.data());
-                    radioManager.sendToSource(*requester, "?;");
-                } else if (radioManager.getState().queryTracker.wasRecentlyQueried(prefix, currentTime)) {
-                    // Ring miss (evicted by later traffic, or sent before this
-                    // dispatcher instance's ring existed): fall back to the
-                    // pre-existing global-tracker gate rather than newly
-                    // suppressing a response a client may still be waiting on.
-                    ESP_LOGV(CommandDispatcher::TAG, "Forwarding '?;' to CDC0 (ring miss, queryTracker hit) - response to pending query '%.*s'", 2, prefix.data());
-                    radioManager.sendDirectResponse("?;");
-                } else {
-                    ESP_LOGV(CommandDispatcher::TAG, "Suppressing '?;' - no pending query for '%.*s'", 2, prefix.data());
-                }
-            } else {
-                ESP_LOGV(CommandDispatcher::TAG, "Suppressing '?;' - no command context");
-            }
-            stats_.commandsHandled++;
-            return true;
-        }
-        // Perfect hash lookup: O(1) guaranteed, zero allocations
-        // Fast path for all 2-character commands (99%+ of traffic)
-        if (command.command.size() == 2) {
-            const size_t hashIdx = compactHash(command.command[0], command.command[1]);
-            if (ICommandHandler* handler = commandMap_[hashIdx]; handler != nullptr) {
-                ESP_LOGV(CommandDispatcher::TAG, "Found handler for '%s', calling handleCommand", command.command.c_str());
-
-                if (command.isUsb()) {
-                    ESP_LOGV(CommandDispatcher::TAG, "LOCAL: '%s' (via %s)",
-                             command.originalMessage.c_str(), handler->getDescription().data());
-                }
-
-                if (handler->handleCommand(command, radioSerial, usbSerial, radioManager)) {
-                    stats_.commandsHandled++;
-                    ESP_LOGV(CommandDispatcher::TAG, "Command '%s' handled successfully via perfect hash", command.command.c_str());
-                    // Mirror local SET commands to display (if present) to keep UI in sync
-                    // Skip FA/FB Panel commands - EncoderHandler already sends to display with correct transverter offset
-                    if ((command.isUsb() || command.source == CommandSource::Panel) && command.type == CommandType::Set) {
-                        const bool isPanelFreqCmd = (command.source == CommandSource::Panel) &&
-                                                    (command.command == "FA" || command.command == "FB");
-                        if (!isPanelFreqCmd) {
-                            ESP_LOGV(CommandDispatcher::TAG, "Mirroring SET to display: %s", command.originalMessage.c_str());
-                            radioManager.sendToDisplay(command.originalMessage);
-                        }
-                    }
-
-                    // Auto-query after SET commands when not in AI2/AI4 mode
-                    if (shouldAutoQuery(command, radioManager)) {
-                        const std::string_view readCmd = confirmReadFor(command.command);
-                        ESP_LOGV(CommandDispatcher::TAG, "Auto-querying after SET: %s -> %.*s",
-                                 command.command.c_str(), static_cast<int>(readCmd.size()), readCmd.data());
-                        // Route through the rate-paced TX queue so machine-generated
-                        // read-backs share the global wire-rate bound (avoids ?; floods).
-                        radioManager.sendRawRadioCommand(readCmd);
-                    }
-
-                    return true;
-                }
-
-                stats_.handlerErrors++;
-                ESP_LOGW(CommandDispatcher::TAG, "Mapped handler failed to process command '%s' (source: %d)",
-                         command.command.c_str(), static_cast<int>(command.source));
-                if (command.isLocal()) {
-                    radioManager.sendToSource(command.source, "?;");
-                }
-                return false;
-            }
-        }
-
-        // Fallback: scan handlers (covers special cases or handlers without prefixes)
-        for (const auto &handler: handlers_) {
-            if (handler->canHandle(command)) {
-                if (command.isUsb()) {
-                    ESP_LOGV(CommandDispatcher::TAG, "LOCAL: '%s' (via fallback handler)",
-                             command.originalMessage.c_str());
-                }
-                
-                if (handler->handleCommand(command, radioSerial, usbSerial, radioManager)) {
-                    stats_.commandsHandled++;
-                    ESP_LOGV(CommandDispatcher::TAG, "Command '%s' handled via fallback", command.command.c_str());
-                    // Mirror local SET commands to display (if present)
-                    // Skip FA/FB Panel commands - EncoderHandler already sends to display with correct transverter offset
-                    if ((command.isUsb() || command.source == CommandSource::Panel) && command.type == CommandType::Set) {
-                        const bool isPanelFreqCmd = (command.source == CommandSource::Panel) &&
-                                                    (command.command == "FA" || command.command == "FB");
-                        if (!isPanelFreqCmd) {
-                            ESP_LOGV(CommandDispatcher::TAG, "Mirroring SET to display: %s", command.originalMessage.c_str());
-                            radioManager.sendToDisplay(command.originalMessage);
-                        }
-                    }
-
-                    // Auto-query after SET commands when not in AI2/AI4 mode
-                    if (shouldAutoQuery(command, radioManager)) {
-                        const std::string_view readCmd = confirmReadFor(command.command);
-                        ESP_LOGV(CommandDispatcher::TAG, "Auto-querying after SET (fallback): %s -> %.*s",
-                                 command.command.c_str(), static_cast<int>(readCmd.size()), readCmd.data());
-                        // Route through the rate-paced TX queue (see non-fallback path).
-                        radioManager.sendRawRadioCommand(readCmd);
-                    }
-                    
-                    return true;
-                }
-
-                stats_.handlerErrors++;
-                ESP_LOGW(CommandDispatcher::TAG, "Fallback handler failed to process command '%s' (source: %d)",
-                         command.command.c_str(), static_cast<int>(command.source));
-                if (command.isLocal()) {
-                    radioManager.sendToSource(command.source, "?;");
-                }
-                return false;
-            }
-        }
-
-        // No handler found — reply ?; to local sources (like a real radio would)
-        stats_.commandsUnhandled++;
-        ESP_LOGW(CommandDispatcher::TAG, "No handler for command: '%s' (source: %d, original: '%s')",
-                 command.command.c_str(),
-                 static_cast<int>(command.source),
-                 command.originalMessage.c_str());
-
-        if (command.isLocal()) {
-            radioManager.sendToSource(command.source, "?;");
-        }
+static bool shouldAutoQuery(const RadioCommand &command, const RadioManager &radioManager)
+{
+    // Only auto-query for SET commands from local (USB) source
+    if (command.type != CommandType::Set || !(command.isUsb() || command.source == CommandSource::Panel)) {
         return false;
     }
 
-    std::vector<std::string> CommandDispatcher::getRegisteredHandlers() const {
-        std::vector<std::string> descriptions;
-        descriptions.reserve(handlers_.size());
+    // Don't auto-query if in AI2 or AI4 mode (radio auto-sends updates)
+    if (const int aiMode = radioManager.getState().aiMode.load(); aiMode == 2 || aiMode == 4) {
+        return false;
+    }
 
-        for (const auto &handler: handlers_) {
-            descriptions.emplace_back(handler->getDescription());
+    if (confirmReadFor(command.command).empty()) {
+        return false;
+    }
+
+    // Special handling for frequency commands (FA/FB) during active tuning
+    // Skip auto-query during encoder/button tuning to prevent race conditions
+    if (command.command == "FA" || command.command == "FB") {
+        const auto &state = radioManager.getState();
+
+        // Skip if local tuning is currently active (encoder being turned)
+        if (state.isTuning.load()) {
+            ESP_LOGD("CommandDispatcher", "Skipping auto-query for %s (local tuning active)", command.command.c_str());
+            return false;
         }
 
-        return descriptions;
+        // Also skip if very recent encoder/button activity (within last 100ms)
+        const uint64_t currentTime = esp_timer_get_time();
+        const uint64_t lastEncoderActivity = state.lastEncoderActivityTime.load();
+        const uint64_t lastButtonActivity = state.lastButtonActivityTime.load();
+
+        if (constexpr uint64_t recentActivityThreshold = 100000;
+            (currentTime - lastEncoderActivity) < recentActivityThreshold ||
+            (currentTime - lastButtonActivity) < recentActivityThreshold) {
+            ESP_LOGD("CommandDispatcher", "Skipping auto-query for %s (recent user activity)", command.command.c_str());
+            return false;
+        }
     }
 
-    DispatcherStatistics CommandDispatcher::getStatistics() const {
-        RtosLockGuard<RtosMutex> lock(statsMutex_);
-        return stats_;  // Returns a copy, safe to access from any task
+    return true;
+}
+
+CommandDispatcher::CommandDispatcher()
+{
+    // Performance: Pre-allocate handler storage
+    handlers_.reserve(16);
+
+    // commandMap_ is std::array - zero-initialized at construction, no dynamic allocation
+
+    ESP_LOGD(CommandDispatcher::TAG, "CommandDispatcher initialized with perfect hash table (%zu bytes)",
+             sizeof(commandMap_));
+}
+
+CommandDispatcher::~CommandDispatcher()
+{
+    ESP_LOGD(CommandDispatcher::TAG, "CommandDispatcher destroyed with %zu handlers", handlers_.size());
+}
+
+bool CommandDispatcher::registerHandler(CommandHandlerPtr handler)
+{
+    if (!handler) {
+        ESP_LOGE(CommandDispatcher::TAG, "Attempted to register null handler");
+        return false;
     }
 
-    void CommandDispatcher::resetStatistics() {
-        RtosLockGuard<RtosMutex> lock(statsMutex_);
-        stats_.reset();
-    }
+    const std::string_view description = handler->getDescription();
+    ESP_LOGD(CommandDispatcher::TAG, "Registering handler: %.*s", (int)description.size(), description.data());
 
-    void CommandDispatcher::recordPendingLocalRequest(const std::string_view prefix, const CommandSource source,
-                                                       const uint64_t nowUs) {
-        if (prefix.size() < 2)
-            return;
-        RtosLockGuard<RtosMutex> lock(statsMutex_);
-        auto &e = pendingRequests_[pendingRequestWriteIdx_];
-        e.prefix[0] = prefix[0];
-        e.prefix[1] = prefix[1];
-        e.source = source;
-        e.timeUs = nowUs;
-        pendingRequestWriteIdx_ = (pendingRequestWriteIdx_ + 1) % PENDING_REQUEST_RING_SIZE;
-    }
+    handlers_.push_back(std::move(handler));
 
-    std::optional<CommandSource> CommandDispatcher::findAndConsumePendingRequest(const std::string_view prefix,
-                                                                                  const uint64_t nowUs) {
-        if (prefix.size() < 2)
-            return std::nullopt;
-        RtosLockGuard<RtosMutex> lock(statsMutex_);
-        for (size_t i = 0; i < PENDING_REQUEST_RING_SIZE; ++i) {
-            // Scan newest-first: pendingRequestWriteIdx_ is the next slot to be
-            // written, so the most recently recorded entry is one behind it.
-            const size_t idx = (pendingRequestWriteIdx_ + PENDING_REQUEST_RING_SIZE - 1 - i) % PENDING_REQUEST_RING_SIZE;
-            auto &e = pendingRequests_[idx];
-            if (e.timeUs == 0)
-                continue; // empty/already-consumed slot
-            if (nowUs - e.timeUs > PENDING_REQUEST_TTL_US)
-                continue; // stale; a newer entry for the same prefix may still exist
-            if (e.prefix[0] == prefix[0] && e.prefix[1] == prefix[1]) {
-                const CommandSource src = e.source;
-                e.timeUs = 0; // consume
-                return src;
+    for (ICommandHandler *raw = handlers_.back().get(); const auto &prefix : raw->getPrefixes()) {
+        if (prefix.size() != 2) {
+            // 4-char prefixes (UI meta commands) are intentional - log at debug level
+            ESP_LOGD(CommandDispatcher::TAG, "Skipping non-2char prefix '%.*s' from handler '%.*s'", (int)prefix.size(),
+                     prefix.data(), (int)description.size(), description.data());
+            continue;
+        }
+
+        // Perfect hash: direct array indexing based on 2-char command
+        const size_t hashIdx = compactHash(prefix[0], prefix[1]);
+
+        if (commandMap_[hashIdx] != nullptr) {
+            ESP_LOGE(CommandDispatcher::TAG, "Duplicate handler registration for prefix '%.*s' (hash collision at %zu)",
+                     (int)prefix.size(), prefix.data(), hashIdx);
+            // Prefer first-registered; skip duplicate to avoid ambiguity
+            continue;
+        }
+
+        commandMap_[hashIdx] = raw;
+        ESP_LOGV(CommandDispatcher::TAG, "Mapped prefix '%.*s' -> %.*s (hash: %zu)", (int)prefix.size(), prefix.data(),
+                 (int)description.size(), description.data(), hashIdx);
+    }
+    return true;
+}
+
+bool CommandDispatcher::dispatchCommand(const RadioCommand &command, ::ISerialChannel &radioSerial,
+                                        ::ISerialChannel &usbSerial, RadioManager &radioManager)
+{
+    stats_.totalCommandsDispatched++;
+
+    // RAII-style depth tracker to ensure proper increment/decrement
+    [[maybe_unused]] struct DepthTracker {
+        DispatcherStatistics &stats;
+        bool valid;
+        explicit DepthTracker(DispatcherStatistics &s) : stats(s), valid(true)
+        {
+            const int32_t newDepth = stats.currentProcessingDepth.fetch_add(1) + 1;
+            // Track peak processing depth atomically
+            int32_t expectedMax = stats.maxProcessingDepth.load();
+            while (newDepth > expectedMax && !stats.maxProcessingDepth.compare_exchange_weak(expectedMax, newDepth)) {
+                // Retry if another thread updated maxProcessingDepth
             }
         }
-        return std::nullopt;
+        ~DepthTracker()
+        {
+            if (valid) {
+                const int32_t prevDepth = stats.currentProcessingDepth.fetch_sub(1);
+                if (prevDepth <= 0) {
+                    ESP_LOGE("CommandDispatcher", "DEPTH UNDERFLOW: Depth was %lu before decrement!", prevDepth);
+                }
+            }
+        }
+    } depthTracker(stats_);
+
+    // Log PS queries at DEBUG level (answers are too frequent to log)
+    if (command.command == "PS" && command.type == CommandType::Read) {
+        ESP_LOGV(CommandDispatcher::TAG, "PS query from %s",
+                 command.source == CommandSource::Remote ? "Remote" : "Local");
     }
+
+    // Log local commands at INFO to diagnose programmer tool issues
+    if (command.isUsb() || command.isTcp()) {
+        ESP_LOGV(CommandDispatcher::TAG, "%s %s from %s: '%s'",
+                 command.type == CommandType::Set    ? "SET"
+                 : command.type == CommandType::Read ? "READ"
+                                                     : "ANS",
+                 command.command.c_str(),
+                 (command.source == CommandSource::UsbCdc0   ? "CDC0"
+                  : command.source == CommandSource::UsbCdc1 ? "CDC1"
+                  : command.source == CommandSource::Tcp0    ? "TCP0"
+                                                             : "TCP1"),
+                 command.originalMessage.c_str());
+
+        // Record per-interface queries so ForwardingPolicy can distinguish
+        // "this interface queried IF" from "the display queried IF" in AI0 mode.
+        // Parameterised reads (SQ0;, EQ00;, MR0 05;, ...) are typed Read by the
+        // parser from cat::PARAMETERIZED_READ_FORMS, so setters such as AI0;
+        // never create a pending query.
+        if (command.type == CommandType::Read) {
+            radioManager.getState()
+                .accessForwardState(command.source)
+                .localQueryTracker.recordQuery(command.command, esp_timer_get_time());
+        }
+
+        // Remember every local Set/Read that is about to reach the radio (see
+        // recordPendingLocalRequest) so a later error reply ('?;'/'E;'/'O;')
+        // can be routed back to the interface that actually sent it, instead
+        // of always assuming CDC0. Must happen before the handler runs.
+        if (command.shouldSendToRadio()) {
+            recordPendingLocalRequest(command.command, command.source, esp_timer_get_time());
+        }
+    }
+
+    ESP_LOGV(CommandDispatcher::TAG, "Dispatching command: '%s' (type: %s, source: %s, depth: %lu)",
+             command.command.c_str(),
+             command.type == CommandType::Set    ? "Set"
+             : command.type == CommandType::Read ? "Read"
+                                                 : "Answer",
+             (command.source == CommandSource::UsbCdc0
+                  ? "Usb0"
+                  : (command.source == CommandSource::UsbCdc1
+                         ? "Usb1"
+                         : (command.source == CommandSource::Display
+                                ? "Display"
+                                : (command.source == CommandSource::Panel ? "Panel" : "Remote")))),
+             stats_.currentProcessingDepth.load());
+
+    if (command.command == ";") {
+        if (command.isUsb()) {
+            // Usb wakeup/keepalive from USB: respond with ID (no error marker needed)
+            ESP_LOGV(CommandDispatcher::TAG, "USB ';' received; responding with ID");
+
+            // Build ID response from Kconfig
+            auto idResp = std::string("ID");
+            if constexpr (CONFIG_RADIOCORE_ID_STRING != nullptr) {
+                idResp += CONFIG_RADIOCORE_ID_STRING;
+                idResp += ";";
+            } else {
+                // ReSharper disable once CppDFAUnreachableCode
+                idResp += "023;";
+            }
+
+            // Build PS response directly to avoid stack-heavy std::ostringstream
+            std::string ps_state = "PS";
+            ps_state += static_cast<char>('0' + static_cast<int>(radioManager.getPowerState()));
+            ps_state += ';';
+            radioManager.sendToSource(command.source, ps_state);
+
+            radioManager.sendToSource(command.source, idResp);
+        } else {
+            // Remote stray ';' – ignore
+            ESP_LOGV(CommandDispatcher::TAG, "Ignoring remote standalone ';' frame");
+        }
+        stats_.commandsHandled++;
+        return true;
+    }
+
+    // Performance: Check for error responses with likely branch prediction
+    // Error responses are uncommon in normal operation
+    if (command.source == CommandSource::Remote && command.type == CommandType::Answer &&
+        (command.command == "?" || command.command == "E" || command.command == "O")) {
+
+        // The radio's ?; / E; / O; carries no prefix: attribute it to the last frame
+        // written to the radio UART. That record is made at the write, so queries
+        // answered from the cache and the drainer's reordering do not leak in (R8).
+        // The CAT client that asked for that prefix comes from pendingRequests_;
+        // frames sent for ARCI itself, the panel, the display or a macro have no
+        // entry there and are reported as "Internal".
+        const LastRadioWrite lastWrite = radioManager.lastRadioWrite();
+        const std::string_view lastFrame = lastWrite.frame();
+        const uint64_t currentTime = esp_timer_get_time();
+        std::optional<CommandSource> requester;
+        if (lastFrame.size() >= 2) {
+            requester = findAndConsumePendingRequest(lastFrame.substr(0, 2), currentTime);
+        }
+        const std::string_view lastSource = requester ? RadioCommand::sourceName(*requester) : "Internal";
+
+        // Thread-safe: capture stats under lock, then log outside lock
+        uint64_t lastErrorTimeCopy;
+        size_t totalErrors, qErrors, eErrorsCnt, oErrorsCnt;
+        uint64_t avgInterval;
+        size_t bursts;
+        bool highErrorRateStarted;
+        {
+            RtosLockGuard<RtosMutex> lock(statsMutex_);
+            lastErrorTimeCopy = stats_.lastErrorTime;
+            stats_.recordCommandSent(lastWrite.writeUs());
+            highErrorRateStarted = stats_.recordError(command.command, lastFrame, lastSource, currentTime);
+            // Capture post-recordError stats for logging
+            totalErrors = stats_.totalErrorResponses;
+            qErrors = stats_.questionMarkErrors;
+            eErrorsCnt = stats_.eErrors;
+            oErrorsCnt = stats_.oErrors;
+            avgInterval = stats_.averageErrorInterval;
+            bursts = stats_.errorBursts;
+        }
+
+        // Calculate time since the attributed write for rate analysis
+        const uint64_t timeSinceLastCmd =
+            lastWrite.writeUs() > 0 && currentTime >= lastWrite.writeUs() ? currentTime - lastWrite.writeUs() : 0;
+        const std::string_view lastCmdForLog = lastFrame.empty() ? std::string_view{"unknown"} : lastFrame;
+
+        if (highErrorRateStarted) {
+            ESP_LOGW(CommandDispatcher::TAG,
+                     "High radio error rate: %zu responses within %llums (latest='%s;', lastCmd='%.*s')",
+                     DispatcherStatistics::ERROR_RATE_SAMPLE_COUNT,
+                     static_cast<unsigned long long>(DispatcherStatistics::ERROR_RATE_WINDOW_US / 1000),
+                     command.command.c_str(), static_cast<int>(lastCmdForLog.size()), lastCmdForLog.data());
+        } else if (command.command == "E" || command.command == "O") {
+            ESP_LOGW(CommandDispatcher::TAG, "Radio communication error '%s;' after '%.*s'", command.command.c_str(),
+                     static_cast<int>(lastCmdForLog.size()), lastCmdForLog.data());
+        }
+
+        // '?;' can be an unsolicited high-rate radio response. Its counters and
+        // interval/burst statistics are reported periodically by Diagnostics;
+        // printing this block for every frame can itself disturb the CAT stream.
+        // Keep detailed per-frame context behind DEBUG. E;/O; remain visible at
+        // normal levels because they are exceptional and normally rare.
+        const bool logErrorDetails = esp_log_level_get(CommandDispatcher::TAG) >= ESP_LOG_VERBOSE;
+        if (logErrorDetails) {
+            ESP_LOGV(CommandDispatcher::TAG, "=== ERROR RESPONSE DETECTED ===");
+            ESP_LOGV(CommandDispatcher::TAG, "Error Type: '%s;'", command.command.c_str());
+            ESP_LOGV(CommandDispatcher::TAG, "Last Command Sent: '%.*s' (from %.*s)",
+                     static_cast<int>(lastFrame.size()), lastFrame.data(), static_cast<int>(lastSource.size()),
+                     lastSource.data());
+            ESP_LOGV(CommandDispatcher::TAG, "Time Since Last Cmd: %.1fms", timeSinceLastCmd / 1000.0);
+            ESP_LOGV(CommandDispatcher::TAG, "Error Interval: %.1fms",
+                     (lastErrorTimeCopy > 0) ? (currentTime - lastErrorTimeCopy) / 1000.0 : 0.0);
+            ESP_LOGV(CommandDispatcher::TAG, "Total Errors: %zu (?;=%zu E;=%zu O;=%zu)", totalErrors, qErrors,
+                     eErrorsCnt, oErrorsCnt);
+
+            if (lastFrame.find("RM") != std::string_view::npos) {
+                ESP_LOGV(CommandDispatcher::TAG, "Error followed RM command");
+            }
+
+            if (totalErrors > 1) {
+                ESP_LOGV(CommandDispatcher::TAG, "Error Pattern: Avg interval=%.1fms, Bursts=%zu", avgInterval / 1000.0,
+                         bursts);
+            }
+
+            if (timeSinceLastCmd > 0 && timeSinceLastCmd < 100000) {
+                ESP_LOGV(CommandDispatcher::TAG, "Fast error (%.1fms after command)", timeSinceLastCmd / 1000.0);
+            }
+            ESP_LOGV(CommandDispatcher::TAG, "===============================");
+        }
+
+        ESP_LOGV(CommandDispatcher::TAG, "Processing error response '%s;' from radio", command.command.c_str());
+
+        // Route 'E;'/'O;'/'?;' back to the CAT client that sent the rejected frame
+        // (requester above) instead of always assuming CDC0. A ring miss -- nothing
+        // recorded for this prefix within PENDING_REQUEST_TTL_US, e.g. an unsolicited
+        // or stale frame, a frame ARCI sent itself, or the ring's 8 slots having
+        // wrapped under heavy traffic -- falls back: 'E;'/'O;' still go to CDC0 via
+        // sendDirectResponse; '?;' falls back to the global queryTracker check and is
+        // forwarded to CDC0 only if that also has a recent matching query, otherwise
+        // it is suppressed to avoid flooding clients.
+        if (command.command != "?") {
+            if (requester) {
+                ESP_LOGV(CommandDispatcher::TAG, "Routing error response '%s;' to originating interface (source=%d)",
+                         command.command.c_str(), static_cast<int>(*requester));
+                radioManager.sendToSource(*requester, command.originalMessage);
+            } else {
+                ESP_LOGV(CommandDispatcher::TAG, "Forwarding error response '%s;' to USB", command.command.c_str());
+                radioManager.sendDirectResponse(command.originalMessage);
+            }
+        } else if (lastFrame.size() >= 2) {
+            const std::string_view prefix = lastFrame.substr(0, 2);
+            if (requester) {
+                ESP_LOGV(CommandDispatcher::TAG,
+                         "Forwarding '?;' to originating interface - response to pending query '%.*s'", 2,
+                         prefix.data());
+                radioManager.sendToSource(*requester, "?;");
+            } else if (radioManager.getState().queryTracker.wasRecentlyQueried(prefix, currentTime)) {
+                // Ring miss (evicted by later traffic, or sent before this
+                // dispatcher instance's ring existed): fall back to the
+                // pre-existing global-tracker gate rather than newly
+                // suppressing a response a client may still be waiting on.
+                ESP_LOGV(CommandDispatcher::TAG,
+                         "Forwarding '?;' to CDC0 (ring miss, queryTracker hit) - response to pending query '%.*s'", 2,
+                         prefix.data());
+                radioManager.sendDirectResponse("?;");
+            } else {
+                ESP_LOGV(CommandDispatcher::TAG, "Suppressing '?;' - no pending query for '%.*s'", 2, prefix.data());
+            }
+        } else {
+            ESP_LOGV(CommandDispatcher::TAG, "Suppressing '?;' - no command context");
+        }
+        stats_.commandsHandled++;
+        return true;
+    }
+    // Perfect hash lookup: O(1) guaranteed, zero allocations
+    // Fast path for all 2-character commands (99%+ of traffic)
+    if (command.command.size() == 2) {
+        const size_t hashIdx = compactHash(command.command[0], command.command[1]);
+        if (ICommandHandler *handler = commandMap_[hashIdx]; handler != nullptr) {
+            ESP_LOGV(CommandDispatcher::TAG, "Found handler for '%s', calling handleCommand", command.command.c_str());
+
+            if (command.isUsb()) {
+                ESP_LOGV(CommandDispatcher::TAG, "LOCAL: '%s' (via %s)", command.originalMessage.c_str(),
+                         handler->getDescription().data());
+            }
+
+            if (handler->handleCommand(command, radioSerial, usbSerial, radioManager)) {
+                stats_.commandsHandled++;
+                ESP_LOGV(CommandDispatcher::TAG, "Command '%s' handled successfully via perfect hash",
+                         command.command.c_str());
+                // Mirror local SET commands to display (if present) to keep UI in sync
+                // Skip FA/FB Panel commands - EncoderHandler already sends to display with correct transverter offset
+                if ((command.isUsb() || command.source == CommandSource::Panel) && command.type == CommandType::Set) {
+                    const bool isPanelFreqCmd = (command.source == CommandSource::Panel) &&
+                                                (command.command == "FA" || command.command == "FB");
+                    if (!isPanelFreqCmd) {
+                        ESP_LOGV(CommandDispatcher::TAG, "Mirroring SET to display: %s",
+                                 command.originalMessage.c_str());
+                        radioManager.sendToDisplay(command.originalMessage);
+                    }
+                }
+
+                // Auto-query after SET commands when not in AI2/AI4 mode
+                if (shouldAutoQuery(command, radioManager)) {
+                    const std::string_view readCmd = confirmReadFor(command.command);
+                    ESP_LOGV(CommandDispatcher::TAG, "Auto-querying after SET: %s -> %.*s", command.command.c_str(),
+                             static_cast<int>(readCmd.size()), readCmd.data());
+                    // Route through the rate-paced TX queue so machine-generated
+                    // read-backs share the global wire-rate bound (avoids ?; floods).
+                    radioManager.sendRawRadioCommand(readCmd);
+                }
+
+                return true;
+            }
+
+            stats_.handlerErrors++;
+            ESP_LOGW(CommandDispatcher::TAG, "Mapped handler failed to process command '%s' (source: %d)",
+                     command.command.c_str(), static_cast<int>(command.source));
+            if (command.isLocal()) {
+                radioManager.sendToSource(command.source, "?;");
+            }
+            return false;
+        }
+    }
+
+    // Fallback: scan handlers (covers special cases or handlers without prefixes)
+    for (const auto &handler : handlers_) {
+        if (handler->canHandle(command)) {
+            if (command.isUsb()) {
+                ESP_LOGV(CommandDispatcher::TAG, "LOCAL: '%s' (via fallback handler)", command.originalMessage.c_str());
+            }
+
+            if (handler->handleCommand(command, radioSerial, usbSerial, radioManager)) {
+                stats_.commandsHandled++;
+                ESP_LOGV(CommandDispatcher::TAG, "Command '%s' handled via fallback", command.command.c_str());
+                // Mirror local SET commands to display (if present)
+                // Skip FA/FB Panel commands - EncoderHandler already sends to display with correct transverter offset
+                if ((command.isUsb() || command.source == CommandSource::Panel) && command.type == CommandType::Set) {
+                    const bool isPanelFreqCmd = (command.source == CommandSource::Panel) &&
+                                                (command.command == "FA" || command.command == "FB");
+                    if (!isPanelFreqCmd) {
+                        ESP_LOGV(CommandDispatcher::TAG, "Mirroring SET to display: %s",
+                                 command.originalMessage.c_str());
+                        radioManager.sendToDisplay(command.originalMessage);
+                    }
+                }
+
+                // Auto-query after SET commands when not in AI2/AI4 mode
+                if (shouldAutoQuery(command, radioManager)) {
+                    const std::string_view readCmd = confirmReadFor(command.command);
+                    ESP_LOGV(CommandDispatcher::TAG, "Auto-querying after SET (fallback): %s -> %.*s",
+                             command.command.c_str(), static_cast<int>(readCmd.size()), readCmd.data());
+                    // Route through the rate-paced TX queue (see non-fallback path).
+                    radioManager.sendRawRadioCommand(readCmd);
+                }
+
+                return true;
+            }
+
+            stats_.handlerErrors++;
+            ESP_LOGW(CommandDispatcher::TAG, "Fallback handler failed to process command '%s' (source: %d)",
+                     command.command.c_str(), static_cast<int>(command.source));
+            if (command.isLocal()) {
+                radioManager.sendToSource(command.source, "?;");
+            }
+            return false;
+        }
+    }
+
+    // No handler found — reply ?; to local sources (like a real radio would)
+    stats_.commandsUnhandled++;
+    ESP_LOGW(CommandDispatcher::TAG, "No handler for command: '%s' (source: %d, original: '%s')",
+             command.command.c_str(), static_cast<int>(command.source), command.originalMessage.c_str());
+
+    if (command.isLocal()) {
+        radioManager.sendToSource(command.source, "?;");
+    }
+    return false;
+}
+
+std::vector<std::string> CommandDispatcher::getRegisteredHandlers() const
+{
+    std::vector<std::string> descriptions;
+    descriptions.reserve(handlers_.size());
+
+    for (const auto &handler : handlers_) {
+        descriptions.emplace_back(handler->getDescription());
+    }
+
+    return descriptions;
+}
+
+DispatcherStatistics CommandDispatcher::getStatistics() const
+{
+    RtosLockGuard<RtosMutex> lock(statsMutex_);
+    return stats_; // Returns a copy, safe to access from any task
+}
+
+void CommandDispatcher::resetStatistics()
+{
+    RtosLockGuard<RtosMutex> lock(statsMutex_);
+    stats_.reset();
+}
+
+void CommandDispatcher::recordPendingLocalRequest(const std::string_view prefix, const CommandSource source,
+                                                  const uint64_t nowUs)
+{
+    if (prefix.size() < 2) return;
+    RtosLockGuard<RtosMutex> lock(statsMutex_);
+    auto &e = pendingRequests_[pendingRequestWriteIdx_];
+    e.prefix[0] = prefix[0];
+    e.prefix[1] = prefix[1];
+    e.source = source;
+    e.timeUs = nowUs;
+    pendingRequestWriteIdx_ = (pendingRequestWriteIdx_ + 1) % PENDING_REQUEST_RING_SIZE;
+}
+
+std::optional<CommandSource> CommandDispatcher::findAndConsumePendingRequest(const std::string_view prefix,
+                                                                             const uint64_t nowUs)
+{
+    if (prefix.size() < 2) return std::nullopt;
+    RtosLockGuard<RtosMutex> lock(statsMutex_);
+    for (size_t i = 0; i < PENDING_REQUEST_RING_SIZE; ++i) {
+        // Scan newest-first: pendingRequestWriteIdx_ is the next slot to be
+        // written, so the most recently recorded entry is one behind it.
+        const size_t idx = (pendingRequestWriteIdx_ + PENDING_REQUEST_RING_SIZE - 1 - i) % PENDING_REQUEST_RING_SIZE;
+        auto &e = pendingRequests_[idx];
+        if (e.timeUs == 0) continue; // empty/already-consumed slot
+        if (nowUs - e.timeUs > PENDING_REQUEST_TTL_US)
+            continue; // stale; a newer entry for the same prefix may still exist
+        if (e.prefix[0] == prefix[0] && e.prefix[1] == prefix[1]) {
+            const CommandSource src = e.source;
+            e.timeUs = 0; // consume
+            return src;
+        }
+    }
+    return std::nullopt;
+}
 } // namespace radio

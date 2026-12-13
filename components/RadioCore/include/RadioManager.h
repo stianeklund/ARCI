@@ -28,61 +28,52 @@
 
 class NvsManager;
 
-namespace tcp_cat_bridge
-{
-    class TcpCatBridge;
+namespace tcp_cat_bridge {
+class TcpCatBridge;
 }
 
-namespace radio
-{
+namespace radio {
 
-    // Forward declarations
-    class CommandDispatcher;
-    class RadioMacroManager;
+// Forward declarations
+class CommandDispatcher;
+class RadioMacroManager;
 
-    // Power state enum (moved from Cat)
-    enum PowerState
-    {
-        Off = 0,
-        On = 1
-    };
+// Power state enum (moved from Cat)
+enum PowerState { Off = 0, On = 1 };
 
-    // Outcome of a CAT dispatch attempt. Distinguishes a genuine "handler declined"
-    // (Unhandled) from a dropped command due to dispatch-lock contention (LockTimeout),
-    // which callers previously could not tell apart via the bool dispatchMessage() API.
-    enum class DispatchOutcome
-    {
-        Handled,     // A handler consumed the command
-        Unhandled,   // Parsed but no handler claimed it (forwarding may apply)
-        LockTimeout  // Could not acquire dispatchMutex_ within the timeout; not processed
-    };
+// Outcome of a CAT dispatch attempt. Distinguishes a genuine "handler declined"
+// (Unhandled) from a dropped command due to dispatch-lock contention (LockTimeout),
+// which callers previously could not tell apart via the bool dispatchMessage() API.
+enum class DispatchOutcome {
+    Handled,    // A handler consumed the command
+    Unhandled,  // Parsed but no handler claimed it (forwarding may apply)
+    LockTimeout // Could not acquire dispatchMutex_ within the timeout; not processed
+};
 
-    // Targets for atomic button toggles (M3): the read-current-and-invert is
-    // resolved under dispatchMutex_ so a concurrent CAT set cannot make the press
-    // a no-op or flip the wrong direction.
-    enum class ToggleTarget
-    {
-        Processor,   // PR
-        Attenuator,  // RA
-        Preamp,      // PA
-        Rit,         // RT
-        Xit,         // XT
-        Vox,         // VX
-        TxAtu,       // AC (TX-AT in/thru; RX-AT cannot be set)
-        Transmit,    // MOX: RX; while transmitting, else TX0; (transmitToggleFrame, R15)
-    };
+// Targets for atomic button toggles (M3): the read-current-and-invert is
+// resolved under dispatchMutex_ so a concurrent CAT set cannot make the press
+// a no-op or flip the wrong direction.
+enum class ToggleTarget {
+    Processor,  // PR
+    Attenuator, // RA
+    Preamp,     // PA
+    Rit,        // RT
+    Xit,        // XT
+    Vox,        // VX
+    TxAtu,      // AC (TX-AT in/thru; RX-AT cannot be set)
+    Transmit,   // MOX: RX; while transmitting, else TX0; (transmitToggleFrame, R15)
+};
 
-    // Targets for atomic multi-state button cycles (M3 follow-up): read-current-and-
-    // advance is resolved under dispatchMutex_, same guarantee as ToggleTarget but for
-    // settings that step through >2 states instead of flipping a boolean.
-    enum class CycleTarget
-    {
-        NoiseReduction,      // NR: OFF -> NR1 -> NR2 -> OFF        (state_.noiseReductionMode)
-        NoiseBlanker,        // NB: OFF -> NB1 -> NB2 -> NB3 -> OFF (state_.noiseBlanker)
-        NoiseBlankerActive,  // NB: NB1 -> NB2 -> NB3 -> NB1 (skip OFF; used while the NB level popup is open)
-    };
+// Targets for atomic multi-state button cycles (M3 follow-up): read-current-and-
+// advance is resolved under dispatchMutex_, same guarantee as ToggleTarget but for
+// settings that step through >2 states instead of flipping a boolean.
+enum class CycleTarget {
+    NoiseReduction,     // NR: OFF -> NR1 -> NR2 -> OFF        (state_.noiseReductionMode)
+    NoiseBlanker,       // NB: OFF -> NB1 -> NB2 -> NB3 -> OFF (state_.noiseBlanker)
+    NoiseBlankerActive, // NB: NB1 -> NB2 -> NB3 -> NB1 (skip OFF; used while the NB level popup is open)
+};
 
-    /**
+/**
      * @brief Central manager for all radio state and command processing
      *
      * - Maintains the single authoritative RadioState
@@ -91,80 +82,77 @@ namespace radio
      * - Provides immediate responses to local queries from cached state
      * - Manages synchronization with the physical radio
      */
-    class RadioManager
-    {
-    public:
-        /**
+class RadioManager {
+public:
+    /**
          * @brief Constructor
          * @param radioSerial Reference to radio serial handler
          * @param usbSerial Reference to USB serial handler
          */
-        RadioManager(ISerialChannel &radioSerial, ISerialChannel &usbSerial);
-        ~RadioManager();
+    RadioManager(ISerialChannel &radioSerial, ISerialChannel &usbSerial);
+    ~RadioManager();
 
-        // Non-copyable, non-movable for safety
-        RadioManager(const RadioManager &) = delete;
-        RadioManager &operator=(const RadioManager &) = delete;
-        RadioManager(RadioManager &&) = delete;
-        RadioManager &operator=(RadioManager &&) = delete;
+    // Non-copyable, non-movable for safety
+    RadioManager(const RadioManager &) = delete;
+    RadioManager &operator=(const RadioManager &) = delete;
+    RadioManager(RadioManager &&) = delete;
+    RadioManager &operator=(RadioManager &&) = delete;
 
-        /**
+    /**
          * @brief Get read-only access to the radio state
          */
-        const RadioState &getState() const { return state_; }
+    const RadioState &getState() const { return state_; }
 
-        /**
+    /**
          * @brief Get read-write access to the radio state
          */
-        RadioState &getState() { return state_; }
+    RadioState &getState() { return state_; }
 
-        /**
+    /**
          * @brief Clear the command cache timestamps
          * Used primarily for testing to ensure clean cache state
          */
-        void clearCommandCache() const { state_.commandCache.clear(); }
+    void clearCommandCache() const { state_.commandCache.clear(); }
 
-        /**
+    /**
          * @brief Check if radio appears to be connected and responding
          */
-        bool isRadioConnected() const { return state_.radioConnected.load(); }
+    bool isRadioConnected() const { return state_.radioConnected.load(); }
 
-        /**
+    /**
          * @brief Manually mark radio as connected/disconnected
          */
-        void setRadioConnected(const bool connected) { state_.radioConnected.store(connected); }
+    void setRadioConnected(const bool connected) { state_.radioConnected.store(connected); }
 
-        /**
+    /**
          * @brief Get statistics about command processing
          */
-        // Plain snapshot returned by value. Live counters are the atomics below;
-        // read/set split is surfaced separately via the CAT parser statistics, and no
-        // feedback-loop detector exists, so those fields were removed rather than left
-        // reading permanent zeros.
-        struct Statistics
-        {
-            uint32_t totalCommandsProcessed{0};
-            uint32_t localCommandsProcessed{0};
-            uint32_t remoteCommandsProcessed{0};
-        };
+    // Plain snapshot returned by value. Live counters are the atomics below;
+    // read/set split is surfaced separately via the CAT parser statistics, and no
+    // feedback-loop detector exists, so those fields were removed rather than left
+    // reading permanent zeros.
+    struct Statistics {
+        uint32_t totalCommandsProcessed{0};
+        uint32_t localCommandsProcessed{0};
+        uint32_t remoteCommandsProcessed{0};
+    };
 
-        Statistics getStatistics() const
-        {
-            return Statistics{
-                totalCommandsProcessed_.load(std::memory_order_relaxed),
-                localCommandsProcessed_.load(std::memory_order_relaxed),
-                remoteCommandsProcessed_.load(std::memory_order_relaxed)};
-        }
-        void resetStatistics()
-        {
-            totalCommandsProcessed_.store(0, std::memory_order_relaxed);
-            localCommandsProcessed_.store(0, std::memory_order_relaxed);
-            remoteCommandsProcessed_.store(0, std::memory_order_relaxed);
-        }
+    Statistics getStatistics() const
+    {
+        return Statistics{totalCommandsProcessed_.load(std::memory_order_relaxed),
+                          localCommandsProcessed_.load(std::memory_order_relaxed),
+                          remoteCommandsProcessed_.load(std::memory_order_relaxed)};
+    }
+    void resetStatistics()
+    {
+        totalCommandsProcessed_.store(0, std::memory_order_relaxed);
+        localCommandsProcessed_.store(0, std::memory_order_relaxed);
+        remoteCommandsProcessed_.store(0, std::memory_order_relaxed);
+    }
 
-        // Business logic methods moved from Cat facade
+    // Business logic methods moved from Cat facade
 
-        /**
+    /**
          * @brief Start FreeRTOS tasks (TX timeout monitor, keepalive)
          *
          * MUST be called after constructor and FreeRTOS scheduler is running.
@@ -172,56 +160,56 @@ namespace radio
          *
          * @return ESP_OK on success, ESP_FAIL if tasks cannot be created
          */
-        esp_err_t startTasks();
+    esp_err_t startTasks();
 
-        // === POWER SESSION (PowerSession) ===
+    // === POWER SESSION (PowerSession) ===
 
-        // Target of the boot-sync EX menu save and the deferred ATU band save.
-        void setNvsManager(NvsManager *nvsManager)
-        {
-            powerSession_.setNvsManager(nvsManager);
-            bandTuner_.setNvsManager(nvsManager);
-        }
+    // Target of the boot-sync EX menu save and the deferred ATU band save.
+    void setNvsManager(NvsManager *nvsManager)
+    {
+        powerSession_.setNvsManager(nvsManager);
+        bandTuner_.setNvsManager(nvsManager);
+    }
 
-        // A local PS set, after updatePowerState. interfaceTurnedOn: it changed the
-        // interface from off to on. Arms the boot sync for the radio's PS1 answer (R14).
-        void onLocalPowerSet(const bool powerOn, const bool interfaceTurnedOn)
-        {
-            powerSession_.onLocalPowerSet(powerOn, interfaceTurnedOn);
-        }
+    // A local PS set, after updatePowerState. interfaceTurnedOn: it changed the
+    // interface from off to on. Arms the boot sync for the radio's PS1 answer (R14).
+    void onLocalPowerSet(const bool powerOn, const bool interfaceTurnedOn)
+    {
+        powerSession_.onLocalPowerSet(powerOn, interfaceTurnedOn);
+    }
 
-        // The radio answered PS1 (past the power-off debounce). Starts the boot sync when
-        // the answer turned the interface on or confirms a local power-on. True then.
-        bool onRadioPowerOn(const bool interfaceTurnedOn) { return powerSession_.onRadioPowerOn(interfaceTurnedOn); }
+    // The radio answered PS1 (past the power-off debounce). Starts the boot sync when
+    // the answer turned the interface on or confirms a local power-on. True then.
+    bool onRadioPowerOn(const bool interfaceTurnedOn) { return powerSession_.onRadioPowerOn(interfaceTurnedOn); }
 
-        // PowerSession::syncTransverterMenuSettings. Never call under the dispatch lock.
-        bool syncTransverterMenuSettings() const { return powerSession_.syncTransverterMenuSettings(); }
+    // PowerSession::syncTransverterMenuSettings. Never call under the dispatch lock.
+    bool syncTransverterMenuSettings() const { return powerSession_.syncTransverterMenuSettings(); }
 
-        // PowerSession::sendPowerOffAsync: PS0; x3, paced, off the dispatch lock.
-        void sendPowerOffToRadioAsync() const { powerSession_.sendPowerOffAsync(); }
+    // PowerSession::sendPowerOffAsync: PS0; x3, paced, off the dispatch lock.
+    void sendPowerOffToRadioAsync() const { powerSession_.sendPowerOffAsync(); }
 
-        // === BAND AND ATU POLICY (BandTunerPolicy) ===
+    // === BAND AND ATU POLICY (BandTunerPolicy) ===
 
-        void updateBandFromVfoA() { bandTuner_.updateBandFromVfoA(); }
-        void decodeBandFromFreq(const uint64_t frequencyHz) { bandTuner_.decodeBandFromFreq(frequencyHz); }
+    void updateBandFromVfoA() { bandTuner_.updateBandFromVfoA(); }
+    void decodeBandFromFreq(const uint64_t frequencyHz) { bandTuner_.decodeBandFromFreq(frequencyHz); }
 
-        // Records the current receive band's ATU IN/THRU preference; the NVS save is
-        // deferred to NvsManager's worker (never on the dispatch path).
-        void setCurrentBandTunerEnabled(const bool enabled) { bandTuner_.setCurrentBandTunerEnabled(enabled); }
+    // Records the current receive band's ATU IN/THRU preference; the NVS save is
+    // deferred to NvsManager's worker (never on the dispatch path).
+    void setCurrentBandTunerEnabled(const bool enabled) { bandTuner_.setCurrentBandTunerEnabled(enabled); }
 
-        // Applies the current receive band's ATU policy. No-op while powered off; the
-        // boot sync applies it on power-on.
-        void applyCurrentBandTunerSetting() { bandTuner_.applyCurrentBandTunerSetting(); }
+    // Applies the current receive band's ATU policy. No-op while powered off; the
+    // boot sync applies it on power-on.
+    void applyCurrentBandTunerSetting() { bandTuner_.applyCurrentBandTunerSetting(); }
 
-        // === TRANSVERTER FREQUENCY CONVERSION (Centralized - THE authoritative implementation) ===
+    // === TRANSVERTER FREQUENCY CONVERSION (Centralized - THE authoritative implementation) ===
 
-        /**
+    /**
          * @brief Check if transverter offset is currently active
          * @return true if transverterOffsetEnabled && transverter && transverterOffsetHz > 0
          */
-        bool isTransverterOffsetActive() const;
+    bool isTransverterOffsetActive() const;
 
-        /**
+    /**
          * @brief Convert base (radio) frequency to display frequency
          * @param baseFreq Frequency in Hz as seen by the radio
          * @return Frequency in Hz for display/USB (with transverter offset applied if active)
@@ -229,9 +217,9 @@ namespace radio
          * Uses atomic snapshot of transverter state to prevent race conditions.
          * Returns baseFreq unchanged if transverter offset is not active.
          */
-        uint64_t baseToDisplayFrequency(uint64_t baseFreq) const;
+    uint64_t baseToDisplayFrequency(uint64_t baseFreq) const;
 
-        /**
+    /**
          * @brief Convert display frequency to base (radio) frequency
          * @param displayFreq Frequency in Hz from display/USB
          * @return Frequency in Hz for the radio (with transverter offset removed if active)
@@ -240,267 +228,267 @@ namespace radio
          * Returns displayFreq unchanged if transverter offset is not active.
          * Handles underflow protection for offset-minus case.
          */
-        uint64_t displayToBaseFrequency(uint64_t displayFreq) const;
+    uint64_t displayToBaseFrequency(uint64_t displayFreq) const;
 
-        /**
+    /**
          * @brief Refresh display with current VFO frequencies (applying transverter offset)
          *
          * Sends FA and FB commands to display with the appropriate frequency representation.
          * Call this when UIXD toggles to immediately update the display.
          */
-        void refreshDisplayFrequencies() const;
+    void refreshDisplayFrequencies() const;
 
-        /**
+    /**
          * @brief Check if a radio response should be forwarded to USB
          * @param response
          * @return true if response should be forwarded to USB
          */
-        bool shouldForwardToUSB(const std::string_view &response) const;
+    bool shouldForwardToUSB(const std::string_view &response) const;
 
-        bool shouldForwardToDisplay(const std::string_view &response) const;
+    bool shouldForwardToDisplay(const std::string_view &response) const;
 
-        /**
+    /**
          * @brief Record button activity timestamp (used for tuning debounce)
          */
-        void recordButtonActivity();
+    void recordButtonActivity();
 
-        /**
+    /**
          * @brief Record encoder activity timestamp (used for tuning debounce)
          */
-        void recordEncoderActivity();
+    void recordEncoderActivity();
 
-        // === DISPLAY (DisplaySink: the one path to the display UART, honours UIDE0) ===
+    // === DISPLAY (DisplaySink: the one path to the display UART, honours UIDE0) ===
 
-        // Physical panel input: wakes a sleeping display, else re-queries its state
-        // every 15 s (DisplaySink::signalUserActivity).
-        void signalUserActivity() { displaySink_.signalUserActivity(esp_timer_get_time()); }
-        // UIPS / UIPT answers from the display.
-        void setDisplayAwake(const bool awake) { displaySink_.setAwake(awake); }
-        void setDisplayScreensaverTimeout(const uint8_t minutes) { displaySink_.setScreensaverTimeout(minutes); }
+    // Physical panel input: wakes a sleeping display, else re-queries its state
+    // every 15 s (DisplaySink::signalUserActivity).
+    void signalUserActivity() { displaySink_.signalUserActivity(esp_timer_get_time()); }
+    // UIPS / UIPT answers from the display.
+    void setDisplayAwake(const bool awake) { displaySink_.setAwake(awake); }
+    void setDisplayScreensaverTimeout(const uint8_t minutes) { displaySink_.setScreensaverTimeout(minutes); }
 
-        // The display UART. Set at boot; nullptr detaches (tests).
-        void setDisplaySerial(ISerialChannel *display) { displaySink_.attach(display); }
-        // The gated display channel. The display CATHandler replies through it, so an
-        // answer to a display query honours UIDE0 like every other display write.
-        ISerialChannel &displayChannel() const { return displaySink_; }
-        // Every display write: dropped while UIDE0; a frame that does not arrive rolls
-        // back its display dedup slot.
-        void sendToDisplay(const std::string_view frames) const { (void)displaySink_.sendMessage(frames); }
-        // The UIDE answer only: reaches the display whatever UIDE says.
-        void sendDisplayCommsReply(const std::string_view frame) const { (void)displaySink_.sendCommsControl(frame); }
+    // The display UART. Set at boot; nullptr detaches (tests).
+    void setDisplaySerial(ISerialChannel *display) { displaySink_.attach(display); }
+    // The gated display channel. The display CATHandler replies through it, so an
+    // answer to a display query honours UIDE0 like every other display write.
+    ISerialChannel &displayChannel() const { return displaySink_; }
+    // Every display write: dropped while UIDE0; a frame that does not arrive rolls
+    // back its display dedup slot.
+    void sendToDisplay(const std::string_view frames) const { (void)displaySink_.sendMessage(frames); }
+    // The UIDE answer only: reaches the display whatever UIDE says.
+    void sendDisplayCommsReply(const std::string_view frame) const { (void)displaySink_.sendCommsControl(frame); }
 
-        /**
+    /**
          * @brief Set callback function to handle power state changes
          * @param callback Function to call when power state changes (powerOn, oldState)
          */
-        void setPowerStateChangeCallback(void (*callback)(bool powerOn, bool oldState));
+    void setPowerStateChangeCallback(void (*callback)(bool powerOn, bool oldState));
 
-        /**
+    /**
          * @brief Send direct response to USB (for error responses, etc.)
          * @param response The response string to send
          */
-        void sendDirectResponse(std::string_view response) const;
+    void sendDirectResponse(std::string_view response) const;
 
-        // Optional TCP CAT bridges for network clients
-        void setTcp0Bridge(tcp_cat_bridge::TcpCatBridge *bridge);
-        void setTcp1Bridge(tcp_cat_bridge::TcpCatBridge *bridge);
+    // Optional TCP CAT bridges for network clients
+    void setTcp0Bridge(tcp_cat_bridge::TcpCatBridge *bridge);
+    void setTcp1Bridge(tcp_cat_bridge::TcpCatBridge *bridge);
 
-        // Optional macro manager for user-defined macro execution
-        void setMacroManager(RadioMacroManager *macroManager) { macroManager_ = macroManager; }
-        RadioMacroManager *getMacroManager() const { return macroManager_; }
+    // Optional macro manager for user-defined macro execution
+    void setMacroManager(RadioMacroManager *macroManager) { macroManager_ = macroManager; }
+    RadioMacroManager *getMacroManager() const { return macroManager_; }
 
-        // User macros and F-button slots. main.cpp calls init() once at boot, after
-        // nvs_flash_init(); that starts the one macro_persist task. Unit tests call
-        // initRamOnly() instead, so they never touch flash.
-        storage::MacroStorage &getMacroStorage() { return macroStorage_; }
+    // User macros and F-button slots. main.cpp calls init() once at boot, after
+    // nvs_flash_init(); that starts the one macro_persist task. Unit tests call
+    // initRamOnly() instead, so they never touch flash.
+    storage::MacroStorage &getMacroStorage() { return macroStorage_; }
 
-        // EX menu values: read and written by ExtendedCommandHandler on the dispatch
-        // path, persisted by NvsManager.
-        ExtendedMenuState &getExtendedMenuState() { return extendedMenuState_; }
+    // EX menu values: read and written by ExtendedCommandHandler on the dispatch
+    // path, persisted by NvsManager.
+    ExtendedMenuState &getExtendedMenuState() { return extendedMenuState_; }
 
-        // Send frames to a specific local interface (CDC0/CDC1/Display/Panel)
-        void sendToSource(CommandSource src, std::string_view frames) const;
+    // Send frames to a specific local interface (CDC0/CDC1/Display/Panel)
+    void sendToSource(CommandSource src, std::string_view frames) const;
 
-        /**
+    /**
          * @brief Send a raw CAT command directly to the radio (outside dispatcher)
          *
          * This bypasses the CAT parser and should only be used for maintenance tasks
          * that need to align the physical radio with local policy.
          */
-        void sendRawRadioCommand(std::string_view command) const;
+    void sendRawRadioCommand(std::string_view command) const;
 
-        /**
+    /**
          * @brief Request immediate frequency update from radio
          *
          * Invalidates the FA/FB cache entries and sends FA; and FB; queries
          * to the radio to get fresh frequency values. Use after band changes
          * or other operations that modify VFO frequencies.
          */
-        void requestFrequencyUpdate();
+    void requestFrequencyUpdate();
 
-        // Optional second USB CDC serial (CDC1) for targeted routing
-        void setUsbCdc1Serial(ISerialChannel *cdc1) { usbCdc1Serial_ = cdc1; }
+    // Optional second USB CDC serial (CDC1) for targeted routing
+    void setUsbCdc1Serial(ISerialChannel *cdc1) { usbCdc1Serial_ = cdc1; }
 
-        // Frequency access methods for command handlers
-        /**
+    // Frequency access methods for command handlers
+    /**
      * @brief Get current VFO A frequency
      * @return Frequency in Hz
          * Hot path: Called frequently during CAT processing
          */
-        uint64_t getVfoAFrequency() const __attribute__((hot))
-        {
-            return state_.vfoAFrequency.load(std::memory_order_relaxed);
-        }
+    uint64_t getVfoAFrequency() const __attribute__((hot))
+    {
+        return state_.vfoAFrequency.load(std::memory_order_relaxed);
+    }
 
-        /**
+    /**
          * @brief Get current VFO B frequency
          * @return Frequency in Hz
          * Hot path: Called frequently during CAT processing
          */
-        uint64_t getVfoBFrequency() const __attribute__((hot))
-        {
-            return state_.vfoBFrequency.load(std::memory_order_relaxed);
-        }
+    uint64_t getVfoBFrequency() const __attribute__((hot))
+    {
+        return state_.vfoBFrequency.load(std::memory_order_relaxed);
+    }
 
-        /**
+    /**
          * @brief Update VFO A frequency
          * @param frequency New frequency in Hz
          * @return true if frequency was changed
          */
-        bool updateVfoAFrequency(uint64_t frequency);
+    bool updateVfoAFrequency(uint64_t frequency);
 
-        /**
+    /**
          * @brief Update VFO B frequency
          * @param frequency New frequency in Hz
          * @return true if frequency was changed
          */
-        bool updateVfoBFrequency(uint64_t frequency);
+    bool updateVfoBFrequency(uint64_t frequency);
 
 
-        // Mode access methods for command handlers
-        /**
+    // Mode access methods for command handlers
+    /**
          * @brief Get current operating mode
          * @return Mode value (1-9 for TS-590SG)
          */
-        int getCurrentMode() const { return state_.mode.load(); }
+    int getCurrentMode() const { return state_.mode.load(); }
 
-        /**
+    /**
          * @brief Get current data mode status
          * @return Data mode (0=off, 1=on)
          */
-        int getDataMode() const { return state_.dataMode.load(); }
+    int getDataMode() const { return state_.dataMode.load(); }
 
-        /**
+    /**
          * @brief Update operating mode
          * @param mode New mode value
          * @return true if mode was changed
          */
-        bool updateMode(int mode);
+    bool updateMode(int mode);
 
-        /**
+    /**
          * @brief Update data mode
          * @param dataMode New data mode (0=off, 1=on)
          * @return true if data mode was changed
          */
-        bool updateDataMode(int dataMode);
+    bool updateDataMode(int dataMode);
 
-        // VFO selection methods for command handlers
-        /**
+    // VFO selection methods for command handlers
+    /**
          * @brief Get current RX VFO
          * @return RX VFO selection (0=VFO A, 1=VFO B, 2=Memory)
          */
-        int getRxVfo() const { return state_.currentRxVfo.load(); }
+    int getRxVfo() const { return state_.currentRxVfo.load(); }
 
-        /**
+    /**
          * @brief Get current TX VFO
          * @return TX VFO selection (0=VFO A, 1=VFO B, 2=Memory)
          */
-        int getTxVfo() const { return state_.currentTxVfo.load(); }
+    int getTxVfo() const { return state_.currentTxVfo.load(); }
 
-        /**
+    /**
          * @brief Update RX VFO selection
          * @param vfo New RX VFO selection (0=VFO A, 1=VFO B, 2=Memory)
          * @return true if VFO selection was changed
          */
-        bool updateRxVfo(int vfo);
+    bool updateRxVfo(int vfo);
 
-        /**
+    /**
      * @brief Update TX VFO selection
      * @param vfo New TX VFO selection (0=VFO A, 1=VFO B, 2=Memory)
 
          * * @return true if VFO selection was changed
      */
-        bool updateTxVfo(int vfo);
+    bool updateTxVfo(int vfo);
 
-        // Primary control lease helpers for multi-client arbitration
-        bool acquirePrimaryControl(CommandSource source);
-        void releasePrimaryControl(CommandSource source);
-        int currentPrimaryControlOwner() const;
-        void forceReleasePrimaryControl();
+    // Primary control lease helpers for multi-client arbitration
+    bool acquirePrimaryControl(CommandSource source);
+    void releasePrimaryControl(CommandSource source);
+    int currentPrimaryControlOwner() const;
+    void forceReleasePrimaryControl();
 
-        // Thread-safe CAT dispatch entry point used by all tasks/macros.
-        // Retained for existing callers: returns true only when a handler consumed
-        // the command (equivalent to dispatchMessageEx() == DispatchOutcome::Handled).
-        bool dispatchMessage(CATHandler &handler, std::string_view message) const;
+    // Thread-safe CAT dispatch entry point used by all tasks/macros.
+    // Retained for existing callers: returns true only when a handler consumed
+    // the command (equivalent to dispatchMessageEx() == DispatchOutcome::Handled).
+    bool dispatchMessage(CATHandler &handler, std::string_view message) const;
 
-        // Richer dispatch entry point that distinguishes a lock timeout from an
-        // unhandled command, so callers can surface a defined CAT error ("?;") or
-        // retry instead of silently dropping the message.
-        DispatchOutcome dispatchMessageEx(CATHandler &handler, std::string_view message) const;
+    // Richer dispatch entry point that distinguishes a lock timeout from an
+    // unhandled command, so callers can surface a defined CAT error ("?;") or
+    // retry instead of silently dropping the message.
+    DispatchOutcome dispatchMessageEx(CATHandler &handler, std::string_view message) const;
 
-        // Atomically toggle a boolean radio setting: reads the current cached value and
-        // dispatches the inverted absolute command while holding dispatchMutex_, so the
-        // read and dispatch are one critical section (fixes M3 TOCTOU). Returns the
-        // dispatch outcome; LockTimeout if the lock could not be acquired in time.
-        // permission matters for Transmit only: EndOwnOnly may end a TX owned by the
-        // handler's source and nothing else (Unhandled when nothing is sent).
-        DispatchOutcome dispatchToggle(CATHandler &handler, ToggleTarget target,
-                                       TogglePermission permission = TogglePermission::Full) const;
+    // Atomically toggle a boolean radio setting: reads the current cached value and
+    // dispatches the inverted absolute command while holding dispatchMutex_, so the
+    // read and dispatch are one critical section (fixes M3 TOCTOU). Returns the
+    // dispatch outcome; LockTimeout if the lock could not be acquired in time.
+    // permission matters for Transmit only: EndOwnOnly may end a TX owned by the
+    // handler's source and nothing else (Unhandled when nothing is sent).
+    DispatchOutcome dispatchToggle(CATHandler &handler, ToggleTarget target,
+                                   TogglePermission permission = TogglePermission::Full) const;
 
-        // Holds the dispatch lock for a read-compute-dispatch that spans several calls
-        // (R6): a panel key handler, an encoder detent, a PanelUiController method. The
-        // lock is recursive, so dispatchMessage() and the other locked methods re-enter
-        // it. Waits up to 2 s; on timeout it logs and returns a lock that owns nothing.
-        // Never hold it across a wait for a radio answer: radio_task needs the lock to
-        // process that answer.
-        [[nodiscard]] RtosUniqueLock<RtosRecursiveMutex> lockDispatch() const;
+    // Holds the dispatch lock for a read-compute-dispatch that spans several calls
+    // (R6): a panel key handler, an encoder detent, a PanelUiController method. The
+    // lock is recursive, so dispatchMessage() and the other locked methods re-enter
+    // it. Waits up to 2 s; on timeout it logs and returns a lock that owns nothing.
+    // Never hold it across a wait for a radio answer: radio_task needs the lock to
+    // process that answer.
+    [[nodiscard]] RtosUniqueLock<RtosRecursiveMutex> lockDispatch() const;
 
-        // Atomically advance a multi-state radio setting to its next value: reads the
-        // current cached value and dispatches the advanced absolute command while holding
-        // dispatchMutex_, so read+dispatch is one critical section (M3). Returns the
-        // dispatch outcome; LockTimeout if the lock could not be acquired in time.
-        DispatchOutcome dispatchCycleLocked(CATHandler &handler, CycleTarget target) const;
+    // Atomically advance a multi-state radio setting to its next value: reads the
+    // current cached value and dispatches the advanced absolute command while holding
+    // dispatchMutex_, so read+dispatch is one critical section (M3). Returns the
+    // dispatch outcome; LockTimeout if the lock could not be acquired in time.
+    DispatchOutcome dispatchCycleLocked(CATHandler &handler, CycleTarget target) const;
 
-        /**
+    /**
          * @brief Atomically advance the mutually-exclusive transmit processing mode.
          *
          * The cycle is OFF -> PROC -> DATA -> OFF.  PROC and DATA are never enabled
          * together; transitions that switch between them first disable the active mode.
          */
-        DispatchOutcome cycleProcessorDataMode(CATHandler &handler) const;
+    DispatchOutcome cycleProcessorDataMode(CATHandler &handler) const;
 
-        // Mode access methods for command handlers
-        /**
+    // Mode access methods for command handlers
+    /**
      * @brief Get current operating mode
      * @return Mode value (1-9 for TS-590SG)
      */
-        int getMode() const { return state_.mode.load(); }
+    int getMode() const { return state_.mode.load(); }
 
-        // Split control methods
-        /**
+    // Split control methods
+    /**
          * @brief Check if split is enabled
          * @return true if split is enabled
          */
-        bool isSplitEnabled() const { return state_.split.load(); }
+    bool isSplitEnabled() const { return state_.split.load(); }
 
-        /**
+    /**
          * @brief Update split enabled state
          * @param enabled New split enabled state
          * @return true if state was changed
          */
-        bool updateSplitEnabled(bool enabled);
+    bool updateSplitEnabled(bool enabled);
 
-        /**
+    /**
          * @brief Apply the auto IF-filter policy (UIFF)
          *
          * When enabled, split is active (RX VFO != TX VFO) and the mode is CW, the IF filter
@@ -508,283 +496,284 @@ namespace radio
          * met the policy simply stops adjusting - it never reverts to a default filter.
          * Called after mode/split/RX-VFO transitions and when the option is switched on.
          */
-        void applyAutoFilterPolicy() const;
+    void applyAutoFilterPolicy() const;
 
-        // RIT/XIT control methods
-        /**
+    // RIT/XIT control methods
+    /**
          * @brief Check if RIT is enabled
          * @return true if RIT is enabled
          */
-        bool isRitEnabled() const { return state_.ritOn.load(); }
+    bool isRitEnabled() const { return state_.ritOn.load(); }
 
-        /**
+    /**
          * @brief Check if XIT is enabled
          * @return true if XIT is enabled
          */
-        bool isXitEnabled() const { return state_.xitOn.load(); }
+    bool isXitEnabled() const { return state_.xitOn.load(); }
 
-        /**
+    /**
          * @brief Update RIT enabled state
          * @param enabled New RIT enabled state
          * @return true if state was changed
          */
-        bool updateRitEnabled(bool enabled);
+    bool updateRitEnabled(bool enabled);
 
-        /**
+    /**
          * @brief Update XIT enabled state
          * @param enabled New XIT enabled state
          * @return true if state was changed
          */
-        bool updateXitEnabled(bool enabled);
+    bool updateXitEnabled(bool enabled);
 
-        /**
+    /**
          * @brief Get current RIT offset
          * @return RIT offset in Hz
          */
-        int getRitOffset() const { return state_.ritXitOffset.load(); }
+    int getRitOffset() const { return state_.ritXitOffset.load(); }
 
-        /**
+    /**
          * @brief Update RIT offset
          * @param offset New RIT offset in Hz
          * @return true if offset was changed
          */
-        bool updateRitOffset(int offset);
+    bool updateRitOffset(int offset);
 
-        /**
+    /**
          * @brief Update XIT offset (same as RIT offset in TS-590SG)
          * @param offset New XIT offset in Hz
          * @return true if offset was changed
          */
-        bool updateXitOffset(int offset);
+    bool updateXitOffset(int offset);
 
-        /**
+    /**
          * @brief Update power state
          * @param powerOn New power state (true=on, false=off)
          * @return true if power state was changed
          */
-        bool updatePowerState(bool powerOn);
+    bool updatePowerState(bool powerOn);
 
-        // Stuck-tuning watchdog decision (TxSafetyMonitor::shouldClearStuckTuning).
-        static bool shouldClearStuckTuning(const RadioState &state, const uint64_t nowUs)
-        {
-            return TxSafetyMonitor::shouldClearStuckTuning(state, nowUs);
-        }
+    // Stuck-tuning watchdog decision (TxSafetyMonitor::shouldClearStuckTuning).
+    static bool shouldClearStuckTuning(const RadioState &state, const uint64_t nowUs)
+    {
+        return TxSafetyMonitor::shouldClearStuckTuning(state, nowUs);
+    }
 
-        // === CAT HANDLER ACCESS ===
+    // === CAT HANDLER ACCESS ===
 
-        /**
+    /**
          * @brief Get access to the local CAT handler (for USB commands)
          */
-        CATHandler &getLocalCATHandler() const { return *localHandler_; }
+    CATHandler &getLocalCATHandler() const { return *localHandler_; }
 
-        /**
+    /**
          * @brief Get access to the remote CAT handler (for radio responses)
          */
-        CATHandler &getRemoteCATHandler() const { return *remoteHandler_; }
+    CATHandler &getRemoteCATHandler() const { return *remoteHandler_; }
 
-        /**
+    /**
          * @brief Get access to the panel CAT handler (for on-device controls)
          */
-        CATHandler &getPanelCATHandler() const { return *panelHandler_; }
+    CATHandler &getPanelCATHandler() const { return *panelHandler_; }
 
-        /**
+    /**
          * @brief Get access to the macro CAT handler (for internal macros)
          */
-        CATHandler &getMacroCATHandler() const { return *macroHandler_; }
+    CATHandler &getMacroCATHandler() const { return *macroHandler_; }
 
-        /**
+    /**
          * @brief Get access to the command dispatcher
          */
-        CommandDispatcher &getCommandDispatcher() { return *commandDispatcher_; }
-        const CommandDispatcher &getCommandDispatcher() const { return *commandDispatcher_; }
+    CommandDispatcher &getCommandDispatcher() { return *commandDispatcher_; }
+    const CommandDispatcher &getCommandDispatcher() const { return *commandDispatcher_; }
 
-        // === HIGH-LEVEL CONVENIENCE METHODS ===
+    // === HIGH-LEVEL CONVENIENCE METHODS ===
 
-        /**
+    /**
          * @brief Send one or more local CAT frames through the handler
          */
-        void sendLocal(const std::string_view frames) const { (void)dispatchMessage(*localHandler_, frames); }
-        void sendLocal(std::initializer_list<std::string_view> frames) const;
+    void sendLocal(const std::string_view frames) const { (void)dispatchMessage(*localHandler_, frames); }
+    void sendLocal(std::initializer_list<std::string_view> frames) const;
 
 
-        /**
+    /**
          * @brief Enable split mode
          * @param copyVfoBeforeEnable Whether to copy VFO A to B before enabling
          */
-        void enableSplit(bool copyVfoBeforeEnable = true) const;
+    void enableSplit(bool copyVfoBeforeEnable = true) const;
 
-        /**
+    /**
          * @brief Disable split mode
          */
-        void disableSplit() const;
+    void disableSplit() const;
 
-        /**
+    /**
          * @brief Toggle split mode
          * @param copyVfoBeforeEnable Whether to copy VFO A to B when enabling
          */
-        void toggleSplit(bool copyVfoBeforeEnable = true) const;
+    void toggleSplit(bool copyVfoBeforeEnable = true) const;
 
-        // === PANEL ADJUSTMENTS (PanelUiController, panel handler, under the dispatch lock) ===
+    // === PANEL ADJUSTMENTS (PanelUiController, panel handler, under the dispatch lock) ===
 
-        void setAfGain(const int gain) const { panelUi_.setAfGain(gain); }
-        void setRfGain(const int gain) const { panelUi_.setRfGain(gain); }
-        // FW: CW/FSK bandwidth table step, FM normal/narrow. delta > 0 is wider.
-        void setFilterWidth(const int delta) const { panelUi_.setFilterWidth(delta); }
-        // CW/CW-R only: IS to valueHz (0-9999) and the IF-shift popup.
-        void setIfShift(const int valueHz) { panelUi_.setIfShift(valueHz); }
-        void resetIfShift() const { panelUi_.resetIfShift(); }
-        // SH / SL index by delta.
-        void setHighCut(const int delta) const { panelUi_.setHighCut(delta); }
-        void setLowCut(const int delta) const { panelUi_.setLowCut(delta); }
+    void setAfGain(const int gain) const { panelUi_.setAfGain(gain); }
+    void setRfGain(const int gain) const { panelUi_.setRfGain(gain); }
+    // FW: CW/FSK bandwidth table step, FM normal/narrow. delta > 0 is wider.
+    void setFilterWidth(const int delta) const { panelUi_.setFilterWidth(delta); }
+    // CW/CW-R only: IS to valueHz (0-9999) and the IF-shift popup.
+    void setIfShift(const int valueHz) { panelUi_.setIfShift(valueHz); }
+    void resetIfShift() const { panelUi_.resetIfShift(); }
+    // SH / SL index by delta.
+    void setHighCut(const int delta) const { panelUi_.setHighCut(delta); }
+    void setLowCut(const int delta) const { panelUi_.setLowCut(delta); }
 
-        /**
+    /**
          * @brief Set data mode (dispatches DA through the local CAT handler; used by tests)
          */
-        void setDataMode(int8_t mode) const;
+    void setDataMode(int8_t mode) const;
 
-        // === LEGACY ACCESSORS ===
+    // === LEGACY ACCESSORS ===
 
-        /**
+    /**
          * @brief Get power state as on/off flag
          */
-        uint8_t getOnOffState() const { return state_.powerOn.load() ? 1 : 0; }
+    uint8_t getOnOffState() const { return state_.powerOn.load() ? 1 : 0; }
 
-        /**
+    /**
          * @brief Get power state enum
          */
-        PowerState getPowerState() const { return state_.powerOn.load() ? On : Off; }
+    PowerState getPowerState() const { return state_.powerOn.load() ? On : Off; }
 
-        /**
+    /**
          * @brief Get preamp state (used by tests)
          */
-        bool getPreamp() const { return state_.preAmplifier; }
+    bool getPreamp() const { return state_.preAmplifier; }
 
-        // === UI POPUPS (PanelUiController; UIState is guarded by the dispatch lock) ===
+    // === UI POPUPS (PanelUiController; UIState is guarded by the dispatch lock) ===
 
-        // Opens the value popup for control. timeoutUs 0: the default timeout.
-        void enterUIMode(const UIControl control, const int initialValue, const int minValue, const int maxValue,
-                         const int stepSize = 1, const uint64_t timeoutUs = 0)
-        {
-            panelUi_.enter(control, initialValue, minValue, maxValue, stepSize, timeoutUs);
-        }
-        // Closes the popup; applyValue sends the value of the confirm-applied controls.
-        void exitUIMode(const bool applyValue = true) { panelUi_.exit(applyValue); }
-        // Lock-free hint for routing input; the UI methods re-check under the lock.
-        bool isUIModeActive() const { return state_.uiState.isActive(); }
-        // One encoder move; returns the new clamped value (0 when no popup is open).
-        int adjustUIValue(const int delta) { return panelUi_.adjust(delta); }
-        // Dismisses an idle popup past its timeout. Polled by buttonTask.
-        void checkUITimeout() { panelUi_.checkTimeout(esp_timer_get_time()); }
+    // Opens the value popup for control. timeoutUs 0: the default timeout.
+    void enterUIMode(const UIControl control, const int initialValue, const int minValue, const int maxValue,
+                     const int stepSize = 1, const uint64_t timeoutUs = 0)
+    {
+        panelUi_.enter(control, initialValue, minValue, maxValue, stepSize, timeoutUs);
+    }
+    // Closes the popup; applyValue sends the value of the confirm-applied controls.
+    void exitUIMode(const bool applyValue = true) { panelUi_.exit(applyValue); }
+    // Lock-free hint for routing input; the UI methods re-check under the lock.
+    bool isUIModeActive() const { return state_.uiState.isActive(); }
+    // One encoder move; returns the new clamped value (0 when no popup is open).
+    int adjustUIValue(const int delta) { return panelUi_.adjust(delta); }
+    // Dismisses an idle popup past its timeout. Polled by buttonTask.
+    void checkUITimeout() { panelUi_.checkTimeout(esp_timer_get_time()); }
 
-    private:
-        // Core components
-        RadioState state_;
-        // Declared before commandDispatcher_: MXCommandHandler holds a reference to
-        // macroStorage_, so the dispatcher must be destroyed first.
-        ExtendedMenuState extendedMenuState_;
-        storage::MacroStorage macroStorage_;
-        ISerialChannel &usbSerial_;
-        // ISerialChannel adapter handed to the 4 CATHandlers below in place of the
-        // radio serial, so that command handlers calling sendMessage() on "the radio"
-        // (BaseCommandHandler::sendToRadio) go through the paced TX queue
-        // (sendRadioCommand) instead of writing the UART inline. See PacedRadioChannel.h.
-        PacedRadioChannel pacedRadioSerial_;
-        // The only writer of the radio UART: paced queue, drainer, FA/FB coalescing, RX
-        // barrier, power-off gate, wire attribution record. mutable: the send forwarders
-        // are const (they run on the const dispatch path).
-        mutable RadioTxScheduler radioTx_;
-        // Collaborators (declared after radioTx_ and state_, which they reference).
-        BandTunerPolicy bandTuner_;
-        // mutable: the const forwarders (syncTransverterMenuSettings,
-        // sendPowerOffToRadioAsync) reach it from const callers.
-        mutable PowerSession powerSession_;
-        TxSafetyMonitor txSafety_;
-        // mutable: routeMatchedAnswerWithSource() is const (BaseCommandHandler calls it
-        // through a const RadioManager&) but consumes a slot. The router is atomics only.
-        mutable QueryOriginRouter queryOrigins_;
-        // The one path to the display UART. mutable: the const send forwarders write.
-        mutable DisplaySink displaySink_;
-        // Owns UIState (see PanelUiController). mutable: the const adjustment forwarders.
-        mutable PanelUiController panelUi_;
-        ISerialChannel *usbCdc1Serial_ = nullptr; // Optional second CDC output (CDC1)
-        tcp_cat_bridge::TcpCatBridge *tcp0Bridge_ = nullptr; // Optional TCP port 0 bridge
-        tcp_cat_bridge::TcpCatBridge *tcp1Bridge_ = nullptr; // Optional TCP port 1 bridge
-        RadioMacroManager *macroManager_ = nullptr; // Optional macro manager for user macros
+private:
+    // Core components
+    RadioState state_;
+    // Declared before commandDispatcher_: MXCommandHandler holds a reference to
+    // macroStorage_, so the dispatcher must be destroyed first.
+    ExtendedMenuState extendedMenuState_;
+    storage::MacroStorage macroStorage_;
+    ISerialChannel &usbSerial_;
+    // ISerialChannel adapter handed to the 4 CATHandlers below in place of the
+    // radio serial, so that command handlers calling sendMessage() on "the radio"
+    // (BaseCommandHandler::sendToRadio) go through the paced TX queue
+    // (sendRadioCommand) instead of writing the UART inline. See PacedRadioChannel.h.
+    PacedRadioChannel pacedRadioSerial_;
+    // The only writer of the radio UART: paced queue, drainer, FA/FB coalescing, RX
+    // barrier, power-off gate, wire attribution record. mutable: the send forwarders
+    // are const (they run on the const dispatch path).
+    mutable RadioTxScheduler radioTx_;
+    // Collaborators (declared after radioTx_ and state_, which they reference).
+    BandTunerPolicy bandTuner_;
+    // mutable: the const forwarders (syncTransverterMenuSettings,
+    // sendPowerOffToRadioAsync) reach it from const callers.
+    mutable PowerSession powerSession_;
+    TxSafetyMonitor txSafety_;
+    // mutable: routeMatchedAnswerWithSource() is const (BaseCommandHandler calls it
+    // through a const RadioManager&) but consumes a slot. The router is atomics only.
+    mutable QueryOriginRouter queryOrigins_;
+    // The one path to the display UART. mutable: the const send forwarders write.
+    mutable DisplaySink displaySink_;
+    // Owns UIState (see PanelUiController). mutable: the const adjustment forwarders.
+    mutable PanelUiController panelUi_;
+    ISerialChannel *usbCdc1Serial_ = nullptr;            // Optional second CDC output (CDC1)
+    tcp_cat_bridge::TcpCatBridge *tcp0Bridge_ = nullptr; // Optional TCP port 0 bridge
+    tcp_cat_bridge::TcpCatBridge *tcp1Bridge_ = nullptr; // Optional TCP port 1 bridge
+    RadioMacroManager *macroManager_ = nullptr;          // Optional macro manager for user macros
 
-        // Command processing system (moved from Cat)
-        std::unique_ptr<CommandDispatcher> commandDispatcher_;
-        std::unique_ptr<CATHandler> localHandler_; // For USB commands
-        std::unique_ptr<CATHandler> remoteHandler_; // For radio responses
-        std::unique_ptr<CATHandler> panelHandler_; // For on-device panel/button commands (Panel source)
-        std::unique_ptr<CATHandler> macroHandler_; // For internal macro commands (Macro source)
-        mutable RtosRecursiveMutex dispatchMutex_; // Serializes CAT command dispatch (recursive allows nested macro execution)
+    // Command processing system (moved from Cat)
+    std::unique_ptr<CommandDispatcher> commandDispatcher_;
+    std::unique_ptr<CATHandler> localHandler_;  // For USB commands
+    std::unique_ptr<CATHandler> remoteHandler_; // For radio responses
+    std::unique_ptr<CATHandler> panelHandler_;  // For on-device panel/button commands (Panel source)
+    std::unique_ptr<CATHandler> macroHandler_;  // For internal macro commands (Macro source)
+    mutable RtosRecursiveMutex
+        dispatchMutex_; // Serializes CAT command dispatch (recursive allows nested macro execution)
 
-        // Test hooks below are protected (not private) so unit tests can reach them via
-        // TestRadioManager.
-    protected:
-        // RadioTxScheduler::sendBackground (see there). Never call under dispatchMutex_.
-        bool sendBackgroundRadioCommand(std::string_view command) const { return radioTx_.sendBackground(command); }
+    // Test hooks below are protected (not private) so unit tests can reach them via
+    // TestRadioManager.
+protected:
+    // RadioTxScheduler::sendBackground (see there). Never call under dispatchMutex_.
+    bool sendBackgroundRadioCommand(std::string_view command) const { return radioTx_.sendBackground(command); }
 
-        PowerSession &powerSession() { return powerSession_; }
-        BandTunerPolicy &bandTunerPolicy() { return bandTuner_; }
+    PowerSession &powerSession() { return powerSession_; }
+    BandTunerPolicy &bandTunerPolicy() { return bandTuner_; }
 
-    private:
-        // Statistics and monitoring. mutable: incremented from the const dispatch path
-        // (dispatchMessageEx), which runs on many tasks, so the counters are atomic.
-        mutable std::atomic<uint32_t> totalCommandsProcessed_{0};
-        mutable std::atomic<uint32_t> localCommandsProcessed_{0};
-        mutable std::atomic<uint32_t> remoteCommandsProcessed_{0};
+private:
+    // Statistics and monitoring. mutable: incremented from the const dispatch path
+    // (dispatchMessageEx), which runs on many tasks, so the counters are atomic.
+    mutable std::atomic<uint32_t> totalCommandsProcessed_{0};
+    mutable std::atomic<uint32_t> localCommandsProcessed_{0};
+    mutable std::atomic<uint32_t> remoteCommandsProcessed_{0};
 
-        // Power state change callback
-        void (*powerStateChangeCallback_)(bool powerOn, bool oldState) = nullptr;
+    // Power state change callback
+    void (*powerStateChangeCallback_)(bool powerOn, bool oldState) = nullptr;
 
-        // PacedRadioChannel::sendMessage() forwards into sendRadioCommand() so that
-        // command handlers writing through it are paced like every other radio TX.
-        friend class PacedRadioChannel;
+    // PacedRadioChannel::sendMessage() forwards into sendRadioCommand() so that
+    // command handlers writing through it are paced like every other radio TX.
+    friend class PacedRadioChannel;
 
-        // RadioTxScheduler::send (see there): true when handed off or suppressed by the
-        // power-off gate, false when rejected or dropped on a full queue.
-        bool sendRadioCommand(std::string_view command) const { return radioTx_.send(command); }
-        bool sendRadioCommand(const char *command) const;
+    // RadioTxScheduler::send (see there): true when handed off or suppressed by the
+    // power-off gate, false when rejected or dropped on a full queue.
+    bool sendRadioCommand(std::string_view command) const { return radioTx_.send(command); }
+    bool sendRadioCommand(const char *command) const;
 
-        // Frames dropped on a full radio-TX queue since boot (PacedRadioChannel diagnostics).
-        uint32_t radioTxDropCount() const { return radioTx_.dropCount(); }
+    // Frames dropped on a full radio-TX queue since boot (PacedRadioChannel diagnostics).
+    uint32_t radioTxDropCount() const { return radioTx_.dropCount(); }
 
-        // Command system initialization (moved from Cat)
-        void initializeCommandHandlers();
+    // Command system initialization (moved from Cat)
+    void initializeCommandHandlers();
 
-        // Utility methods
-        static uint64_t getCurrentTimestamp();
+    // Utility methods
+    static uint64_t getCurrentTimestamp();
 
-        static constexpr const char *TAG = "RadioManager";
+    static constexpr const char *TAG = "RadioManager";
 
-        // === Urgent sends, wire record, query→answer pairing ===
-    public:
-        // Urgent radio send for safety-critical commands (e.g. "RX;" forced by
-        // TransmitterCommandHandler::handleRX or the TX watchdog): front of the paced
-        // queue, direct write when it is full, and an RX cancels every TX queued before
-        // it. True only on real delivery (queued, or written and accepted). See
-        // RadioTxScheduler::sendUrgent.
-        bool sendUrgentRadioCommand(std::string_view command) const { return radioTx_.sendUrgent(command); }
+    // === Urgent sends, wire record, query→answer pairing ===
+public:
+    // Urgent radio send for safety-critical commands (e.g. "RX;" forced by
+    // TransmitterCommandHandler::handleRX or the TX watchdog): front of the paced
+    // queue, direct write when it is full, and an RX cancels every TX queued before
+    // it. True only on real delivery (queued, or written and accepted). See
+    // RadioTxScheduler::sendUrgent.
+    bool sendUrgentRadioCommand(std::string_view command) const { return radioTx_.sendUrgent(command); }
 
-        // Last frame written to the radio UART and when (wire time, not dispatch time).
-        // CommandDispatcher attributes the radio's ?; / E; / O; replies to it.
-        LastRadioWrite lastRadioWrite() const { return radioTx_.lastWrite(); }
+    // Last frame written to the radio UART and when (wire time, not dispatch time).
+    // CommandDispatcher attributes the radio's ?; / E; / O; replies to it.
+    LastRadioWrite lastRadioWrite() const { return radioTx_.lastWrite(); }
 
-        // Records the origin of a READ for its 2-char prefix (QueryOriginRouter::note).
-        // cacheServed: the client was answered from the cache, so the radio's answer
-        // is claimed but not sent to it again (suppresses AI forwarding duplicates).
-        void noteQueryOrigin(const std::string_view prefix, const CommandSource src, const uint64_t nowUs,
-                             const bool cacheServed = false)
-        {
-            queryOrigins_.note(prefix, src, nowUs, cacheServed);
-        }
+    // Records the origin of a READ for its 2-char prefix (QueryOriginRouter::note).
+    // cacheServed: the client was answered from the cache, so the radio's answer
+    // is claimed but not sent to it again (suppresses AI forwarding duplicates).
+    void noteQueryOrigin(const std::string_view prefix, const CommandSource src, const uint64_t nowUs,
+                         const bool cacheServed = false)
+    {
+        queryOrigins_.note(prefix, src, nowUs, cacheServed);
+    }
 
-        // Routes a radio Answer to the interface that sent the matching READ
-        // (QueryOriginRouter::consume: one answer per pending query). Returns that
-        // source, or std::nullopt when no fresh origin exists.
-        std::optional<CommandSource> routeMatchedAnswerWithSource(std::string_view prefix, std::string_view response,
-                                                                  uint64_t nowUs) const;
-    };
+    // Routes a radio Answer to the interface that sent the matching READ
+    // (QueryOriginRouter::consume: one answer per pending query). Returns that
+    // source, or std::nullopt when no fresh origin exists.
+    std::optional<CommandSource> routeMatchedAnswerWithSource(std::string_view prefix, std::string_view response,
+                                                              uint64_t nowUs) const;
+};
 
 } // namespace radio
