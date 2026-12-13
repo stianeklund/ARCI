@@ -1258,6 +1258,34 @@ namespace {
         tearDownTestRadioManager();
     }
 
+    // RL answers the NR1 level or the NR2 speed depending on the NR mode. After a mode
+    // change the cached RL belongs to the other mode, so the next RL; must reach the radio.
+    void test_RL_cache_invalidated_by_NR_mode_change() {
+        setUpTestRadioManager();
+        testRadioManager->clearCommandCache();
+        const auto sent = [](const MockSerialHandler &serial, const char *frame) {
+            return std::find(serial.sentMessages.begin(), serial.sentMessages.end(), frame) !=
+                   serial.sentMessages.end();
+        };
+
+        testRadioManager->getRemoteCATHandler().parseMessage("NR1;");
+        testRadioManager->getRemoteCATHandler().parseMessage("RL03;");
+
+        mockRadioSerial.clearSentMessages();
+        mockUsbSerial.clearSentMessages();
+        testRadioManager->getLocalCATHandler().parseMessage("RL;");
+        TEST_ASSERT_TRUE_MESSAGE(sent(mockUsbSerial, "RL03;"), "fresh RL is answered from the cache");
+        TEST_ASSERT_FALSE(sent(mockRadioSerial, "RL;"));
+
+        testRadioManager->getLocalCATHandler().parseMessage("NR2;");
+        mockRadioSerial.clearSentMessages();
+        mockUsbSerial.clearSentMessages();
+        testRadioManager->getLocalCATHandler().parseMessage("RL;");
+        TEST_ASSERT_TRUE_MESSAGE(sent(mockRadioSerial, "RL;"), "RL after an NR mode change must query the radio");
+        TEST_ASSERT_FALSE_MESSAGE(sent(mockUsbSerial, "RL05;"), "the unpopulated NR2 speed must not be served");
+        tearDownTestRadioManager();
+    }
+
     void test_RM_read_meter_commands() {
         setUpTestRadioManager();
 
@@ -3000,6 +3028,7 @@ namespace {
         RUN_TEST(test_RD_RIT_down_commands);
         RUN_TEST(test_RG_RF_gain_commands);
         RUN_TEST(test_RL_noise_reduction_level_commands);
+        RUN_TEST(test_RL_cache_invalidated_by_NR_mode_change);
         RUN_TEST(test_RM_read_meter_commands);
         RUN_TEST(test_RT_RIT_commands);
         RUN_TEST(test_RU_RIT_up_commands);
