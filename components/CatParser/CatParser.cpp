@@ -248,9 +248,11 @@ namespace radio {
             } else if (paramStr.length() >= 2) {
                 command.addParam(paramStr); // SET format
             }
-        } else if (commandPrefix == "IS") {
-            // IS: ISP1P2P2P2P2; P1 is a literal space, P2 the 4-digit shift.
-            // Store P2 alone so getIntParam() can parse it.
+        } else if (commandPrefix == "IS" || commandPrefix == "TC") {
+            // Spec "IS P2P2P2P2;" and "TC P1;": a literal space precedes the value.
+            // Store the value alone so getIntParam() can parse it. A frame without
+            // the space keeps its payload unchanged ("TC1;" stays "1") and is left
+            // to the handler.
             command.addParam(paramStr.front() == ' ' ? paramStr.substr(1) : paramStr);
         } else if (commandPrefix == "AS") {
             // AS: Auto Mode channel - SET(16 chars) or READ(3 chars) format

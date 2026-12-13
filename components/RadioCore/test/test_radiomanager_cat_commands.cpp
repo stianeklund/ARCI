@@ -2785,12 +2785,37 @@ namespace {
         testRadioManager->getLocalCATHandler().parseMessage("TCx;");
         testRadioManager->getLocalCATHandler().parseMessage("TC 2;");
         testRadioManager->getLocalCATHandler().parseMessage("TC9;");
+        testRadioManager->getLocalCATHandler().parseMessage("TC1;");  // spec needs "TC 1;"
         TEST_ASSERT_FALSE_MESSAGE(tcSentToRadio(), "Invalid TC set must not reach the radio");
 
         testRadioManager->getLocalCATHandler().parseMessage("TC 0;");
         TEST_ASSERT_TRUE_MESSAGE(std::find(mockRadioSerial.sentMessages.begin(), mockRadioSerial.sentMessages.end(),
                                            "TC 0;") != mockRadioSerial.sentMessages.end(),
                                  "Valid TC set must reach the radio");
+        tearDownTestRadioManager();
+    }
+
+    // The radio answers "TC 0;" / "TC 1;": the state must be forwarded as received, and an
+    // invalid answer must be dropped rather than rewritten to TC 1;.
+    void test_TC_answer_forwards_radio_state() {
+        setUpTestRadioManager();
+        auto &state = testRadioManager->getState();
+        state.usbCdc0AiMode.store(2);
+        const auto usbSent = [](const char *frame) {
+            return std::find(mockUsbSerial.sentMessages.begin(), mockUsbSerial.sentMessages.end(), frame) !=
+                   mockUsbSerial.sentMessages.end();
+        };
+
+        mockUsbSerial.clearSentMessages();
+        testRadioManager->getRemoteCATHandler().parseMessage("TC 0;");
+        TEST_ASSERT_TRUE_MESSAGE(usbSent("TC 0;"), "TC 0; answer must reach the client unchanged");
+        TEST_ASSERT_FALSE_MESSAGE(usbSent("TC 1;"), "TC 0; answer must not be rewritten to TC 1;");
+
+        mockUsbSerial.clearSentMessages();
+        testRadioManager->getRemoteCATHandler().parseMessage("TC 5;");
+        TEST_ASSERT_FALSE_MESSAGE(usbSent("TC 1;"), "an invalid TC answer must not be forwarded as TC 1;");
+
+        state.usbCdc0AiMode.store(0);
         tearDownTestRadioManager();
     }
 
@@ -3054,6 +3079,7 @@ namespace {
         RUN_TEST(test_boot_sync_gate_rerun_on_request_in_flight);
         RUN_TEST(test_macro_PS1_after_user_power_off_reaches_radio);
         RUN_TEST(test_TC_set_rejects_invalid_state);
+        RUN_TEST(test_TC_answer_forwards_radio_state);
         RUN_TEST(test_rit_xit_ui_adjust_dispatches_clamped_step_once);
         RUN_TEST(test_radio_tx_pacing_one_frame_per_tick);
         RUN_TEST(test_drop_log_throttle_folds_burst);
