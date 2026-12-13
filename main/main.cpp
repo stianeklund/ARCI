@@ -365,13 +365,13 @@ constexpr uint32_t INGRESS_DRAIN_BATCH = 32; // frames per pass before yielding 
             bool moreData = true;
             while (moreData)
             {
-                // Feeding the WDT here covers this task; the batch cap plus
-                // one-tick yield below is what keeps the idle task (also
-                // monitored by the TWDT) scheduled under sustained ingress.
-                esp_task_wdt_reset();
+                // The batch cap plus one-tick yield below is what keeps the idle
+                // task (also monitored by the TWDT) scheduled under sustained ingress.
                 uint32_t processed = 0;
                 while (processed < INGRESS_DRAIN_BATCH)
                 {
+                    // Feed per frame: one dispatch can wait up to 2 s on the dispatch lock.
+                    esp_task_wdt_reset();
                     const auto messageResult = usbSerial.getMessageView();
                     if (messageResult.first != ESP_OK || messageResult.second.empty())
                     {
@@ -432,13 +432,13 @@ constexpr uint32_t INGRESS_DRAIN_BATCH = 32; // frames per pass before yielding 
             bool moreData = true;
             while (moreData)
             {
-                // Feeding the WDT here covers this task; the batch cap plus
-                // one-tick yield below is what keeps the idle task (also
-                // monitored by the TWDT) scheduled under sustained ingress.
-                esp_task_wdt_reset();
+                // The batch cap plus one-tick yield below is what keeps the idle
+                // task (also monitored by the TWDT) scheduled under sustained ingress.
                 uint32_t processed = 0;
                 while (processed < INGRESS_DRAIN_BATCH)
                 {
+                    // Feed per frame: one dispatch can wait up to 2 s on the dispatch lock.
+                    esp_task_wdt_reset();
                     const auto messageResult = usb2Serial.getMessageView();
                     if (messageResult.first != ESP_OK || messageResult.second.empty())
                     {
@@ -497,13 +497,13 @@ constexpr uint32_t INGRESS_DRAIN_BATCH = 32; // frames per pass before yielding 
             bool moreData = true;
             while (moreData)
             {
-                // Feeding the WDT here covers this task; the batch cap plus
-                // one-tick yield below is what keeps the idle task (also
-                // monitored by the TWDT) scheduled under sustained ingress.
-                esp_task_wdt_reset();
+                // The batch cap plus one-tick yield below is what keeps the idle
+                // task (also monitored by the TWDT) scheduled under sustained ingress.
                 uint32_t processed = 0;
                 while (processed < INGRESS_DRAIN_BATCH)
                 {
+                    // Feed per frame: a dispatch plus its lock-timeout retry can take ~4 s.
+                    esp_task_wdt_reset();
                     if (!radioSerial.hasMessage())
                     {
                         moreData = false;
@@ -528,6 +528,7 @@ constexpr uint32_t INGRESS_DRAIN_BATCH = 32; // frames per pass before yielding 
                         radioManager.dispatchMessageEx(radioManager.getRemoteCATHandler(), messageResult.second);
                     if (outcome == radio::DispatchOutcome::LockTimeout)
                     {
+                        esp_task_wdt_reset();
                         vTaskDelay(pdMS_TO_TICKS(15));
                         outcome =
                             radioManager.dispatchMessageEx(radioManager.getRemoteCATHandler(), messageResult.second);
@@ -602,13 +603,13 @@ constexpr uint32_t INGRESS_DRAIN_BATCH = 32; // frames per pass before yielding 
             bool moreData = true;
             while (moreData)
             {
-                // Feeding the WDT here covers this task; the batch cap plus
-                // one-tick yield below is what keeps the idle task (also
-                // monitored by the TWDT) scheduled under sustained ingress.
-                esp_task_wdt_reset();
+                // The batch cap plus one-tick yield below is what keeps the idle
+                // task (also monitored by the TWDT) scheduled under sustained ingress.
                 uint32_t processed = 0;
                 while (processed < INGRESS_DRAIN_BATCH)
                 {
+                    // Feed per frame: a dispatch plus its lock-timeout retry can take ~4 s.
+                    esp_task_wdt_reset();
                     if (!displaySerial.hasMessage())
                     {
                         moreData = false;
@@ -659,6 +660,7 @@ constexpr uint32_t INGRESS_DRAIN_BATCH = 32; // frames per pass before yielding 
                         auto outcome = radioManager.dispatchMessageEx(*displayCatHandler, snd);
                         if (outcome == radio::DispatchOutcome::LockTimeout)
                         {
+                            esp_task_wdt_reset();
                             vTaskDelay(pdMS_TO_TICKS(15));
                             outcome = radioManager.dispatchMessageEx(*displayCatHandler, snd);
                             if (outcome == radio::DispatchOutcome::LockTimeout)
@@ -678,6 +680,78 @@ constexpr uint32_t INGRESS_DRAIN_BATCH = 32; // frames per pass before yielding 
     }
 }
 
+#if CONFIG_SOC_WIFI_SUPPORTED && defined(CONFIG_TCP_CAT_BRIDGE_ENABLE)
+// Runs on the bridge task. On dispatch lock timeout, reply "?;" to the TCP client
+// instead of dropping the frame silently.
+static void dispatchTcpFrame(radio::CATHandler &handler, const radio::CommandSource source,
+                             const std::string_view frame)
+{
+    if (frame.empty())
+    {
+        return;
+    }
+    if (radioManager.dispatchMessageEx(handler, frame) == radio::DispatchOutcome::LockTimeout)
+    {
+        radioManager.sendToSource(source, "?;");
+    }
+}
+
+// Builds the bridges and their CAT handlers and registers them with RadioManager.
+// They are started by startStoppedTcpBridges() once WiFi has an IP.
+static void createTcpBridges()
+{
+    tcpCatBridge0 = std::make_unique<tcp_cat_bridge::TcpCatBridge>(CONFIG_TCP_CAT_BRIDGE_PORT_0, 0);
+    tcp0CatHandler = std::make_unique<radio::CATHandler>(radioManager.getCommandDispatcher(), radioManager,
+                                                         pacedRadioSerial, usbSerial, radio::CommandSource::Tcp0);
+    tcpCatBridge0->setIncomingFrameCallback(
+        [](const std::string_view frame) { dispatchTcpFrame(*tcp0CatHandler, radio::CommandSource::Tcp0, frame); });
+    radioManager.setTcp0Bridge(tcpCatBridge0.get());
+
+#ifdef CONFIG_TCP_CAT_BRIDGE_ENABLE_DUAL
+    tcpCatBridge1 = std::make_unique<tcp_cat_bridge::TcpCatBridge>(CONFIG_TCP_CAT_BRIDGE_PORT_1, 1);
+    tcp1CatHandler = std::make_unique<radio::CATHandler>(radioManager.getCommandDispatcher(), radioManager,
+                                                         pacedRadioSerial, usbSerial, radio::CommandSource::Tcp1);
+    tcpCatBridge1->setIncomingFrameCallback(
+        [](const std::string_view frame) { dispatchTcpFrame(*tcp1CatHandler, radio::CommandSource::Tcp1, frame); });
+    radioManager.setTcp1Bridge(tcpCatBridge1.get());
+#endif
+}
+
+static void startTcpBridgeIfStopped(tcp_cat_bridge::TcpCatBridge *bridge)
+{
+    if (bridge == nullptr || bridge->isRunning())
+    {
+        return;
+    }
+    const esp_err_t err = bridge->start();
+    if (err == ESP_OK)
+    {
+        ESP_LOGI(TAG, "TCP-CAT bridge %u listening on %s:%u", static_cast<unsigned>(bridge->getBridgeId()),
+                 wifiManager.getIpAddress().c_str(), static_cast<unsigned>(bridge->getServerPort()));
+    }
+    else
+    {
+        ESP_LOGW(TAG, "TCP-CAT bridge %u failed to start: %s", static_cast<unsigned>(bridge->getBridgeId()),
+                 esp_err_to_name(err));
+    }
+}
+
+// Starts every bridge whose task is not running while WiFi has an IP. Called once
+// at boot and periodically from main_task, so a WiFi connection after the boot
+// wait still brings network CAT up, and a bridge task that exited is restarted.
+static void startStoppedTcpBridges()
+{
+    if (!wifiManager.isConnected())
+    {
+        return;
+    }
+    startTcpBridgeIfStopped(tcpCatBridge0.get());
+#ifdef CONFIG_TCP_CAT_BRIDGE_ENABLE_DUAL
+    startTcpBridgeIfStopped(tcpCatBridge1.get());
+#endif
+}
+#endif
+
 [[noreturn]] static void main_task(void *pvParameters)
 {
     ESP_LOGD(TAG, "Main task started");
@@ -688,6 +762,10 @@ constexpr uint32_t INGRESS_DRAIN_BATCH = 32; // frames per pass before yielding 
     uint64_t lastPs0Usb0Us = 0;
     uint64_t lastPs0Usb1Us = 0;
     uint64_t lastProfilerLogUs = 0; // Display latency profiler logging
+#if CONFIG_SOC_WIFI_SUPPORTED && defined(CONFIG_TCP_CAT_BRIDGE_ENABLE)
+    uint64_t lastBridgeCheckUs = 0;
+    constexpr uint64_t BRIDGE_CHECK_INTERVAL_US = 2'000'000; // start/restart latency after WiFi is up
+#endif
 
     // Register with task watchdog
     ESP_ERROR_CHECK(esp_task_wdt_add(NULL));
@@ -696,6 +774,15 @@ constexpr uint32_t INGRESS_DRAIN_BATCH = 32; // frames per pass before yielding 
     {
         // Reset watchdog at start of each iteration
         esp_task_wdt_reset();
+
+#if CONFIG_SOC_WIFI_SUPPORTED && defined(CONFIG_TCP_CAT_BRIDGE_ENABLE)
+        if (const uint64_t nowUs = esp_timer_get_time(); nowUs - lastBridgeCheckUs >= BRIDGE_CHECK_INTERVAL_US)
+        {
+            startStoppedTcpBridges();
+            lastBridgeCheckUs = nowUs;
+        }
+#endif
+
         auto &state = radioManager.getState();
         const uint8_t currentOnOffState = radioManager.getOnOffState();
         const bool keepAliveState = state.keepAlive.load();
@@ -887,7 +974,7 @@ constexpr uint32_t INGRESS_DRAIN_BATCH = 32; // frames per pass before yielding 
             {
                 char exCmd[12];
                 snprintf(exCmd, sizeof(exCmd), "EX%03u0000;", static_cast<unsigned>(exRefreshIndex));
-                radioSerial.sendMessage(exCmd);
+                radioManager.sendRawRadioCommand(exCmd);
                 exRefreshIndex = (exRefreshIndex + 1) % 100;
                 lastExRefreshUs = nowUs;
             }
@@ -930,6 +1017,41 @@ static void createPinnedTaskOrAbort(TaskFunction_t fn, const char *name, uint32_
     }
 }
 
+// Creates the ingress wakeup semaphores and registers the frame callbacks that give
+// them. Must run before UsbCdc::init() and setupUart() start the driver tasks that
+// invoke the callbacks: the UART callback is a plain std::function, so assigning it
+// while uart_event_task reads it on another core is a data race. A frame that
+// arrives before the consumer tasks exist leaves its semaphore given, so the
+// consumer drains it as soon as it starts.
+static void registerIngressWakeups()
+{
+    g_usbMessageReadySem = xSemaphoreCreateBinary();
+    g_usb2MessageReadySem = xSemaphoreCreateBinary(); // Second CDC instance
+    g_radioMessageReadySem = xSemaphoreCreateBinary();
+    g_displayMessageReadySem = xSemaphoreCreateBinary();
+    abortIfNull(g_usbMessageReadySem, "g_usbMessageReadySem");
+    abortIfNull(g_usb2MessageReadySem, "g_usb2MessageReadySem");
+    abortIfNull(g_radioMessageReadySem, "g_radioMessageReadySem");
+    abortIfNull(g_displayMessageReadySem, "g_displayMessageReadySem");
+
+    radioSerial.setOnFrameCallback([]() { xSemaphoreGive(g_radioMessageReadySem); });
+    displaySerial.setOnFrameCallback([]() { xSemaphoreGive(g_displayMessageReadySem); });
+#if ((defined(CONFIG_IDF_TARGET_ESP32S2) || defined(CONFIG_IDF_TARGET_ESP32S3)) && !defined(CONFIG_RUN_UNIT_TESTS))
+    UsbCdc::setRxCallback(
+        [](const uint8_t instance)
+        {
+            if (instance == 0)
+            {
+                xSemaphoreGive(g_usbMessageReadySem);
+            }
+            else if (instance == 1)
+            {
+                xSemaphoreGive(g_usb2MessageReadySem);
+            }
+        });
+#endif
+}
+
 void setup()
 {
     ESP_LOGD(TAG, "Starting setup");
@@ -962,118 +1084,36 @@ void setup()
     setLEDColor(255, 0, 0, 2); // Initial state: Red
 #endif
 
+    registerIngressWakeups();
 #if ((defined(CONFIG_IDF_TARGET_ESP32S2) || defined(CONFIG_IDF_TARGET_ESP32S3)) && !defined(CONFIG_RUN_UNIT_TESTS))
     initializeUsbCdc();
 #endif
     initializeSystemComponents();
 
 #if CONFIG_SOC_WIFI_SUPPORTED
-    // Initialize WiFi for antenna switch functionality
+    // WiFi failures are not fatal: the firmware runs without network CAT.
     ESP_LOGD(TAG, "Initializing WiFi");
-    if (wifiManager.initialize())
+    if (wifiManager.initialize() && wifiManager.connect())
     {
-        ESP_LOGD(TAG, "Starting WiFi connection");
-        wifiManager.connect();
-
-        // Wait for WiFi connection before starting TCP bridge
-        ESP_LOGD(TAG, "Waiting for WiFi connection...");
-        if (wifiManager.waitForConnection(CONFIG_WIFI_CONNECTION_TIMEOUT_MS)) {
-            ESP_LOGI(TAG, "WiFi connected! IP: %s", wifiManager.getIpAddress().c_str());
-
 #ifdef CONFIG_TCP_CAT_BRIDGE_ENABLE
-            // Initialize TCP-CAT bridge for TCP port 0
-            ESP_LOGD(TAG, "Initializing TCP-CAT bridge for port 0");
-            tcpCatBridge0 = std::make_unique<tcp_cat_bridge::TcpCatBridge>(
-                CONFIG_TCP_CAT_BRIDGE_PORT_0,  // port
-                0                              // bridgeId
-            );
-
-            // Create TCP0 CAT handler
-            tcp0CatHandler = std::make_unique<radio::CATHandler>(
-                radioManager.getCommandDispatcher(), radioManager, pacedRadioSerial, usbSerial, radio::CommandSource::Tcp0
-            );
-
-            // Wire TCP0 frame callback to dispatch to TCP0 CAT handler
-            if (tcpCatBridge0 && tcp0CatHandler)
-            {
-                tcpCatBridge0->setIncomingFrameCallback(
-                    [&](const std::string_view frame)
-                    {
-                        if (frame.empty() || !tcp0CatHandler)
-                        {
-                            return;
-                        }
-                        // On lock timeout, reply "?;" to the TCP client instead of dropping silently.
-                        if (radioManager.dispatchMessageEx(*tcp0CatHandler, frame) ==
-                            radio::DispatchOutcome::LockTimeout)
-                        {
-                            radioManager.sendToSource(radio::CommandSource::Tcp0, "?;");
-                        }
-                    });
-            }
-
-            // Register TCP0 bridge with RadioManager
-            radioManager.setTcp0Bridge(tcpCatBridge0.get());
-
-            esp_err_t bridge0_err = tcpCatBridge0->start();
-            if (bridge0_err == ESP_OK) {
-                ESP_LOGD(TAG, "Connect via: nc %s %d",
-                         wifiManager.getIpAddress().c_str(), CONFIG_TCP_CAT_BRIDGE_PORT_0);
-            } else {
-                ESP_LOGW(TAG, "Failed to start TCP-CAT bridge for port 0: %s", esp_err_to_name(bridge0_err));
-            }
-
-            #ifdef CONFIG_TCP_CAT_BRIDGE_ENABLE_DUAL
-            // Initialize TCP-CAT bridge for TCP port 1
-            ESP_LOGD(TAG, "Initializing TCP-CAT bridge for port 1");
-            tcpCatBridge1 = std::make_unique<tcp_cat_bridge::TcpCatBridge>(
-                CONFIG_TCP_CAT_BRIDGE_PORT_1,  // port
-                1                              // bridgeId
-            );
-
-            // Create TCP1 CAT handler
-            tcp1CatHandler = std::make_unique<radio::CATHandler>(
-                radioManager.getCommandDispatcher(), radioManager, pacedRadioSerial, usbSerial, radio::CommandSource::Tcp1
-            );
-
-            // Wire TCP1 frame callback to dispatch to TCP1 CAT handler
-            if (tcpCatBridge1 && tcp1CatHandler)
-            {
-                tcpCatBridge1->setIncomingFrameCallback(
-                    [&](const std::string_view frame)
-                    {
-                        if (frame.empty() || !tcp1CatHandler)
-                        {
-                            return;
-                        }
-                        // On lock timeout, reply "?;" to the TCP client instead of dropping silently.
-                        if (radioManager.dispatchMessageEx(*tcp1CatHandler, frame) ==
-                            radio::DispatchOutcome::LockTimeout)
-                        {
-                            radioManager.sendToSource(radio::CommandSource::Tcp1, "?;");
-                        }
-                    });
-            }
-
-            // Register TCP1 bridge with RadioManager
-            radioManager.setTcp1Bridge(tcpCatBridge1.get());
-
-            esp_err_t bridge1_err = tcpCatBridge1->start();
-            if (bridge1_err == ESP_OK) {
-                ESP_LOGD(TAG, "Connect via: nc %s %d",
-                         wifiManager.getIpAddress().c_str(), CONFIG_TCP_CAT_BRIDGE_PORT_1);
-            } else {
-                ESP_LOGW(TAG, "Failed to start TCP-CAT bridge for port 1: %s", esp_err_to_name(bridge1_err));
-            }
-            #endif
+        createTcpBridges();
 #endif
-        } else {
-            ESP_LOGW(TAG, "WiFi connection timeout - TCP bridge not started");
+        ESP_LOGD(TAG, "Waiting for WiFi connection...");
+        if (wifiManager.waitForConnection(CONFIG_WIFI_CONNECTION_TIMEOUT_MS))
+        {
+            ESP_LOGI(TAG, "WiFi connected! IP: %s", wifiManager.getIpAddress().c_str());
         }
+        else
+        {
+            ESP_LOGW(TAG, "WiFi not connected yet; TCP-CAT bridges start once it connects");
+        }
+#ifdef CONFIG_TCP_CAT_BRIDGE_ENABLE
+        startStoppedTcpBridges();
+#endif
     }
     else
     {
-        ESP_LOGW(TAG, "WiFi initialization failed - antenna switch will use radio fallback");
+        ESP_LOGW(TAG, "WiFi unavailable - no network CAT; antenna switch will use radio fallback");
     }
 #endif // CONFIG_SOC_WIFI_SUPPORTED
 
@@ -1103,33 +1143,6 @@ void setup()
     // Register CDC1 with RadioManager so answers can be targeted to CDC1
     radioManager.setUsbCdc1Serial(&usb2Serial);
 
-    // Create mutex and semaphores
-    g_usbMessageReadySem = xSemaphoreCreateBinary();
-    g_usb2MessageReadySem = xSemaphoreCreateBinary(); // Second CDC instance
-    g_radioMessageReadySem = xSemaphoreCreateBinary();
-    g_displayMessageReadySem = xSemaphoreCreateBinary();
-    abortIfNull(g_usbMessageReadySem, "g_usbMessageReadySem");
-    abortIfNull(g_usb2MessageReadySem, "g_usb2MessageReadySem");
-    abortIfNull(g_radioMessageReadySem, "g_radioMessageReadySem");
-    abortIfNull(g_displayMessageReadySem, "g_displayMessageReadySem");
-
-    // Register callbacks to signal the correct semaphores
-    radioSerial.setOnFrameCallback([]() { xSemaphoreGive(g_radioMessageReadySem); });
-    displaySerial.setOnFrameCallback([]() { xSemaphoreGive(g_displayMessageReadySem); });
-#if ((defined(CONFIG_IDF_TARGET_ESP32S2) || defined(CONFIG_IDF_TARGET_ESP32S3)) && !defined(CONFIG_RUN_UNIT_TESTS))
-    UsbCdc::setRxCallback(
-        [](const uint8_t instance)
-        {
-            if (instance == 0)
-            {
-                xSemaphoreGive(g_usbMessageReadySem);
-            }
-            else if (instance == 1)
-            {
-                xSemaphoreGive(g_usb2MessageReadySem);
-            }
-        });
-#endif
     // Start RadioManager tasks (must be after peripheral setup, before using radio)
     ESP_LOGD(TAG, "Starting RadioManager tasks");
     ESP_ERROR_CHECK(radioManager.startTasks());
@@ -1146,12 +1159,6 @@ void setup()
 
     // Load EX menu cache from NVS - populates ExtendedMenuState before any client connects
     nvsManager.loadExtendedMenu();
-
-#if ((defined(CONFIG_IDF_TARGET_ESP32S2) || defined(CONFIG_IDF_TARGET_ESP32S3)) && !defined(CONFIG_RUN_UNIT_TESTS))
-    ESP_LOGD(TAG, "Waiting for CDC connection...");
-    vTaskDelay(pdMS_TO_TICKS(3000));
-    usbSerial.sendMessage("USB CDC Interface Ready");
-#endif
 
     ESP_LOGI(TAG, "Setup complete; creating runtime tasks");
 }
@@ -1202,7 +1209,7 @@ void app_main()
     // Query radio power state on startup to establish authoritative state
     // This ensures we respond correctly to RRC-1258 keepalive queries
     ESP_LOGV(TAG, "Querying radio power state on startup");
-    radioSerial.sendMessage("PS;");
+    radioManager.sendRawRadioCommand("PS;");
 
     ESP_LOGD(TAG, "All runtime tasks created; app_main complete");
 #endif

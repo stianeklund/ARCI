@@ -29,6 +29,7 @@ TcpCatBridge::TcpCatBridge(uint16_t port, uint8_t bridgeId)
 }
 
 TcpCatBridge::~TcpCatBridge() {
+    // stop() returns only once the task has made its last access to *this.
     stop();
 }
 
@@ -38,7 +39,7 @@ void TcpCatBridge::setIncomingFrameCallback(std::function<void(std::string_view)
 }
 
 esp_err_t TcpCatBridge::start() {
-    if (running_.load()) {
+    if (!taskExited_.load()) {
         ESP_LOGW(TAG, "Bridge %d already running", bridgeId_);
         return ESP_ERR_INVALID_STATE;
     }
@@ -49,7 +50,7 @@ esp_err_t TcpCatBridge::start() {
         return err;
     }
 
-    running_.store(true);
+    stopRequested_.store(false);
     taskExited_.store(false);
 
     const uint32_t stackDepth = std::max<int>(CONFIG_TCP_CAT_BRIDGE_TASK_STACK_SIZE, MIN_STACK_DEPTH);
@@ -68,8 +69,9 @@ esp_err_t TcpCatBridge::start() {
 
     if (result != pdPASS) {
         ESP_LOGE(TAG, "Failed to create bridge task for bridge %d", bridgeId_);
+        taskHandle_ = nullptr;
         cleanup();
-        running_.store(false);
+        taskExited_.store(true);
         return ESP_FAIL;
     }
 
@@ -78,39 +80,39 @@ esp_err_t TcpCatBridge::start() {
 }
 
 void TcpCatBridge::stop() {
-    if (!running_.load()) {
+    if (taskHandle_ == nullptr) {
+        return;
+    }
+
+    if (xTaskGetCurrentTaskHandle() == taskHandle_) {
+        // A task cannot join itself. The loop still exits after this iteration,
+        // but the caller must not free this object.
+        ESP_LOGE(TAG, "Bridge %d stop() called from its own task; cannot join", bridgeId_);
+        stopRequested_.store(true);
         return;
     }
 
     ESP_LOGI(TAG, "Stopping TCP-CAT bridge for bridge %d", bridgeId_);
 
-    // Signal shutdown. The task owns cleanup(); stop() only joins.
-    running_.store(false);
+    // The task sees the request within one select() timeout and runs cleanup()
+    // itself; stop() never touches the sockets, so there is no race on them.
+    stopRequested_.store(true);
 
-    // Nudge the listening socket so a task parked in select() wakes promptly
-    // instead of waiting out the full select timeout. The task's cleanup()
-    // still owns the close(), so we only shutdown() here (never close()).
-    if (serverSocket_ >= 0) {
-        shutdown(serverSocket_, SHUT_RDWR);
-    }
-
-    // Join: wait for the task to confirm it exited its loop and ran cleanup().
-    // Never force-delete — the task may hold clientsMutex_, and vTaskDelete
-    // would strand it (deadlocking the next lock acquisition).
-    if (taskHandle_ != nullptr) {
-        constexpr int JOIN_TIMEOUT_MS = 2000;
-        constexpr int POLL_MS = 10;
-        int waited = 0;
-        while (!taskExited_.load() && waited < JOIN_TIMEOUT_MS) {
-            vTaskDelay(pdMS_TO_TICKS(POLL_MS));
-            waited += POLL_MS;
+    // Join with no deadline. Returning while the task runs would let the
+    // destructor free *this under it. Never force-delete either: the task may
+    // hold clientsMutex_, and vTaskDelete would strand the lock.
+    constexpr int POLL_MS = 10;
+    constexpr int WARN_INTERVAL_MS = 2000;
+    int waitedMs = 0;
+    while (!taskExited_.load()) {
+        vTaskDelay(pdMS_TO_TICKS(POLL_MS));
+        waitedMs += POLL_MS;
+        if (waitedMs % WARN_INTERVAL_MS == 0) {
+            ESP_LOGE(TAG, "Bridge %d task still running %d ms after stop request; waiting",
+                     bridgeId_, waitedMs);
         }
-        if (!taskExited_.load()) {
-            ESP_LOGE(TAG, "Bridge %d task did not exit within %d ms; leaving it (may hold a lock)",
-                     bridgeId_, JOIN_TIMEOUT_MS);
-        }
-        taskHandle_ = nullptr;
     }
+    taskHandle_ = nullptr;
 
     ESP_LOGI(TAG, "TCP-CAT bridge for bridge %d stopped", bridgeId_);
 }
@@ -182,6 +184,9 @@ int TcpCatBridge::acceptClient() {
 
     RtosLockGuard<RtosMutex> lock(clientsMutex_);
 
+    // Free slots another task marked close-pending during the last select().
+    reapClientsLocked();
+
     // Rate limit accepted connections. Only advance the clock on an actual
     // accept, so a tight reconnect loop is throttled (each early attempt is
     // dropped, the real client is not churned). Applies with auth on or off.
@@ -202,7 +207,7 @@ int TcpCatBridge::acceptClient() {
         for (int i = 0; i < MAX_CLIENTS; ++i) {
             if (clients_[i].connected) {
                 ESP_LOGI(TAG, "Closing existing client %d to accept new connection on bridge %d", i, bridgeId_);
-                closeClientLocked(i);
+                releaseClientLocked(i);
                 break;  // Only one client can be connected at a time
             }
         }
@@ -214,7 +219,9 @@ int TcpCatBridge::acceptClient() {
         if (!clients_[i].connected) {
             clients_[i].socket = clientSock;
             clients_[i].connected = true;
+            clients_[i].closePending = false;
             clients_[i].authenticated = !AUTH_ENABLED;  // trusted immediately when auth is off
+            clients_[i].acceptTick = now;
             clients_[i].bytesRx = 0;
             clients_[i].bytesTx = 0;
             clients_[i].pendingLen = 0;
@@ -224,6 +231,18 @@ int TcpCatBridge::acceptClient() {
             int nodelay = 1;
             if (setsockopt(clientSock, IPPROTO_TCP, TCP_NODELAY, &nodelay, sizeof(nodelay)) < 0) {
                 ESP_LOGW(TAG, "Failed to set TCP_NODELAY on client %d: errno %d", i, errno);
+            }
+
+            // Keepalive frees the slot of a peer that disappeared without a FIN.
+            const int keepAlive = 1;
+            const int keepIdle = KEEPALIVE_IDLE_S;
+            const int keepInterval = KEEPALIVE_INTERVAL_S;
+            const int keepCount = KEEPALIVE_COUNT;
+            if (setsockopt(clientSock, SOL_SOCKET, SO_KEEPALIVE, &keepAlive, sizeof(keepAlive)) < 0 ||
+                setsockopt(clientSock, IPPROTO_TCP, TCP_KEEPIDLE, &keepIdle, sizeof(keepIdle)) < 0 ||
+                setsockopt(clientSock, IPPROTO_TCP, TCP_KEEPINTVL, &keepInterval, sizeof(keepInterval)) < 0 ||
+                setsockopt(clientSock, IPPROTO_TCP, TCP_KEEPCNT, &keepCount, sizeof(keepCount)) < 0) {
+                ESP_LOGW(TAG, "Failed to enable TCP keepalive on client %d: errno %d", i, errno);
             }
 
             // Set client socket non-blocking
@@ -246,49 +265,47 @@ int TcpCatBridge::acceptClient() {
 }
 
 void TcpCatBridge::handleClientData(int clientIdx, int expectedSock) {
-    int sock;
+    if (clientIdx < 0 || clientIdx >= MAX_CLIENTS) {
+        return;
+    }
+
+    uint8_t rxBuf[BUFFER_SIZE];
+    ssize_t received = 0;
     {
         RtosLockGuard<RtosMutex> lock(clientsMutex_);
-        if (clientIdx < 0 || clientIdx >= MAX_CLIENTS || !clients_[clientIdx].connected) {
+        ClientState& client = clients_[clientIdx];
+        // Revalidate under the lock: acceptClient() may have evicted and reused this
+        // slot since the select() snapshot (the readiness belonged to the previous
+        // occupant), or another task may have marked it close-pending (reaped on the
+        // next loop pass). Only this task closes client fds, and recv() runs under the
+        // lock, so the fd cannot be closed or reused between this check and recv().
+        if (!client.connected || client.closePending || client.socket != expectedSock) {
             return;
         }
-        // Revalidate: acceptClient() may have evicted and reused this slot between
-        // the select() snapshot and now. Skip if the fd no longer matches — the
-        // readiness we observed belonged to the previous occupant of this slot.
-        sock = clients_[clientIdx].socket;
-        if (sock != expectedSock) {
+
+        received = recv(client.socket, rxBuf, BUFFER_SIZE, 0);
+        if (received == 0) {
+            ESP_LOGI(TAG, "Client %d disconnected from bridge %d (RX=%llu, TX=%llu)",
+                     clientIdx, bridgeId_, client.bytesRx, client.bytesTx);
+            releaseClientLocked(clientIdx);
             return;
         }
-    }
-
-    // recv() outside lock — safe because only bridgeTask reads from client sockets
-    uint8_t rxBuf[BUFFER_SIZE];
-    ssize_t received = recv(sock, rxBuf, BUFFER_SIZE, 0);
-
-    if (received > 0) {
-        {
-            RtosLockGuard<RtosMutex> lock(clientsMutex_);
-            clients_[clientIdx].bytesRx += static_cast<uint64_t>(received);
+        if (received < 0) {
+            const int recvErrno = errno;
+            if (recvErrno != EAGAIN && recvErrno != EWOULDBLOCK) {
+                ESP_LOGW(TAG, "Client %d recv error: errno %d", clientIdx, recvErrno);
+                releaseClientLocked(clientIdx);
+            }
+            return;
         }
-        bytesReceived_.fetch_add(static_cast<uint64_t>(received));
-
-        ESP_LOGV(TAG, "Bridge %d received %d bytes from client %d", bridgeId_, (int)received, clientIdx);
-
-        // Process input and invoke frame callback for complete CAT commands
-        processClientInput(clientIdx, rxBuf, static_cast<size_t>(received));
-    } else if (received == 0) {
-        // Client disconnected gracefully
-        RtosLockGuard<RtosMutex> lock(clientsMutex_);
-        ESP_LOGI(TAG, "Client %d disconnected from bridge %d (RX=%llu, TX=%llu)",
-                 clientIdx, bridgeId_, clients_[clientIdx].bytesRx, clients_[clientIdx].bytesTx);
-        closeClientLocked(clientIdx);
-    } else {
-        // Error
-        if (errno != EAGAIN && errno != EWOULDBLOCK) {
-            ESP_LOGW(TAG, "Client %d recv error: errno %d", clientIdx, errno);
-            closeClient(clientIdx);
-        }
+        client.bytesRx += static_cast<uint64_t>(received);
     }
+    bytesReceived_.fetch_add(static_cast<uint64_t>(received));
+
+    ESP_LOGV(TAG, "Bridge %d received %d bytes from client %d", bridgeId_, (int)received, clientIdx);
+
+    // Process input and invoke frame callback for complete CAT commands
+    processClientInput(clientIdx, rxBuf, static_cast<size_t>(received));
 }
 
 void TcpCatBridge::processClientInput(int clientIdx, const uint8_t* data, size_t length) {
@@ -317,7 +334,7 @@ void TcpCatBridge::processClientInput(int clientIdx, const uint8_t* data, size_t
         {
             RtosLockGuard<RtosMutex> lock(clientsMutex_);
             ClientState& client = clients_[clientIdx];
-            if (!client.connected) {
+            if (!client.connected || client.closePending) {
                 return;
             }
             frameAuthed = client.authenticated;
@@ -403,24 +420,27 @@ void TcpCatBridge::handleAuthFrame(int clientIdx, std::string_view frame) {
                      frame.size() == static_cast<size_t>(n) &&
                      memcmp(frame.data(), expected, static_cast<size_t>(n)) == 0);
 
-    if (!ok) {
-        ESP_LOGW(TAG, "Bridge %d client %d failed auth, closing", bridgeId_, clientIdx);
-        closeClient(clientIdx);
+    if (clientIdx < 0 || clientIdx >= MAX_CLIENTS) {
         return;
     }
 
     {
         RtosLockGuard<RtosMutex> lock(clientsMutex_);
-        if (clientIdx < 0 || clientIdx >= MAX_CLIENTS || !clients_[clientIdx].connected) {
+        if (!clients_[clientIdx].connected || clients_[clientIdx].closePending) {
+            return;
+        }
+        if (!ok) {
+            ESP_LOGW(TAG, "Bridge %d client %d failed auth, closing", bridgeId_, clientIdx);
+            releaseClientLocked(clientIdx);
             return;
         }
         clients_[clientIdx].authenticated = true;
         // Now enforce single-client: evict any other (previously authenticated) client.
         for (int j = 0; j < MAX_CLIENTS; ++j) {
-            if (j != clientIdx && clients_[j].connected) {
+            if (j != clientIdx && clients_[j].connected && !clients_[j].closePending) {
                 ESP_LOGI(TAG, "Bridge %d evicting client %d in favour of newly authenticated client %d",
                          bridgeId_, j, clientIdx);
-                closeClientLocked(j);
+                releaseClientLocked(j);
             }
         }
     }
@@ -440,7 +460,7 @@ void TcpCatBridge::sendToActiveClient(std::string_view message) {
     // at most one client is authenticated; an unauthenticated newcomer (auth mode)
     // never receives radio responses.
     for (int i = 0; i < MAX_CLIENTS; ++i) {
-        if (!clients_[i].connected || !clients_[i].authenticated) {
+        if (!clients_[i].connected || clients_[i].closePending || !clients_[i].authenticated) {
             continue;
         }
 
@@ -450,8 +470,8 @@ void TcpCatBridge::sendToActiveClient(std::string_view message) {
         // 1. Drain any previously queued remainder first to preserve ordering.
         if (clients_[i].txPending > 0) {
             flushPendingTxLocked(i);
-            if (!clients_[i].connected) {
-                return;  // closed on hard error
+            if (clients_[i].closePending) {
+                return;  // close requested on hard error
             }
             if (clients_[i].txPending > 0) {
                 // Still backed up: queue the new frame behind the pending bytes
@@ -473,9 +493,9 @@ void TcpCatBridge::sendToActiveClient(std::string_view message) {
                 remaining -= static_cast<size_t>(sent);
             } else if (sent < 0 && errno != EAGAIN && errno != EWOULDBLOCK) {
                 ESP_LOGW(TAG, "Client %d send error: errno %d", i, errno);
-                // clientsMutex_ is already held; use the locked variant to avoid
-                // re-taking the non-recursive mutex (deadlock).
-                closeClientLocked(i);
+                // Usually the routing task: never close() here, the bridge task
+                // may be in select() on this fd.
+                requestCloseLocked(i);
                 return;
             } else {
                 // Would block: queue the unsent remainder so the client never sees
@@ -503,7 +523,7 @@ bool TcpCatBridge::appendPendingTxLocked(int clientIdx, const char* data, size_t
         // semantics (better a clean disconnect than a permanently desynced stream).
         ESP_LOGW(TAG, "Client %d pending-TX overflow (%zu + %zu > %zu), closing",
                  clientIdx, client.txPending, length, PENDING_TX_SIZE);
-        closeClientLocked(clientIdx);
+        requestCloseLocked(clientIdx);
         return false;
     }
     memcpy(client.txBuffer.data() + client.txPending, data, length);
@@ -525,7 +545,7 @@ void TcpCatBridge::flushPendingTxLocked(int clientIdx) {
             client.txPending = rem;
         } else if (sent < 0 && errno != EAGAIN && errno != EWOULDBLOCK) {
             ESP_LOGW(TAG, "Client %d pending-TX flush error: errno %d", clientIdx, errno);
-            closeClientLocked(clientIdx);
+            requestCloseLocked(clientIdx);
             return;
         } else {
             // Still would block: keep the remainder queued for the next attempt.
@@ -536,7 +556,8 @@ void TcpCatBridge::flushPendingTxLocked(int clientIdx) {
 
 void TcpCatBridge::handleClientWritable(int clientIdx, int expectedSock) {
     RtosLockGuard<RtosMutex> lock(clientsMutex_);
-    if (clientIdx < 0 || clientIdx >= MAX_CLIENTS || !clients_[clientIdx].connected) {
+    if (clientIdx < 0 || clientIdx >= MAX_CLIENTS || !clients_[clientIdx].connected ||
+        clients_[clientIdx].closePending) {
         return;
     }
     // Revalidate the fd (slot may have been evicted/reused since the snapshot).
@@ -548,7 +569,27 @@ void TcpCatBridge::handleClientWritable(int clientIdx, int expectedSock) {
     }
 }
 
-void TcpCatBridge::closeClientLocked(int clientIdx) {
+void TcpCatBridge::requestCloseLocked(int clientIdx) {
+    if (clientIdx < 0 || clientIdx >= MAX_CLIENTS) {
+        return;
+    }
+
+    ClientState& client = clients_[clientIdx];
+    if (!client.connected || client.closePending) {
+        return;
+    }
+
+    client.closePending = true;
+    client.authenticated = false;  // stop routing radio output to it
+    client.pendingLen = 0;
+    client.txPending = 0;
+    // lwIP treats SHUT_RDWR as a close of the TCP connection but keeps the fd
+    // allocated, and signals the socket's select() waiters, so the bridge task
+    // wakes, sees closePending and does the close() itself.
+    shutdown(client.socket, SHUT_RDWR);
+}
+
+void TcpCatBridge::releaseClientLocked(int clientIdx) {
     if (clientIdx < 0 || clientIdx >= MAX_CLIENTS) {
         return;
     }
@@ -564,35 +605,46 @@ void TcpCatBridge::closeClientLocked(int clientIdx) {
     }
 
     client.connected = false;
+    client.closePending = false;
     client.authenticated = false;
     client.pendingLen = 0;
     client.txPending = 0;
     clientCount_.fetch_sub(1);
 }
 
-void TcpCatBridge::closeClient(int clientIdx) {
-    RtosLockGuard<RtosMutex> lock(clientsMutex_);
-    closeClientLocked(clientIdx);
+void TcpCatBridge::reapClientsLocked() {
+    const TickType_t now = xTaskGetTickCount();
+    const TickType_t authDeadline = pdMS_TO_TICKS(AUTH_DEADLINE_MS);
+    for (int i = 0; i < MAX_CLIENTS; ++i) {
+        ClientState& client = clients_[i];
+        if (!client.connected) {
+            continue;
+        }
+        if (client.closePending) {
+            ESP_LOGI(TAG, "Bridge %d closing client %d (RX=%llu, TX=%llu)",
+                     bridgeId_, i, client.bytesRx, client.bytesTx);
+            releaseClientLocked(i);
+        } else if (AUTH_ENABLED && !client.authenticated && (now - client.acceptTick) >= authDeadline) {
+            ESP_LOGW(TAG, "Bridge %d client %d did not authenticate within %d ms, closing",
+                     bridgeId_, i, AUTH_DEADLINE_MS);
+            releaseClientLocked(i);
+        }
+    }
 }
 
-void TcpCatBridge::closeAllClients() {
+void TcpCatBridge::releaseAllClients() {
     RtosLockGuard<RtosMutex> lock(clientsMutex_);
     for (int i = 0; i < MAX_CLIENTS; ++i) {
-        closeClientLocked(i);
+        releaseClientLocked(i);
     }
 }
 
 void TcpCatBridge::cleanup() {
-    closeAllClients();
+    releaseAllClients();
 
     if (serverSocket_ >= 0) {
         close(serverSocket_);
         serverSocket_ = -1;
-    }
-
-    {
-        RtosLockGuard<RtosMutex> lock(callbackMutex_);
-        incomingFrameCallback_ = nullptr;
     }
 }
 
@@ -604,8 +656,10 @@ void TcpCatBridge::bridgeTask(void* arg) {
     fd_set readfds;
     fd_set writefds;
     struct timeval timeout{};
+    TickType_t lastSelectErrorLogTick = 0;
+    bool selectErrorLogged = false;
 
-    while (bridge->running_.load()) {
+    while (!bridge->stopRequested_.load()) {
         FD_ZERO(&readfds);
         FD_ZERO(&writefds);
 
@@ -615,9 +669,12 @@ void TcpCatBridge::bridgeTask(void* arg) {
 
         // Snapshot (fd, has-pending) per slot under lock for select() setup.
         // The fd is carried into the handlers so they can revalidate the slot.
+        // Close-pending and auth-expired slots are released first, so their fds
+        // are closed here, never while select() is waiting on them.
         int clientSockets[MAX_CLIENTS];
         {
             RtosLockGuard<RtosMutex> lock(bridge->clientsMutex_);
+            bridge->reapClientsLocked();
             for (int i = 0; i < MAX_CLIENTS; ++i) {
                 if (bridge->clients_[i].connected) {
                     const int sock = bridge->clients_[i].socket;
@@ -644,9 +701,20 @@ void TcpCatBridge::bridgeTask(void* arg) {
         int activity = select(maxfd + 1, &readfds, &writefds, nullptr, &timeout);
 
         if (activity < 0) {
-            if (errno != EINTR) {
-                ESP_LOGE(TAG, "Select error: errno %d", errno);
-                break;
+            // Never fatal: rebuild the fd set from the slots on the next pass. Only
+            // a stop request ends this loop. The short delay keeps a persistent
+            // error from spinning the CPU.
+            const int selectErrno = errno;
+            if (selectErrno != EINTR) {
+                const TickType_t now = xTaskGetTickCount();
+                if (!selectErrorLogged ||
+                    (now - lastSelectErrorLogTick) >= pdMS_TO_TICKS(SELECT_ERROR_LOG_INTERVAL_MS)) {
+                    ESP_LOGW(TAG, "Bridge %d select error: errno %d; rebuilding fd set",
+                             bridge->bridgeId_, selectErrno);
+                    lastSelectErrorLogTick = now;
+                    selectErrorLogged = true;
+                }
+                vTaskDelay(pdMS_TO_TICKS(SELECT_TIMEOUT_MS));
             }
             continue;
         }
@@ -676,8 +744,8 @@ void TcpCatBridge::bridgeTask(void* arg) {
 
     // The task is the sole owner of cleanup(). stop() only joins on taskExited_,
     // and never touches taskHandle_ until this flag is observed set — so we must
-    // not write taskHandle_ here (that would race the join).
-    bridge->running_.store(false);
+    // not write taskHandle_ here (that would race the join). taskExited_ is the
+    // last access to *bridge: after it, stop() may return and the owner free it.
     bridge->cleanup();
     ESP_LOGI(TAG, "Bridge task exiting for bridge %d", bridge->bridgeId_);
     bridge->taskExited_.store(true);
