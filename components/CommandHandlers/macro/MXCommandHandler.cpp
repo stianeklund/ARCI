@@ -3,10 +3,24 @@
 #include "RadioMacroManager.h"
 #include "MacroStorage.h"
 #include "esp_log.h"
+#include <cstdio>
 #include <cstring>
 #include <cctype>
 
 namespace radio {
+
+namespace {
+// The MX protocol carries macro IDs as exactly two digits. MacroStorage rejects IDs above
+// kMacroCountMax on every write and sanitizes them on load, so a stored ID always fits.
+static_assert(storage::kMacroCountMax <= 99, "MX macro IDs must fit in two digits");
+
+void appendMacroId(std::string &out, const uint8_t macro_id)
+{
+    char digits[4]; // a uint8_t needs at most three digits plus the terminator
+    std::snprintf(digits, sizeof(digits), "%02u", static_cast<unsigned>(macro_id));
+    out += digits;
+}
+} // namespace
 
 bool MXCommandHandler::handleCommand(const RadioCommand &command, ISerialChannel &radioSerial,
                                      ISerialChannel &usbSerial, RadioManager &radioManager)
@@ -230,9 +244,7 @@ bool MXCommandHandler::handleMXA(const RadioCommand &command, ISerialChannel &us
     if (macroStorage_.getSlotAssignments(assignments) == ESP_OK) {
         for (size_t i = 0; i < storage::kMacroSlotCount; i++) {
             if (i > 0) response += ",";
-            char slot_str[3];
-            std::snprintf(slot_str, sizeof(slot_str), "%02d", assignments[i]);
-            response += slot_str;
+            appendMacroId(response, assignments[i]);
         }
     }
     response += ";";
@@ -340,20 +352,17 @@ bool MXCommandHandler::handleMXD(const RadioCommand &command, ISerialChannel &us
 
 std::string MXCommandHandler::buildMXRResponse(uint8_t macro_id) const
 {
-    storage::MacroDefinition macro{};
+    std::string response = "MXR";
+    appendMacroId(response, macro_id);
 
+    storage::MacroDefinition macro{};
     if (macroStorage_.getMacro(macro_id, macro) != ESP_OK) {
-        // Macro not found - return empty response
-        char response[16];
-        std::snprintf(response, sizeof(response), "MXR%02d,,;", macro_id);
-        return std::string(response);
+        // Macro not found: empty name and commands
+        response += ",,;";
+        return response;
     }
 
     // Build response: MXR<ID>,<name>,<commands>;
-    std::string response = "MXR";
-    char id_str[3];
-    std::snprintf(id_str, sizeof(id_str), "%02d", macro_id);
-    response += id_str;
     response += ",";
     response += macro.name;
     response += ",";

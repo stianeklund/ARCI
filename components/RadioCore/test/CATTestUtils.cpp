@@ -78,6 +78,7 @@ std::string buildIFResponse(const uint64_t vfoAFrequency, const int32_t ritXitOf
 
     char memBuf[4];
     if (memoryChannel < 0) memoryChannel = 22;
+    memoryChannel = std::min(memoryChannel, 999); // IF P6+P7: three-digit memory channel
     std::snprintf(memBuf, sizeof(memBuf), "%03d", memoryChannel);
     ifResponse += memBuf;
 
