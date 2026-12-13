@@ -1,12 +1,11 @@
 #include "include/MatrixButton.h"
 
 #include "esp_log.h"
-#include "soc/gpio_num.h"
 
 static const char* TAG = "MatrixButton";
 
-MatrixButton::MatrixButton(const TCA8418Handler::MatrixKey key, const uint32_t debounceTime, const uint32_t longPressTime)
-    : m_button(GPIO_NUM_NC, debounceTime, longPressTime)  // Use dummy GPIO pin
+MatrixButton::MatrixButton(const TCA8418Handler::MatrixKey key, const uint32_t longPressTime)
+    : m_button(longPressTime)
     , m_key(key)
     , m_lastTcaState(true)  // TCA8418 starts with released state (true)
 {
@@ -40,28 +39,12 @@ void MatrixButton::discardEvents() {
     m_button.discardEvents();
 }
 
-bool MatrixButton::wasPressed() {
-    return m_button.wasPressed();
-}
-
-bool MatrixButton::wasReleased() {
-    return m_button.wasReleased();
-}
-
 bool MatrixButton::isPressed() const {
     return m_button.isPressed();
 }
 
-bool MatrixButton::isLongPressed() const {
-    return m_button.isLongPressed();
-}
-
 bool MatrixButton::hasStateChanged() const {
     return m_button.hasStateChanged();
-}
-
-int64_t MatrixButton::pressedTime() const {
-    return m_button.pressedTime();
 }
 
 bool MatrixButton::wasLongPressed() {

@@ -3,9 +3,6 @@
 
 #include "RadioCommand.h"
 #include <string_view>
-#include <functional>
-#include <optional>
-#include <memory>
 #include "CatParser.h"
 
 class ISerialChannel;
@@ -43,26 +40,6 @@ public:
     bool parseMessage(std::string_view message) __attribute__((hot));
 
     /**
-     * @brief Set error callback for parse errors
-     */
-    void setErrorCallback(std::function<void(std::string_view)> callback) {
-        errorCallback_ = std::move(callback);
-    }
-
-    struct Statistics {
-        size_t totalMessagesParsed{0};
-        size_t totalCommandsParsed{0};
-        size_t queryCommands{0};
-        size_t setCommands{0};
-        size_t parseErrors{0};
-        size_t unknownCommands{0};
-        size_t multiCommandMessages{0};
-    };
-
-    [[nodiscard]] Statistics getStatistics() const { return stats_; }
-    void resetStatistics() { stats_ = Statistics{}; }
-
-    /**
      * @brief Command source this handler was constructed for (local/panel/macro vs Remote)
      */
     [[nodiscard]] CommandSource getSource() const { return source_; }
@@ -73,26 +50,13 @@ public:
     [[nodiscard]] const UnifiedCATStatistics& getParserStatistics() const {
         return unifiedParser_.getStatistics();
     }
-    
-    /**
-     * @brief Get reference to the RadioManager
-     * @return Reference to RadioManager
-     */
-    RadioManager& getRadioManager() { return manager_; }
 
 private:
-    /**
-     * @brief Parse a single CAT frame (for compatibility/testing)
-     */
-    std::optional<RadioCommand> parseFrame(std::string_view frame) const;
-
     CommandDispatcher& dispatcher_;
     RadioManager& manager_;
     ISerialChannel& radioSerial_;
     ISerialChannel& usbSerial_;
     CommandSource source_;
-    Statistics stats_;
-    std::function<void(std::string_view)> errorCallback_;
     CatParser unifiedParser_;
 
     void reportError(std::string_view error) const;

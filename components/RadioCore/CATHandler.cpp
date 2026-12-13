@@ -4,7 +4,6 @@
 #include "RadioManager.h"
 #include "ISerialChannel.h"
 #include "esp_log.h"
-#include <memory>
 
 namespace radio {
 
@@ -32,51 +31,17 @@ bool CATHandler::parseMessage(const std::string_view message) {
     }
 
     logMessage(message);
-    stats_.totalMessagesParsed++;
 
-    // Track if any commands were handled
     bool anyCommandHandled = false;
-
-    // Use the source directly
-    const CommandSource source = source_;
-    
-    // Parse message using unified parser
-    unifiedParser_.parseMessage(message, source, [this, &anyCommandHandled](const RadioCommand& command) {
-        // Forward command directly to CommandDispatcher
-
+    unifiedParser_.parseMessage(message, source_, [this, &anyCommandHandled](const RadioCommand& command) {
         if (dispatcher_.dispatchCommand(command, radioSerial_, usbSerial_, manager_)) {
-            stats_.totalCommandsParsed++;
             anyCommandHandled = true;
-            if (command.type == CommandType::Read) {
-                stats_.queryCommands++;
-            } else {
-                stats_.setCommands++;
-            }
         } else {
-            stats_.unknownCommands++;
             ESP_LOGW(CATHandler::TAG, "Command not handled by dispatcher: %s", command.describe().c_str());
         }
     });
-    
-    // Update our stats from the parser stats
-    const auto& parserStats = unifiedParser_.getStatistics();
-    stats_.parseErrors = parserStats.parseErrors;
-    
-    return anyCommandHandled;
-}
 
-std::optional<RadioCommand> CATHandler::parseFrame(const std::string_view frame) const {
-    const CommandSource source = source_;
-    
-    // Create a temporary parser instance to parse single frame
-    CatParser tempParser;
-    std::optional<RadioCommand> result;
-    
-    tempParser.parseMessage(frame, source, [&result](const RadioCommand& command) {
-        result = command;
-    });
-    
-    return result;
+    return anyCommandHandled;
 }
 
 void CATHandler::reportError(std::string_view error) const {
@@ -85,9 +50,6 @@ void CATHandler::reportError(std::string_view error) const {
                             source_ == CommandSource::Display ? "Display" :
                             source_ == CommandSource::Panel ? "Panel" : "Remote";
     ESP_LOGW(CATHandler::TAG, "%s mode error: %.*s", sourceStr, static_cast<int>(error.size()), error.data());
-    if (errorCallback_) {
-        errorCallback_(error);
-    }
 }
 
 void CATHandler::logMessage(std::string_view message) const {

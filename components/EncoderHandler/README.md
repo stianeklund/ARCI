@@ -8,14 +8,14 @@ There are some specific "workarounds" here where we modify the frequency and pas
 This allows the display to get a fast update while the radio is still processing the frequency change, but it also can
 cause oddities where the display doesn't always match the radio's frequency.
 
-**Purpose:** To read the position of a rotary encoder, process movement with acceleration and debouncing, and send 
+**Purpose:** To read the position of a rotary encoder, process movement with acceleration, and send 
 frequency commands to the radio through the CAT interface.
 
 ### Class Overview
 
 The `EncoderHandler` class manages the hardware interaction with a rotary encoder (two GPIO pins) and processes its
 signals to determine direction and magnitude. It then sends frequency commands to the radio through the RadioManager
-based on the encoder's movement. It includes sophisticated acceleration, debouncing, and sensitivity controls.
+based on the encoder's movement. It includes speed-based acceleration and update-rate controls.
 
 My goal is to try to make this class even more simple and flexible than it is currently, but the current implementation
 works well or my use case.
@@ -24,42 +24,24 @@ works well or my use case.
 
 All options live under `idf.py menuconfig → Encoder Handler Options`.
 
-#### Acceleration Model
-- 3‑rate ladder with hysteresis and instant precision on reversals:
-  - 1 Hz (slow) → 10 Hz (moderate) → 100 Hz (fast)
-  - Gentle 1 kHz snapping only when at 100 Hz
+- `ENCODER_ACCEL_ENABLE` (default y): pick the step size from five speed bands
+  (thresholds 0.3/0.8/1.5/2.5 revolutions per second, hard-coded). When off,
+  every pulse moves the radio's own step (10 Hz, or 1 Hz with FINE; AM/FM ×10).
+- `ENCODER_BAND_HYSTERESIS_PERCENT` (0–50, default 20): downshift hysteresis
+  between speed bands.
+- `ENCODER_LIVE_UPDATE_INTERVAL_MS` (5–100, default 15): live update cadence
+  while turning.
+- `ENCODER_FINAL_UPDATE_DELAY_MS` (10–200, default 50): delay after the last
+  movement before the final update is sent.
+- `ENCODER_MIN_STEPS_THRESHOLD` (0–10, default 1): minimum logical pulses
+  before an update.
+- `ENCODER_VERBOSE_LOGS` (default n): detailed encoder logging.
+- `ENCODER_RADIO_USE_RELATIVE_CMDS` (default n): send `UP`/`DN` to the radio
+  instead of absolute `FA`/`FB`.
 
-#### Core Controls
-- `ENCODER_MIN_STEPS_THRESHOLD` (1–10, default 1)
-  - Minimum raw encoder edges required before a live update is considered. Raise for very noisy hardware.
-- `ENCODER_LIVE_UPDATE_INTERVAL_MS` (10–200, default 20)
-  - Static live update gate used by the simplified model (and as a fallback). Lower = more responsive, higher = less CAT traffic.
-- `ENCODER_FINAL_UPDATE_DELAY_MS` (20–500, default 40)
-  - Debounce before sending the final “stopped” update after motion ends.
-- `TUNING_EMA_ALPHA` (x100, 5–50, default 25)
-  - Velocity EMA smoothing for both models. Higher values smooth more but react slower. 25–35 is a good range.
-- `TUNING_DIRECTION_RETENTION` (%, 20–90, default 60)
-  - How much velocity is retained across a direction change. Lower favors instant precision; higher feels smoother.
-
-#### Tuning Acceleration
-- `VFO_TUNING_ACCELERATION` (bool, default on): enables 1/10/100 Hz selection by velocity.
-- `TUNING_SLOW_THRESHOLD` (edges/sec): 1→10 Hz threshold (suggested ~180 eps for optical encoders).
-- `TUNING_FAST_THRESHOLD` (edges/sec): 10→100 Hz threshold (suggested ~1200 eps).
-- `TUNING_KHZ_SNAP_WINDOW` (Hz): 1 kHz snap window used only at 100 Hz step (100–120 Hz recommended).
-
-#### Mode Interaction
-- FS=1 (Fine Tuning) caps max step at 10 Hz.
-- Mode floors (internal behavior): FM ≥ 1 kHz, AM ≥ 100 Hz, CW/SSB ≥ 1 Hz.
-
-#### Recommended Defaults (RMS20‑250‑1)
-- EMA alpha 30–35; Slow threshold ~180 eps; Fast threshold ~1200 eps.
-- Live update 12–20 ms; Final delay 40–80 ms; 1 kHz snap window 100–120 Hz.
-
-#### Tuning Tips
-- Too eager 1→10 Hz: increase `TUNING_SLOW_THRESHOLD` slightly (e.g., +20–40).
-- 100 Hz engages too soon: increase `TUNING_FAST_THRESHOLD` (e.g., +200–300).
-- Fine feels laggy: increase `TUNING_EMA_ALPHA` to 35; decrease to 25 if too twitchy.
-- Boundary pogo: reduce `TUNING_KHZ_SNAP_WINDOW` to ~100.
+Fixed in code: the encoder is a 250 pulses-per-revolution optical encoder
+(`PULSES_PER_REV`), decoded in 4x quadrature by the PCNT peripheral with a
+10 µs glitch filter.
 
 ### Constructor:
 `EncoderHandler(gpio_num_t pinA, gpio_num_t pinB, radio::RadioManager* radioManager)`
@@ -74,9 +56,9 @@ The constructor initializes member variables and prepares the encoder for use. I
 ### Public Methods:
 
 * **`setup()`**:
-    * Configures the specified GPIO pins (`pinA`, `pinB`) as inputs with pull-up resistors.
-    * Installs interrupt service routines (ISRs) for both pins, triggered on any edge change.
-    * Initializes the encoder state machine for quadrature decoding.
+    * Configures the specified GPIO pins (`pinA`, `pinB`) as inputs with pull-up resistors (no GPIO interrupts).
+    * Creates and starts a PCNT unit that counts quadrature edges in hardware.
+    * If PCNT setup fails, the error is logged and the knob stays inert.
 
 * **`start()`**:
     * Creates and starts the encoder processing task with high priority (10).
@@ -95,9 +77,8 @@ The constructor initializes member variables and prepares the encoder for use. I
 
 ### Key Features:
 
-* **Event-driven:** Uses GPIO interrupts + semaphore for immediate response to encoder changes
-* **Zero polling overhead:** Task sleeps until encoder movement occurs (no CPU waste)
-* **Quadrature decoding:** Proper A/B signal decoding for direction and magnitude
+* **Hardware decoding:** PCNT counts A/B quadrature edges with a glitch filter; no GPIO ISR
+* **Periodic sampling:** The task reads the PCNT count at least every 50 ms
 * **Configurable sensitivity:** Adjustable step threshold prevents accidental changes
 * **Smart acceleration:** Speed-aware step sizing for efficient frequency tuning  
 * **VFO awareness:** Automatically targets the correct VFO (A/B) based on radio state
@@ -127,11 +108,10 @@ void setup() {
   Make sure you initialize it before creating an `EncoderHandler`.
 * **Pin Connections:** Ensure that the encoder's 'A' and 'B' signals are connected to the specified GPIO pins (`pinA`,
   `pinB`). The class automatically enables pull-up resistors on these pins.
-* **Configuration:** Use `idf.py menuconfig` to adjust encoder sensitivity, timing intervals, and polling rates to 
-  match your hardware and preferences.
+* **Configuration:** Use `idf.py menuconfig` to adjust acceleration and update timing.
 * **VFO Integration:** The encoder automatically detects the active VFO (A or B) and sends the appropriate `FA` or `FB`
   commands. It tunes the RX VFO when receiving and the TX VFO when transmitting, ensuring the encoder always controls the VFO that's actually in use.
-* **Acceleration:** Built-in TuningAccelerator provides smart step sizing based on turning speed and frequency bands.
+* **Acceleration:** Discrete speed bands pick the step size from turning speed (see Kconfig above).
 * **Coordination:** The encoder sets tuning state flags that other components (like display handlers) use to suppress
   conflicting updates during active tuning.
 

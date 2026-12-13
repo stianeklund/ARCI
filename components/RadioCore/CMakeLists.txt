@@ -14,7 +14,6 @@ idf_component_register(
         "esp_timer"
         "CommonConstants"
         "RadioMacroManager"
-        "AntennaSwitch"
         "FrequencyFormatter"
     PRIV_REQUIRES
         "CommandHandlers"

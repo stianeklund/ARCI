@@ -312,8 +312,6 @@ void initializeMultiEncoderHandler()
         return;
     }
 
-    multiEncoderHandler->startAll();
-
     // Prime AF/RF gain state from radio
     radioManager.dispatchMessage(radioManager.getPanelCATHandler(), "AG0;");
     radioManager.dispatchMessage(radioManager.getPanelCATHandler(), "RG;");
@@ -1113,7 +1111,7 @@ void setup()
     }
     else
     {
-        ESP_LOGW(TAG, "WiFi unavailable - no network CAT; antenna switch will use radio fallback");
+        ESP_LOGW(TAG, "WiFi unavailable - no network CAT");
     }
 #endif // CONFIG_SOC_WIFI_SUPPORTED
 

@@ -12,45 +12,6 @@
 #include "esp_timer.h"
 #include "sdkconfig.h"
 
-// Fallback defaults if Kconfig not available
-#ifndef CONFIG_TS590_DEFAULT_PPR
-#define CONFIG_TS590_DEFAULT_PPR 250
-#endif
-
-#ifndef CONFIG_ENCODER_ACCEL_ENABLE
-#define CONFIG_ENCODER_ACCEL_ENABLE 1
-#endif
-// Discrete acceleration thresholds (rps x100)
-#ifndef CONFIG_ENCODER_BAND1_RPS_X100
-#define CONFIG_ENCODER_BAND1_RPS_X100 100 // 1.00 rps → medium
-#endif
-#ifndef CONFIG_ENCODER_BAND2_RPS_X100
-#define CONFIG_ENCODER_BAND2_RPS_X100 300 // 3.00 rps → fast
-#endif
-// Hysteresis percent (e.g., 20)
-#ifndef CONFIG_ENCODER_BAND_HYSTERESIS_PERCENT
-#define CONFIG_ENCODER_BAND_HYSTERESIS_PERCENT 20
-#endif
-// PCNT usage and filter
-#ifndef CONFIG_ENCODER_USE_PCNT
-#define CONFIG_ENCODER_USE_PCNT 1
-#endif
-#ifndef CONFIG_ENCODER_PCNT_GLITCH_US
-#define CONFIG_ENCODER_PCNT_GLITCH_US 6
-#endif
-// GPIO software filter fallback
-#ifndef CONFIG_ENCODER_GPIO_SW_FILTER_US
-#define CONFIG_ENCODER_GPIO_SW_FILTER_US 20
-#endif
-// Verbose logging control
-#ifndef CONFIG_ENCODER_VERBOSE_LOGS
-#define CONFIG_ENCODER_VERBOSE_LOGS 0
-#endif
-// Optional: send UP/DN increments to the radio instead of absolute FA/FB
-#ifndef CONFIG_ENCODER_RADIO_USE_RELATIVE_CMDS
-#define CONFIG_ENCODER_RADIO_USE_RELATIVE_CMDS 0
-#endif
-
 static const char *TAG = "EncoderHandler";
 
 // Verbose logging macro - compiles out in production builds
@@ -81,16 +42,11 @@ static constexpr int64_t FINAL_UPDATE_DELAY_US =
 static constexpr int64_t LIVE_UPDATE_INTERVAL_US =
     CONFIG_ENCODER_LIVE_UPDATE_INTERVAL_MS * 1000; // Convert ms to microseconds
 
-// Quadrature encoder state transition table.
-static constexpr int8_t enc_states[] = {0, -1, 1, 0, 1, 0, 0, -1, -1, 0, 0, 1, 0, 1, -1, 0};
-
 EncoderHandler::EncoderHandler(const gpio_num_t pinA, const gpio_num_t pinB, radio::RadioManager *radioManager) :
     m_pinA(pinA), m_pinB(pinB), m_radioManager(radioManager), m_taskHandle(nullptr), m_movementSemaphore(nullptr),
-    m_position(0), m_lastMovementTime(0), m_state(0), m_lastReportedPosition(0), m_lastUpdateTime(0),
-    m_isTuning(false), m_cachedTuneVfo(-1), m_pulsesPerRev(CONFIG_TS590_DEFAULT_PPR), m_edgeRemainder(0),
-    m_accelBand(0), m_lastSampleTimeUs(0), m_lastLogicalDelta(0), m_stepSizeCache(0)
+    m_lastMovementTime(0), m_lastUpdateTime(0), m_isTuning(false), m_cachedTuneVfo(-1), m_edgeRemainder(0),
+    m_accelBand(0), m_lastSampleTimeUs(0)
 {
-    m_spinlock = portMUX_INITIALIZER_UNLOCKED;
     // Create binary semaphore for event-driven processing
     m_movementSemaphore = xSemaphoreCreateBinary();
     if (m_movementSemaphore == nullptr)
@@ -122,8 +78,6 @@ EncoderHandler::~EncoderHandler()
 
 void EncoderHandler::setup()
 {
-
-#if CONFIG_ENCODER_USE_PCNT // Re-enable PCNT mode
     // Configure GPIOs for PCNT input with pull-ups - NO interrupts for PCNT mode
     gpio_config_t io_conf = {};
     io_conf.intr_type = GPIO_INTR_DISABLE; // NO interrupts when using PCNT
@@ -132,8 +86,6 @@ void EncoderHandler::setup()
     io_conf.pull_up_en = GPIO_PULLUP_ENABLE;
     io_conf.pull_down_en = GPIO_PULLDOWN_DISABLE;
     ESP_ERROR_CHECK(gpio_config(&io_conf));
-
-    m_state = (gpio_get_level(m_pinA) << 1) | gpio_get_level(m_pinB);
 
     // Configure new PCNT unit
     pcnt_unit_config_t unit_cfg = {};
@@ -146,9 +98,9 @@ void EncoderHandler::setup()
         return;
     }
 
-    // Glitch filter - start conservative (higher value = less filtering)
+    // Glitch filter: ignore pulses shorter than 10 us
     pcnt_glitch_filter_config_t filt = {};
-    filt.max_glitch_ns = 10000U; // 10 microseconds - conservative setting
+    filt.max_glitch_ns = 10000U;
     esp_err_t filt_err = pcnt_unit_set_glitch_filter(m_pcntUnit, &filt);
     if (filt_err != ESP_OK)
     {
@@ -229,7 +181,7 @@ void EncoderHandler::setup()
         m_lastPcntCount = initial_count;
     }
 
-    m_usePcnt = true;
+    m_pcntReady = true;
 
     // Add wake ISRs to trigger task processing when encoder moves.
     // PCNT counts the edges in hardware; these GPIO interrupts exist only to wake
@@ -245,21 +197,8 @@ void EncoderHandler::setup()
     ESP_ERROR_CHECK(gpio_set_intr_type(m_pinB, GPIO_INTR_ANYEDGE));
     ESP_ERROR_CHECK(gpio_intr_enable(m_pinA));
     ESP_ERROR_CHECK(gpio_intr_enable(m_pinB));
-#else
-    gpio_config_t io_conf = {};
-    io_conf.intr_type = GPIO_INTR_ANYEDGE;
-    io_conf.mode = GPIO_MODE_INPUT;
-    io_conf.pin_bit_mask = (1ULL << m_pinA) | (1ULL << m_pinB);
-    io_conf.pull_up_en = GPIO_PULLUP_ENABLE;
-    ESP_ERROR_CHECK(gpio_config(&io_conf));
 
-    m_state = (gpio_get_level(m_pinA) << 1) | gpio_get_level(m_pinB);
-    ESP_ERROR_CHECK(gpio_isr_handler_add(m_pinA, isrHandler, this));
-    ESP_ERROR_CHECK(gpio_isr_handler_add(m_pinB, isrHandler, this));
-    m_usePcnt = false;
-#endif
-
-    ESP_LOGD(TAG, "Encoder setup complete - %s mode", m_usePcnt ? "PCNT" : "GPIO ISR");
+    ESP_LOGD(TAG, "Encoder setup complete - PCNT mode");
 }
 
 void EncoderHandler::start()
@@ -359,7 +298,7 @@ void EncoderHandler::task(const bool movementDetected)
         // Resync baseline to the current physical position so rotation that
         // happens while locked is discarded instead of jumping the frequency
         // by the whole backlog the instant the panel is unlocked.
-        if (m_usePcnt)
+        if (m_pcntReady)
         {
             int cnt = 0;
             if (pcnt_unit_get_count(m_pcntUnit, &cnt) == ESP_OK)
@@ -367,21 +306,16 @@ void EncoderHandler::task(const bool movementDetected)
                 m_lastPcntCount = cnt;
             }
         }
-        else
-        {
-            portENTER_CRITICAL(&m_spinlock);
-            m_lastReportedPosition = m_position;
-            portEXIT_CRITICAL(&m_spinlock);
-        }
         m_edgeRemainder = 0;
 
         return;
     }
 
-    // Obtain raw edge delta since last call
+    // Obtain raw edge delta since last call. Without a working PCNT unit (setup
+    // failed) there are no edges and the knob stays inert.
     int32_t edgeDelta = 0;
     int64_t lastMovementTime = m_lastMovementTime.load();
-    if (m_usePcnt)
+    if (m_pcntReady)
     {
         int cnt = 0;
         const esp_err_t rc = pcnt_unit_get_count(m_pcntUnit, &cnt);
@@ -429,19 +363,9 @@ void EncoderHandler::task(const bool movementDetected)
             }
         }
     }
-    else
-    {
-        portENTER_CRITICAL(&m_spinlock);
-        const int32_t currentPosition = m_position;
-        portEXIT_CRITICAL(&m_spinlock);
-        lastMovementTime = m_lastMovementTime.load();
-        edgeDelta = currentPosition - m_lastReportedPosition;
-        m_lastReportedPosition = currentPosition;
-    }
-    int ppr = m_pulsesPerRev.load();
-    // Convert raw x4 edges to logical pulses per revolution (TS-590SG Menu 13)
-    // 1000 raw edges → 250 pulses (edgeDiv=4), 500 pulses (edgeDiv=2), 1000 pulses (edgeDiv=1)
-    int edgeDiv = std::max(1, RAW_EDGES_PER_REV / ppr);
+    // Convert raw x4 edges to logical pulses (TS-590SG Menu 13 setting of 250 pulses/rev):
+    // 1000 raw edges -> 250 pulses, so 4 edges per pulse.
+    constexpr int edgeDiv = RAW_EDGES_PER_REV / PULSES_PER_REV;
 
     // Accumulate raw edges across calls. Integer division truncates toward zero,
     // matching the previous consume-in-place loop, but crucially it does NOT remove
@@ -630,7 +554,7 @@ void EncoderHandler::task(const bool movementDetected)
             m_lastSampleTimeUs = currentTime - liveGateUs;
         const int64_t dt = currentTime - m_lastSampleTimeUs;
         const float logicalPerSec = (dt > 0) ? (std::abs(delta) * (1000000.0f / (float)dt)) : 0.0f;
-        const float rps = (ppr > 0) ? (logicalPerSec / (float)ppr) : 0.0f;
+        const float rps = logicalPerSec / static_cast<float>(PULSES_PER_REV);
         updateAccelBandDiscrete(rps, currentTime);
         cappedStepSize = selectStepDiscrete(fine, mode);
         m_lastSampleTimeUs = currentTime;
@@ -868,12 +792,6 @@ void EncoderHandler::task(const bool movementDetected)
             }
         }
 
-        // Update last reported position for GPIO-ISR mode
-        if (!m_usePcnt)
-        {
-            // currentPosition is valid only in ISR mode
-            // m_lastReportedPosition was advanced earlier in ISR mode input path
-        }
         m_lastUpdateTime = currentTime;
     }
 }
@@ -958,20 +876,6 @@ uint64_t EncoderHandler::clampToValidFrequency(const uint64_t frequency, uint64_
     return frequency;
 }
 
-// NOTE: Transverter offset helpers have been moved to RadioManager as the
-// centralized, authoritative implementation. Use m_radioManager->baseToDisplayFrequency()
-// and m_radioManager->displayToBaseFrequency() instead.
-
-void EncoderHandler::setTs590PulsesPerRev(int ppr)
-{
-    if (ppr != 250 && ppr != 500 && ppr != 1000)
-        ppr = 1000;
-    m_pulsesPerRev.store(ppr);
-    const int edgeDiv = std::max(1, RAW_EDGES_PER_REV / ppr);
-    ESP_LOGI(TAG, "TS-590SG Menu 13: %d pulses/rev (edge divisor: %d, %s mode)", ppr, edgeDiv,
-             m_usePcnt ? "x4 PCNT" : "x2 GPIO");
-}
-
 int EncoderHandler::pickKenwoodStepHz(bool fine, Mode mode) const
 {
     // TS-590SG authentic step sizes per manual:
@@ -1049,78 +953,12 @@ uint64_t EncoderHandler::snapToStepGrid(uint64_t frequency, int32_t stepSize) co
     return (rem >= half) ? (frequency + (s - rem)) : (frequency - rem);
 }
 
-// ISR Handler - always compiled for fallback mode
-void IRAM_ATTR EncoderHandler::isrHandler(void *arg)
-{
-    auto *encoder = static_cast<EncoderHandler *>(arg);
-    const int64_t currentTime = esp_timer_get_time();
-
-// Optional software glitch filter for GPIO mode
-#if CONFIG_ENCODER_GPIO_SW_FILTER_US > 0
-    gpio_num_t triggerPin = GPIO_NUM_MAX;
-    // Determine which pin triggered the interrupt
-    const uint8_t pinA_level = gpio_get_level(encoder->m_pinA);
-    const uint8_t pinB_level = gpio_get_level(encoder->m_pinB);
-    const uint8_t new_state = (pinA_level << 1) | pinB_level;
-    const uint8_t old_state = encoder->m_state;
-
-    // Check if Pin A changed
-    if ((old_state ^ new_state) & 0x02)
-        triggerPin = encoder->m_pinA;
-    // Check if Pin B changed
-    else if ((old_state ^ new_state) & 0x01)
-        triggerPin = encoder->m_pinB;
-
-    // Apply software debounce filter
-    if (triggerPin != GPIO_NUM_MAX)
-    {
-        std::atomic<int64_t> *lastToggleTime =
-            (triggerPin == encoder->m_pinA) ? &encoder->m_lastGpioToggleTimeA : &encoder->m_lastGpioToggleTimeB;
-
-        const int64_t lastTime = lastToggleTime->load();
-        if (currentTime - lastTime < CONFIG_ENCODER_GPIO_SW_FILTER_US)
-        {
-            return; // Filter out glitch
-        }
-        lastToggleTime->store(currentTime);
-    }
-#else
-    const uint8_t new_state = (gpio_get_level(encoder->m_pinA) << 1) | gpio_get_level(encoder->m_pinB);
-#endif
-
-    const uint8_t transition = (encoder->m_state << 2) | new_state;
-
-    if (const int8_t direction = enc_states[transition]; direction != 0)
-    {
-        // Simple counter for debugging (checked from task)
-        encoder->m_wakeIsrCount.fetch_add(1, std::memory_order_relaxed);
-        portENTER_CRITICAL_ISR(&encoder->m_spinlock);
-        encoder->m_position += direction;
-        encoder->m_state = new_state; // Move state update inside critical section
-        portEXIT_CRITICAL_ISR(&encoder->m_spinlock);
-        encoder->m_lastMovementTime.store(currentTime);
-
-        // Record encoder activity for burst polling (ISR-safe atomic operation)
-        encoder->m_radioManager->recordEncoderActivity();
-
-        // Signal the encoder task that movement occurred (ISR-safe)
-        BaseType_t xHigherPriorityTaskWoken = pdFALSE;
-        xSemaphoreGiveFromISR(encoder->m_movementSemaphore, &xHigherPriorityTaskWoken);
-        portYIELD_FROM_ISR(xHigherPriorityTaskWoken);
-    }
-    else
-    {
-        encoder->m_state = new_state; // Update state even if no direction change
-    }
-}
-
 void IRAM_ATTR EncoderHandler::wakeIsrHandler(void *arg)
 {
     auto *encoder = static_cast<EncoderHandler *>(arg);
     const int64_t currentTime = esp_timer_get_time();
     // Just record last movement time and wake task; PCNT counts are read in task()
     encoder->m_lastMovementTime.store(currentTime);
-    encoder->m_wakeIsrCount.fetch_add(1, std::memory_order_relaxed);
 
     // Record encoder activity for panel->display wake signaling (UIPS)
     encoder->m_radioManager->recordEncoderActivity();

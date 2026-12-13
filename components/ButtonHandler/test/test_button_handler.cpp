@@ -1,3 +1,4 @@
+#include "sdkconfig.h"
 #ifdef CONFIG_RUN_UNIT_TESTS
 
 #include <string>
@@ -23,8 +24,8 @@ public:
         : ButtonHandler(radioManager, macroManager) {
     }
 
-    // Test helpers for trigger methods
-    void testTriggerSplitButton() { triggerSplitButton(); }
+    // SPLIT matrix key action (keepAlive/panel-lock gating happens before it in the key path)
+    void testHandleSplitButton() { handleSplitButton(); }
 
     // Matrix BND+/BND- handlers are private; expose them so tests can drive a real
     // MatrixButton through the short/long press state machine.
@@ -193,9 +194,8 @@ void test_split_button_with_mode_specific_behavior() {
     // Verify the frequency was set correctly
     TEST_ASSERT_EQUAL_UINT32(14070000, static_cast<uint32_t>(radioManager->getVfoAFrequency()));
 
-    // Test split button functionality via trigger method
-    // This simulates what TCA8418 matrix button would trigger
-    buttonHandler->testTriggerSplitButton();
+    // Run the SPLIT matrix key action
+    buttonHandler->testHandleSplitButton();
 
     // Make sure VFO B isn't null first (simulate radio update)
     radioManager->getRemoteCATHandler().parseMessage("FB00014070000;");
@@ -222,25 +222,6 @@ void test_split_button_with_mode_specific_behavior() {
 }
 
 
-void test_button_behavior_during_communication_error() {
-    // Simulate communication error by making sendMessage return ESP_FAIL
-
-    auto errorSerial = std::make_unique<ErrorMockSerialHandler>();
-    const auto errorRadioManager = std::make_unique<radio::RadioManager>(*errorSerial, *mockUsbSerial);
-    const auto errorButtonHandler = std::make_unique<TestButtonHandler>(errorRadioManager.get(), macroManager.get());
-
-    errorRadioManager->getLocalCATHandler().parseMessage("PS1;");
-    // Keep alive state managed internally by RadioManager
-    // State updates occur via command system; no event processing required
-
-    // Try button operations
-    errorButtonHandler->triggerModeUpButton();
-    errorButtonHandler->triggerBandUpButton();
-
-    // Verify error handling (no crashes, proper state)
-    TEST_ASSERT_TRUE(errorRadioManager->getState().keepAlive.load());
-}
-
 // Button Combination Tests
 void test_mode_and_split_interaction() {
     // Set up initial conditions and clear previous state
@@ -256,7 +237,7 @@ void test_mode_and_split_interaction() {
 
     // Verify expected conditions
     TEST_ASSERT_EQUAL(1, radioManager->getDataMode());
-    TEST_ASSERT_EQUAL(1, radioManager->getSplitStatus());
+    TEST_ASSERT_TRUE(radioManager->isSplitEnabled());
 }
 
 void test_band_and_split_interaction() {
@@ -345,7 +326,7 @@ void test_tf_set_button_state_persistence() {
 // Long-press threshold 500 ms in all tests below.
 // ---------------------------------------------------------------------------
 void test_button_short_press_from_timestamps() {
-    Button button(GPIO_NUM_NC, 50, 500);
+    Button button(500);
     button.handlePress(1000);
     button.update(1200);
     TEST_ASSERT_FALSE(button.wasLongPressed());
@@ -358,7 +339,7 @@ void test_button_short_press_from_timestamps() {
 }
 
 void test_button_long_press_detected_while_held() {
-    Button button(GPIO_NUM_NC, 50, 500);
+    Button button(500);
     button.handlePress(1000);
     button.update(1499);
     TEST_ASSERT_FALSE(button.wasLongPressed());
@@ -374,7 +355,7 @@ void test_button_long_press_detected_while_held() {
 
 // Hold crosses the threshold between two 50 ms polls (old code: misread as short).
 void test_button_long_press_decided_from_release_timestamp() {
-    Button button(GPIO_NUM_NC, 50, 500);
+    Button button(500);
     button.handlePress(1000);
     button.update(1450);
     button.handleRelease(1520);
@@ -385,12 +366,12 @@ void test_button_long_press_decided_from_release_timestamp() {
 }
 
 void test_button_threshold_boundary() {
-    Button shortButton(GPIO_NUM_NC, 50, 500);
+    Button shortButton(500);
     shortButton.handlePress(1000);
     shortButton.handleRelease(1499);
     TEST_ASSERT_TRUE(shortButton.wasShortPressed());
 
-    Button longButton(GPIO_NUM_NC, 50, 500);
+    Button longButton(500);
     longButton.handlePress(1000);
     longButton.handleRelease(1500);
     TEST_ASSERT_TRUE(longButton.wasLongReleased());
@@ -399,7 +380,7 @@ void test_button_threshold_boundary() {
 // Old code evaluated the press against processing time: a tap whose press was
 // drained >= 500 ms late (buttonTask blocked in a dispatch) became a long press.
 void test_matrix_button_late_processed_tap_stays_short() {
-    MatrixButton button(TCA8418Handler::MatrixKey::KEY_0x01, 50, 500);
+    MatrixButton button(TCA8418Handler::MatrixKey::KEY_0x01, 500);
     button.updateState(false, 1000);  // key down, processed long after the fact
     TEST_ASSERT_FALSE(button.wasLongPressed());
     button.updateState(true, 1080);   // key up 80 ms later, drained in the same burst
@@ -411,7 +392,7 @@ void test_matrix_button_late_processed_tap_stays_short() {
 }
 
 void test_matrix_button_repeated_edge_ignored() {
-    MatrixButton button(TCA8418Handler::MatrixKey::KEY_0x01, 50, 500);
+    MatrixButton button(TCA8418Handler::MatrixKey::KEY_0x01, 500);
     button.updateState(false, 1000);
     button.updateState(false, 1400);  // duplicate key-down must not restart the hold
     button.update(1500);
@@ -421,7 +402,7 @@ void test_matrix_button_repeated_edge_ignored() {
 }
 
 void test_button_discard_events_consumes_pending() {
-    Button button(GPIO_NUM_NC, 50, 500);
+    Button button(500);
     button.handlePress(1000);
     button.handleRelease(1100);
     button.discardEvents();
@@ -560,82 +541,6 @@ void test_mox_locked_short_press_only_ends_panel_tx() {
 }
 
 
-void test_band_button_frequency_aware() {
-    ESP_LOGI("TEST", "Starting test_band_button_frequency_aware");
-    clearMessages();
-    
-    // triggerBandUpButton() cycles from RadioState.bandNumber (starts at 0), which the
-    // BU command handler increments on each press: 0->1, 1->2, 2->3, ..., wrapping at 10->0.
-    // With the mock serial no FA/FB answer is fed back, so band selection stays driven by
-    // the BU handler rather than the queried frequency.
-    
-    struct SlotCycleTest {
-        int cycle;
-        int expectedNextBand;
-        const char* description;
-    };
-    
-    SlotCycleTest tests[] = {
-        {0, 1, "First call: slot 0 -> 1"},
-        {1, 2, "Second call: slot 1 -> 2"}, 
-        {2, 3, "Third call: slot 2 -> 3"},
-        {3, 4, "Fourth call: slot 3 -> 4"},
-        {4, 5, "Fifth call: slot 4 -> 5"}
-    };
-    
-    // Test bandNumber-based band cycling (mock feeds back no FA/FB answer)
-    ESP_LOGI("TEST", "Testing bandNumber-based band cycling");
-
-    // The ButtonHandler test suite shares a single RadioManager across all tests
-    // (buttonHandlerSetUp runs once), so bandNumber can leak in from a prior test.
-    // Pin the starting band to 0 so the first BU press produces band 1 (BU01;).
-    radioManager->getState().bandNumber.store(0);
-
-    for (const auto& test : tests) {
-        ESP_LOGI("TEST", "%s", test.description);
-
-        // Set some frequency (no FA/FB answer is fed back, so it does not affect bandNumber)
-        radioManager->updateVfoAFrequency(14200000);
-        
-        // Simulate band button short press (BU command)
-        buttonHandler->triggerBandUpButton();
-        
-        // Check that the correct BU command was sent
-        TEST_ASSERT_GREATER_OR_EQUAL(1, mockRadioSerial->sentMessages.size());
-        
-        // Verify BU command format (BU<nn>; where nn is 2-digit band number)
-        char expectedBuCommand[8];
-        snprintf(expectedBuCommand, sizeof(expectedBuCommand), "BU%02d;", test.expectedNextBand);
-        
-        bool foundBuCommand = false;
-        for (const auto& msg : mockRadioSerial->sentMessages) {
-            if (msg == expectedBuCommand) {
-                foundBuCommand = true;
-                ESP_LOGI("TEST", "Found expected BU command: %s", msg.c_str());
-                break;
-            }
-        }
-        
-        char errorMsg[100];
-        snprintf(errorMsg, sizeof(errorMsg), "Expected BU command %s not found in sent messages", expectedBuCommand);
-        TEST_ASSERT_TRUE_MESSAGE(foundBuCommand, errorMsg);
-        
-        // Clear messages for next test
-        clearMessages();
-    }
-    
-    // Test long press (BD command - cycle slots within same band)
-    ESP_LOGI("TEST", "Testing long press (BD - cycle slots within band)");
-    // Test with 14MHz frequency (band 4)
-    radioManager->updateVfoAFrequency(14200000);
-    
-    // Simulate long press - this requires manipulating the button state to trigger long press
-    // For this test, we'll directly test the long press path by setting up the button state
-    // Note: In a real scenario, the button timing would be handled by the Button class
-    
-    ESP_LOGI("TEST", "test_band_button_frequency_aware completed successfully");
-}
-
 // ---------------------------------------------------------------------------
 // M3: atomic button toggles via RadioManager::dispatchToggle
 //
@@ -646,7 +551,7 @@ void test_band_button_frequency_aware() {
 // which is the cleanest way to observe the guarantee at its source.
 //
 // Capture: reuses the shared mockRadioSerial->sentMessages buffer and the same
-// find-loop pattern used elsewhere in this file (see test_band_button_frequency_aware).
+// find-loop pattern used elsewhere in this file.
 // ---------------------------------------------------------------------------
 static bool radioSentFrame(const char *frame) {
     for (const auto &msg : mockRadioSerial->sentMessages) {
@@ -742,19 +647,6 @@ void test_dispatch_toggle_txatu_inverts_state() {
     clearMessages();
     radioManager->dispatchToggle(radioManager->getPanelCATHandler(), radio::ToggleTarget::TxAtu);
     TEST_ASSERT_TRUE_MESSAGE(radioSentFrame("AC000;"), "Expected AC000; when txAtIn seeded true");
-}
-
-void test_dispatch_toggle_antenna_inverts_state() {
-    // AN<main>99; -> seed mainAntenna 0 -> AN199;, seed 1 -> AN099;.
-    radioManager->getState().mainAntenna.store(0);
-    clearMessages();
-    radioManager->dispatchToggle(radioManager->getPanelCATHandler(), radio::ToggleTarget::Antenna);
-    TEST_ASSERT_TRUE_MESSAGE(radioSentFrame("AN199;"), "Expected AN199; when mainAntenna seeded 0");
-
-    radioManager->getState().mainAntenna.store(1);
-    clearMessages();
-    radioManager->dispatchToggle(radioManager->getPanelCATHandler(), radio::ToggleTarget::Antenna);
-    TEST_ASSERT_TRUE_MESSAGE(radioSentFrame("AN099;"), "Expected AN099; when mainAntenna seeded 1");
 }
 
 // Regression (TOCTOU): the read must reflect state UPDATED after seeding, not the
@@ -909,7 +801,7 @@ static void matrixShortPress(MatrixButton &button) {
 void test_band_up_long_press_cycles_slot_in_current_band() {
     seedBand21MHz();
 
-    MatrixButton bandUp(TCA8418Handler::MatrixKey::KEY_0x1B, 50, 500);
+    MatrixButton bandUp(TCA8418Handler::MatrixKey::KEY_0x1B, 500);
     matrixLongPress(bandUp);
     buttonHandler->testHandleBandUpButton(bandUp);
 
@@ -922,7 +814,7 @@ void test_band_up_long_press_cycles_slot_in_current_band() {
 void test_band_down_long_press_cycles_slot_in_current_band() {
     seedBand21MHz();
 
-    MatrixButton bandDown(TCA8418Handler::MatrixKey::KEY_0x1C, 50, 500);
+    MatrixButton bandDown(TCA8418Handler::MatrixKey::KEY_0x1C, 500);
     matrixLongPress(bandDown);
     buttonHandler->testHandleBandDownButton(bandDown);
 
@@ -935,7 +827,7 @@ void test_band_down_long_press_cycles_slot_in_current_band() {
 void test_band_slot_cycle_sends_no_mode_command() {
     seedBand21MHz();
 
-    MatrixButton bandUp(TCA8418Handler::MatrixKey::KEY_0x1B, 50, 500);
+    MatrixButton bandUp(TCA8418Handler::MatrixKey::KEY_0x1B, 500);
     matrixLongPress(bandUp);
     buttonHandler->testHandleBandUpButton(bandUp);
 
@@ -947,7 +839,7 @@ void test_band_slot_cycle_sends_no_mode_command() {
 void test_band_slot_cycle_leaves_band_number_unchanged() {
     seedBand21MHz();
 
-    MatrixButton bandUp(TCA8418Handler::MatrixKey::KEY_0x1B, 50, 500);
+    MatrixButton bandUp(TCA8418Handler::MatrixKey::KEY_0x1B, 500);
     matrixLongPress(bandUp);
     buttonHandler->testHandleBandUpButton(bandUp);
 
@@ -959,7 +851,7 @@ void test_band_slot_cycle_leaves_band_number_unchanged() {
 void test_band_up_short_press_still_changes_band() {
     seedBand21MHz();
 
-    MatrixButton bandUp(TCA8418Handler::MatrixKey::KEY_0x1B, 50, 500);
+    MatrixButton bandUp(TCA8418Handler::MatrixKey::KEY_0x1B, 500);
     matrixShortPress(bandUp);
     buttonHandler->testHandleBandUpButton(bandUp);
 
@@ -987,7 +879,6 @@ extern "C" void run_button_handler_tests(void) {
     // Basic Operation Tests
     RUN_TEST(test_mode_button_data_mode_toggle);
     RUN_TEST(test_band_button_sequence);
-    RUN_TEST(test_band_button_frequency_aware);
     RUN_TEST(test_split_button_with_mode_specific_behavior);
     
     // Button Class Method Tests
@@ -1007,9 +898,6 @@ extern "C" void run_button_handler_tests(void) {
     RUN_TEST(test_mox_short_press_follows_radio_tx_state);
     RUN_TEST(test_mox_locked_short_press_only_ends_panel_tx);
 
-    // Error Condition Tests
-    RUN_TEST(test_button_behavior_during_communication_error);
-
     // Button Combination Tests
     RUN_TEST(test_mode_and_split_interaction);
     RUN_TEST(test_band_and_split_interaction);
@@ -1026,7 +914,6 @@ extern "C" void run_button_handler_tests(void) {
     RUN_TEST(test_dispatch_toggle_xit_inverts_state);
     RUN_TEST(test_dispatch_toggle_vox_inverts_state);
     RUN_TEST(test_dispatch_toggle_txatu_inverts_state);
-    RUN_TEST(test_dispatch_toggle_antenna_inverts_state);
     RUN_TEST(test_dispatch_toggle_reads_live_state_not_stale);
 
     // M3: multi-state cycle (dispatchCycleLocked) advances live cached state

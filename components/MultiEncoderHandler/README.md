@@ -39,8 +39,6 @@ encoders.configureDefaultCallbacks();
 encoders.setEncoderCallback([](EncoderId id, int32_t delta) {
     // Handle rotation
 });
-
-encoders.startAll();
 ```
 
 ## Default Behavior

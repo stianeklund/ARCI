@@ -1,13 +1,11 @@
 #include "include/RadioManager.h"
 #include <algorithm>
-#include <charconv>
 #include <cinttypes>
 #include <cstdint>
 #include <cstring>
 #include <cstdlib>
-#include <iomanip>
 #include <memory>
-#include <sstream>
+#include <string>
 #include "NvsManager.h"
 #include "DropLogThrottle.h"
 #include "ExtendedCommandHandler.h"
@@ -136,12 +134,6 @@ namespace radio
     {
         commandDispatcher_ = std::make_unique<CommandDispatcher>();
 
-        if (!commandDispatcher_)
-        {
-            ESP_LOGE(RadioManager::TAG, "Failed to create CommandDispatcher");
-            return;
-        }
-
         ESP_LOGD(RadioManager::TAG, "Initializing command handlers...");
         initializeCommandHandlers();
 
@@ -161,84 +153,12 @@ namespace radio
         macroHandler_ = std::make_unique<CATHandler>(*commandDispatcher_, *this, pacedRadioSerial_, usbSerial_,
                                                       CommandSource::Macro);
 
-        // Skip networked client init during unit tests
+        // Unit tests have no radio link, so the radio-connected flag stays clear.
 #ifndef CONFIG_RUN_UNIT_TESTS
-        ESP_LOGV(RadioManager::TAG, "Creating antenna switch...");
-        antennaSwitch_ = std::make_unique<antenna::AntennaSwitch>();
-
-        // Initialize antenna switch with KConfig settings
-        antenna::AntennaConfig antennaConfig;
-#ifdef CONFIG_ANTENNA_SWITCH_ENABLED
-        antennaConfig.enabled = true;
-        // Construct base URL from host and port
-        antennaConfig.baseUrl =
-            "http://" + std::string(CONFIG_ANTENNA_SWITCH_HOST) + ":" + std::to_string(CONFIG_ANTENNA_SWITCH_PORT);
-        antennaConfig.timeoutMs = CONFIG_ANTENNA_SWITCH_TIMEOUT_MS;
-        antennaConfig.maxRetries = CONFIG_ANTENNA_SWITCH_MAX_RETRIES;
-#ifdef CONFIG_ANTENNA_SWITCH_FALLBACK_TO_RADIO
-        antennaConfig.fallbackToRadio = CONFIG_ANTENNA_SWITCH_FALLBACK_TO_RADIO;
-#else
-        antennaConfig.fallbackToRadio = true; // Default to true if not defined
-#endif
-        antennaConfig.statusEndpoint = CONFIG_ANTENNA_SWITCH_STATUS_ENDPOINT;
-        antennaConfig.controlEndpoint = CONFIG_ANTENNA_SWITCH_CONTROL_ENDPOINT;
-
-        // Configure transport protocol
-#ifdef CONFIG_ANTENNA_SWITCH_TRANSPORT_HTTP
-        antennaConfig.transportType = antenna::TransportType::Http;
-#elif defined(CONFIG_ANTENNA_SWITCH_TRANSPORT_WEBSOCKET)
-        antennaConfig.transportType = antenna::TransportType::WebSocket;
-#else // CONFIG_ANTENNA_SWITCH_TRANSPORT_AUTO (default)
-        antennaConfig.transportType = antenna::TransportType::Auto;
-#endif
-
-        // WebSocket configuration (only if not HTTP-only)
-#ifndef CONFIG_ANTENNA_SWITCH_TRANSPORT_HTTP
-#ifdef CONFIG_ANTENNA_SWITCH_WS_URL
-        antennaConfig.wsUrl = CONFIG_ANTENNA_SWITCH_WS_URL;
-#else
-        antennaConfig.wsUrl = "ws://antenna-switch.local/ws";
-#endif
-
-#ifdef CONFIG_ANTENNA_SWITCH_WS_EVENTS
-        antennaConfig.enableWebSocketEvents = CONFIG_ANTENNA_SWITCH_WS_EVENTS;
-#else
-        antennaConfig.enableWebSocketEvents = true;
-#endif
-
-#ifdef CONFIG_ANTENNA_SWITCH_WS_RECONNECT_MS
-        antennaConfig.wsReconnectTimeoutMs = CONFIG_ANTENNA_SWITCH_WS_RECONNECT_MS;
-#else
-        antennaConfig.wsReconnectTimeoutMs = 5000;
-#endif
-
-#ifdef CONFIG_ANTENNA_SWITCH_WS_KEEPALIVE_MS
-        antennaConfig.wsKeepAliveMs = CONFIG_ANTENNA_SWITCH_WS_KEEPALIVE_MS;
-#else
-        antennaConfig.wsKeepAliveMs = 30000;
-#endif
-#endif
-
-        ESP_LOGI(RadioManager::TAG, "Antenna switch configured: %s (transport: %s)", antennaConfig.baseUrl.c_str(),
-                 antennaConfig.transportType == antenna::TransportType::Http            ? "HTTP"
-                     : antennaConfig.transportType == antenna::TransportType::WebSocket ? "WebSocket"
-                                                                                        : "Auto");
-#else
-        antennaConfig.enabled = false;
-        antennaConfig.transportType = antenna::TransportType::Http;
-        antennaConfig.baseUrl = "http://antenna-switch.local:80"; // Default URL for manual enabling
-        antennaConfig.timeoutMs = 2000;
-        antennaConfig.maxRetries = 3;
-        antennaConfig.fallbackToRadio = true;
-        antennaConfig.statusEndpoint = "/status";
-        antennaConfig.controlEndpoint = "/api/antenna/switch";
-#endif
-        antennaSwitch_->initialize(antennaConfig);
-
         ESP_LOGI(RadioManager::TAG, "Setting radio connected...");
         setRadioConnected(true);
 #else
-        ESP_LOGI(RadioManager::TAG, "Unit tests: skipping AntennaSwitch init and radio connection flag");
+        ESP_LOGI(RadioManager::TAG, "Unit tests: skipping radio connection flag");
 #endif
 
         // Transverter display offset starts disabled; enable via UIXD1; command
@@ -853,19 +773,7 @@ namespace radio
                                              RadioState::CONTROL_LEASE_DURATION_US);
     }
 
-    bool RadioManager::refreshPrimaryControl(const CommandSource source)
-    {
-        const uint64_t currentTime = getCurrentTimestamp();
-        return state_.refreshControlLease(source, currentTime, RadioState::CONTROL_LEASE_DURATION_US);
-    }
-
     void RadioManager::releasePrimaryControl(const CommandSource source) { state_.releaseControlLease(source); }
-
-    bool RadioManager::hasPrimaryControl(const CommandSource source) const
-    {
-        const uint64_t currentTime = esp_timer_get_time();
-        return state_.isControlLeaseActive(source, currentTime);
-    }
 
     int RadioManager::currentPrimaryControlOwner() const { return state_.getControlLeaseOwner(); }
 
@@ -1001,10 +909,6 @@ namespace radio
             std::snprintf(cmd, sizeof(cmd), "AC0%d0;", v);
             break;
         }
-        case ToggleTarget::Antenna:
-            // AN<main><rx><drv>; change main only, 9 = no change for the rest.
-            std::snprintf(cmd, sizeof(cmd), "AN%d99;", state_.mainAntenna.load() == 0 ? 1 : 0);
-            break;
         }
 
         return dispatchMessageEx(handler, cmd);
@@ -1472,53 +1376,6 @@ namespace radio
         }
     }
 
-    bool RadioManager::updateFrequency(const uint64_t newFreq)
-    {
-        if (!RadioState::isValidFrequency(newFreq))
-        {
-            ESP_LOGW(RadioManager::TAG, "Invalid frequency: %llu", newFreq);
-            return false;
-        }
-
-        const uint64_t currentTime = getCurrentTimestamp();
-        // Update VFO A frequency by default
-        const uint64_t oldFreq = state_.vfoAFrequency.exchange(newFreq);
-        state_.lastVfoAUpdate.store(currentTime);
-        return oldFreq != newFreq;
-    }
-
-    bool RadioManager::updateMode(const int8_t newMode)
-    {
-        if (!RadioState::isValidMode(newMode))
-        {
-            ESP_LOGW(RadioManager::TAG, "Invalid mode: %d", newMode);
-            return false;
-        }
-
-        const int8_t oldMode = state_.mode.exchange(newMode);
-        const uint64_t currentTime = getCurrentTimestamp();
-        state_.lastModeUpdate.store(currentTime);
-        state_.commandCache.update("MD", currentTime);
-        return oldMode != newMode;
-    }
-
-    bool RadioManager::updateSplit(const bool newSplit)
-    {
-        const bool oldSplit = state_.split.exchange(newSplit);
-        const uint64_t currentTime = getCurrentTimestamp();
-        state_.lastSplitUpdate.store(currentTime);
-        state_.commandCache.update("FT", currentTime);
-        return oldSplit != newSplit;
-    }
-
-    bool RadioManager::updateTx(const bool newTx)
-    {
-        const bool oldTx = state_.isTx.exchange(newTx);
-        const uint64_t currentTime = getCurrentTimestamp();
-        state_.commandCache.update("TX", currentTime); // TX/RX status
-        return oldTx != newTx;
-    }
-
     uint64_t RadioManager::getCurrentTimestamp() { return esp_timer_get_time(); }
 
     // Business logic methods moved from Cat facade
@@ -1739,14 +1596,6 @@ namespace radio
         }
     }
 
-    void RadioManager::updateBandFromVfoB()
-    {
-        if (const uint64_t freq = state_.vfoBFrequency.load(); freq > 0)
-        {
-            decodeBandFromFreq(freq);
-        }
-    }
-
     void RadioManager::decodeBandFromFreq(const uint64_t frequencyHz)
     {
         if (frequencyHz == 0)
@@ -1890,34 +1739,6 @@ namespace radio
         {
             ESP_LOGW(TAG, "Failed to persist ATU band settings: %s", esp_err_to_name(err));
         }
-    }
-
-    void RadioManager::decodeBandFromFreq(const std::string_view frequency)
-    {
-        if (frequency.empty())
-        {
-            ESP_LOGD(RadioManager::TAG, "Empty frequency in decodeBandFromFreq");
-            return;
-        }
-
-        uint64_t freq = 0;
-
-        // Trim to max 9 digits (up to 999,999,999 Hz) to prevent integer overflow
-        std::string_view trimmed = frequency;
-        if (trimmed.length() > 9)
-        {
-            trimmed = trimmed.substr(0, 9);
-        }
-
-        if (auto [ptr, ec] = std::from_chars(trimmed.data(), trimmed.data() + trimmed.size(), freq); ec != std::errc())
-        {
-            ESP_LOGW(RadioManager::TAG, "Failed to convert frequency to integer: %.*s (trimmed: %.*s)",
-                     static_cast<int>(frequency.length()), frequency.data(), static_cast<int>(trimmed.length()),
-                     trimmed.data());
-            return;
-        }
-
-        decodeBandFromFreq(freq);
     }
 
     bool RadioManager::shouldForwardToUSB(const std::string_view &response) const
@@ -2170,37 +1991,10 @@ namespace radio
         }
     }
 
-    void RadioManager::setProcessorState(const int proc) const
-    {
-        // Update processor state via command system
-        const std::string prCommand = "PR" + std::to_string(proc) + ";";
-        (void)dispatchMessage(*localHandler_, prCommand);
-    }
-
-    void RadioManager::toggleDataMode() const
-    {
-        if (!dispatchMutex_.try_lock_for(pdMS_TO_TICKS(2000)))
-        {
-            ESP_LOGE(TAG, "toggleDataMode timeout - dispatch lock held >2s");
-            return;
-        }
-        RtosUniqueLock<RtosRecursiveMutex> lock(dispatchMutex_, std::adopt_lock);
-        const int8_t current = state_.dataMode.load();
-        const std::string daCommand = "DA" + std::to_string(current ^ 1) + ";";
-        (void)dispatchMessage(*localHandler_, daCommand);
-    }
-
     void RadioManager::setDataMode(const int8_t mode) const
     {
         const std::string daCommand = "DA" + std::to_string(mode) + ";";
         (void)dispatchMessage(*localHandler_, daCommand);
-    }
-
-    void RadioManager::setMode(const int mode) const
-    {
-        // Use command system for mode control
-        const std::string mdCommand = "MD" + std::to_string(mode) + ";";
-        (void)dispatchMessage(*localHandler_, mdCommand);
     }
 
     void RadioManager::setAfGain(const int gain) const
@@ -2591,13 +2385,6 @@ namespace radio
         ESP_LOGV(RadioManager::TAG, "Recorded origin for %c%c -> %d%s at %llu us", prefix[0], prefix[1],
                  static_cast<int>(src), cacheServed ? " (cache-served)" : "",
                  static_cast<unsigned long long>(nowUs));
-    }
-
-    bool RadioManager::routeMatchedAnswer(std::string_view prefix, std::string_view response,
-                                          const uint64_t nowUs) const
-    {
-        auto result = routeMatchedAnswerWithSource(prefix, response, nowUs);
-        return result.has_value();
     }
 
     std::optional<CommandSource> RadioManager::routeMatchedAnswerWithSource(std::string_view prefix,

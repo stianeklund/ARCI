@@ -74,9 +74,6 @@ Notes on Split (TS‑590SG):
 
 ### Semantic Macros (hardcoded complex operations)
 - **Transverter Macro**: EX056 menu control + AN911 RX Ant + AN991 DRV Out
-- **Split Macro**: VFO copy + FR/FT configuration
-- **Band Change Macro**: Future implementation for complex band switching
-- **Contest Mode Macro**: Future implementation for contest-specific radio setup
 
 ### User-Defined Macros (stored in MacroStorage)
 - Up to 50 macros stored in NVS
@@ -182,7 +179,7 @@ Highlights:
 - ESP‑IDF components + CMake.
 - Add CatParser, CommandDispatcher, and all 16 handlers to `CMakeLists.txt`.
 - Pre‑commit: clang‑format, cpplint, JSON validation.
-- Use `idf.py test` for Unity.
+- Unity tests run on target: enable `CONFIG_RUN_UNIT_TESTS` in menuconfig, then `idf.py build flash monitor`. There is no `idf.py test`.
 
 ## 9) FAQ‑style gotchas (quick recall)
 
@@ -217,10 +214,9 @@ UI/feature components (ButtonHandler, EncoderHandler, etc.) should not embed CAT
 
 **High-level helpers (preferred):**
 
-- `RadioManager::dispatchToggle(handler, ToggleTarget)` — atomically flip a boolean radio setting (Processor/Attenuator/Preamp/Rit/Xit/Vox/TxAtu/Antenna). Reads the current cached value and dispatches the inverted absolute frame **while holding `dispatchMutex_`**, so the read+dispatch is one critical section. UI code must use this instead of doing its own `getState()`→invert→`PR%d;`, which races a concurrent CAT set (the "button press does nothing / wrong direction" bug). `toggleSplit`/`toggleDataMode` apply the same lock discipline internally.
+- `RadioManager::dispatchToggle(handler, ToggleTarget)` — atomically flip a boolean radio setting (Processor/Attenuator/Preamp/Rit/Xit/Vox/TxAtu). Reads the current cached value and dispatches the inverted absolute frame **while holding `dispatchMutex_`**, so the read+dispatch is one critical section. UI code must use this instead of doing its own `getState()`→invert→`PR%d;`, which races a concurrent CAT set (the "button press does nothing / wrong direction" bug). `toggleSplit` applies the same lock discipline internally.
 - `RadioManager::dispatchCycleLocked(handler, CycleTarget)` — same guarantee for multi-state *cycle* settings that step through >2 values: NoiseReduction (`NR` OFF→NR1→NR2→OFF), NoiseBlanker (`NB` OFF→NB1→NB2→NB3→OFF), NoiseBlankerActive (`NB` NB1→NB2→NB3→NB1, used while the NB level popup is open). Reads the current value and dispatches the *advanced* absolute frame under `dispatchMutex_` (invalid NB state is clamped to OFF inside the helper).
 - `RadioManager::enableSplit(copyVfo=true)`, `RadioManager::disableSplit()`, `RadioManager::toggleSplit(copyVfo=true)`
-- `RadioManager::copyVfoAToB()`, `setRxOnA/B()`, `setTxOnA/B()`
 - `RadioManager::getLocalCATHandler().parseMessage()` for direct local command injection
 - `RadioManager::getRemoteCATHandler().parseMessage()` for processing radio responses
 

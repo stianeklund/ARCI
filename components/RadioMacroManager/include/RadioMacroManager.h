@@ -3,7 +3,6 @@
 #include <array>
 #include <atomic>
 #include <string>
-#include <string_view>
 #include <vector>
 #include <cstdint>
 #include "esp_err.h"
@@ -19,7 +18,7 @@ class RadioManager;
  * @brief Unified macro execution engine for all macro types
  *
  * RadioMacroManager handles both:
- * 1. Semantic macros: Complex, stateful operations (transverter, split, band change)
+ * 1. Semantic macros: Complex, stateful operations (transverter)
  * 2. User-defined macros: Stored CAT command sequences assigned to F-buttons
  *
  * All macros use the proper command system through CATHandler for consistency
@@ -63,31 +62,6 @@ public:
      */
     bool executeTransverterMacro(bool enable);
 
-    /**
-     * @brief Execute band change macro (future implementation)
-     * @param band Target band index
-     * @return true if successful
-     */
-    bool executeBandChangeMacro(int band);
-
-    /**
-     * @brief Execute contest mode macro (future implementation)
-     * @return true if successful
-     */
-    bool executeContestModeMacro();
-
-    /**
-     * @brief Enable/disable split operation as a macro
-     *
-     * Uses FR/FT (and optional VV) to configure RX/TX VFOs for split without
-     * exposing CAT details to UI code.
-     *
-     * @param enable true to enable split (RX=A, TX=B), false to disable (RX=A, TX=A)
-     * @param copyVfoBeforeEnable if true, issue VV; prior to enabling to copy A→B
-     * @return true if command sequence was dispatched
-     */
-    bool executeSplitMacro(bool enable, bool copyVfoBeforeEnable = true);
-
     // =========================================================================
     // User-Defined Macros (stored in MacroStorage)
     // =========================================================================
@@ -114,15 +88,8 @@ public:
     esp_err_t executeSlotAsync(uint8_t slot);
 
     // =========================================================================
-    // State and Diagnostics
+    // Diagnostics
     // =========================================================================
-
-    /**
-     * @brief Check if a semantic macro can be safely executed
-     * @param macroName Name of the macro to check
-     * @return true if macro can be executed safely
-     */
-    static bool canExecuteMacro(std::string_view macroName);
 
     /**
      * @brief Get last error message from a failed semantic macro
@@ -189,12 +156,6 @@ private:
      * @return Vector of individual command strings
      */
     static std::vector<std::string> parseCommandSequence(const std::string& commands);
-
-    /**
-     * @brief Validate basic radio state before macro execution
-     * @return true if radio is in a valid state for macro execution
-     */
-    static bool validateRadioState();
 
     /**
      * @brief Set error message for failed operations
