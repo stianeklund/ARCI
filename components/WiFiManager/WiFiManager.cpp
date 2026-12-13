@@ -320,7 +320,7 @@ int WiFiManager::scanNetworks()
 
     // Log each network with signal strength interpretation
     for (uint16_t i = 0; i < apCount; i++) {
-        const char *signalQuality;
+        const char *signalQuality = nullptr;
         if (apRecords[i].rssi >= -50) {
             signalQuality = "Excellent";
         } else if (apRecords[i].rssi >= -60) {
@@ -333,7 +333,7 @@ int WiFiManager::scanNetworks()
             signalQuality = "Very Weak";
         }
 
-        const char *authMode;
+        const char *authMode = nullptr;
         switch (apRecords[i].authmode) {
         case WIFI_AUTH_OPEN:
             authMode = "Open";

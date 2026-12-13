@@ -281,11 +281,11 @@ bool CommandDispatcher::dispatchCommand(const RadioCommand &command, ::ISerialCh
         const std::string_view lastSource = requester ? RadioCommand::sourceName(*requester) : "Internal";
 
         // Thread-safe: capture stats under lock, then log outside lock
-        uint64_t lastErrorTimeCopy;
-        size_t totalErrors, qErrors, eErrorsCnt, oErrorsCnt;
-        uint64_t avgInterval;
-        size_t bursts;
-        bool highErrorRateStarted;
+        uint64_t lastErrorTimeCopy = 0;
+        size_t totalErrors = 0, qErrors = 0, eErrorsCnt = 0, oErrorsCnt = 0;
+        uint64_t avgInterval = 0;
+        size_t bursts = 0;
+        bool highErrorRateStarted = false;
         {
             RtosLockGuard<RtosMutex> lock(statsMutex_);
             lastErrorTimeCopy = stats_.lastErrorTime;

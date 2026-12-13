@@ -113,7 +113,7 @@ adc_channel_t ADCHandler::gpioToAdcChannel(const gpio_num_t gpio)
 
 int ADCHandler::readAndMap(const gpio_num_t pin, const int minVal, const int maxVal) const
 {
-    int adcRaw;
+    int adcRaw = 0;
     ESP_ERROR_CHECK(adc_oneshot_read(m_adc1_handle, gpioToAdcChannel(pin), &adcRaw));
     return map(adcRaw, 0, 4095, minVal, maxVal); // 12-bit ADC, so max value is 4095
 }
