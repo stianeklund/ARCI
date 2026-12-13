@@ -1571,6 +1571,12 @@ void test_SM_S_meter_commands()
     testRadioManager->getRemoteCATHandler().parseMessage("SM00050;");
     TEST_ASSERT_EQUAL_INT(15, state.meterSmRaw.load());
     TEST_ASSERT_EQUAL_UINT32(1, mockUsbSerial.sentMessages.size());
+
+    // The only spec read is SM0;. A bare SM; is answered with ?; and never reaches the radio.
+    mockRadioSerial.clearSentMessages();
+    testRadioManager->getLocalCATHandler().parseMessage("SM;");
+    TEST_ASSERT_TRUE(mockRadioSerial.sentMessages.empty());
+    TEST_ASSERT_EQUAL_STRING("?;", mockUsbSerial.sentMessages.back().c_str());
     tearDownTestRadioManager();
 }
 

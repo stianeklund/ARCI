@@ -276,6 +276,10 @@ bool StatusInfoCommandHandler::handleSM(const RadioCommand &command, ISerialChan
 {
     // SM: S-meter reading
     if (isQuery(command)) {
+        // The only spec read is SM0;. A real TS-590SG answers a bare SM; with ?;
+        if (!isSpecRead(command)) {
+            return false;
+        }
         const auto &state = radioManager.getState();
 
         // Polling is determined by the PHYSICAL radio's AI collector mode, not by

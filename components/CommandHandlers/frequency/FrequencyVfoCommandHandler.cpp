@@ -1020,11 +1020,17 @@ bool FrequencyVfoCommandHandler::handleRitXitStep(const RadioCommand &cmd, ISeri
     const bool ritXitActive = state.ritOn.load() || state.xitOn.load();
 
     if (isQuery(cmd)) {
-        // RU;/RD; - Only valid when scanning is ON or RIT/XIT is enabled
-        // When scan is OFF and RIT/XIT is disabled, radio responds with "?;"
+        // Bare RU;/RD;: with scan ON it reads the scan speed; with scan OFF it moves the
+        // RIT/XIT offset by one step. Only valid when one of those is active; otherwise the
+        // radio answers "?;", so it is not sent.
         if (shouldSendToRadio(cmd)) {
             if (scanActive || ritXitActive) {
                 sendToRadio(radioSerial, buildCommand(prefix));
+                if (!scanActive) {
+                    // The spec leaves the step size to the radio, so read the resulting
+                    // offset back (IF P3) instead of predicting it.
+                    sendToRadio(radioSerial, "IF;");
+                }
             } else {
                 ESP_LOGW(TAG, "%.*s query ignored: scan OFF and RIT/XIT disabled (would cause radio error)",
                          static_cast<int>(prefix.size()), prefix.data());

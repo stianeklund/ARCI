@@ -1912,6 +1912,45 @@ void test_c2_ru_rd_apply_step_change()
     TEST_ASSERT_EQUAL_INT(-9999, testRadioManager->getRitOffset());
 }
 
+void test_c2_bare_ru_rd_step_reads_offset_back_from_radio()
+{
+    initializeTestObjects();
+    FrequencyVfoCommandHandler handler;
+    auto &state = testRadioManager->getState();
+    state.scanStatus.store(0);
+    state.ritOn.store(true);
+    testRadioManager->updateRitOffset(0);
+    mockRadioSerial->clearSentMessages();
+
+    // Scan OFF, RIT on: a bare RU; is one RIT step. The step size is the radio's, so the
+    // resulting offset is read back with IF; rather than predicted.
+    TEST_ASSERT_TRUE(handler.handleCommand(c2Command("RU;", CommandType::Read, CommandSource::UsbCdc0),
+                                           *mockRadioSerial, *mockUsbSerial, *testRadioManager));
+    TEST_ASSERT_EQUAL_UINT32(2, mockRadioSerial->sentMessages.size());
+    TEST_ASSERT_EQUAL_STRING("RU;", mockRadioSerial->sentMessages[0].c_str());
+    TEST_ASSERT_EQUAL_STRING("IF;", mockRadioSerial->sentMessages[1].c_str());
+    TEST_ASSERT_EQUAL_INT(0, testRadioManager->getRitOffset());
+
+    // The IF answer (P3 = " 0010", RIT on) carries the new offset
+    testRadioManager->getRemoteCATHandler().parseMessage("IF00014074000      001010000020000000;");
+    TEST_ASSERT_EQUAL_INT(10, testRadioManager->getRitOffset());
+
+    mockRadioSerial->clearSentMessages();
+    TEST_ASSERT_TRUE(handler.handleCommand(c2Command("RD;", CommandType::Read, CommandSource::UsbCdc0),
+                                           *mockRadioSerial, *mockUsbSerial, *testRadioManager));
+    TEST_ASSERT_TRUE(c2Sent(*mockRadioSerial, "RD;"));
+    TEST_ASSERT_TRUE(c2Sent(*mockRadioSerial, "IF;"));
+
+    // Scan ON: RU; reads the scan speed, so no IF read-back
+    state.scanStatus.store(1);
+    mockRadioSerial->clearSentMessages();
+    TEST_ASSERT_TRUE(handler.handleCommand(c2Command("RU;", CommandType::Read, CommandSource::UsbCdc0),
+                                           *mockRadioSerial, *mockUsbSerial, *testRadioManager));
+    TEST_ASSERT_EQUAL_UINT32(1, mockRadioSerial->sentMessages.size());
+    TEST_ASSERT_EQUAL_STRING("RU;", mockRadioSerial->sentMessages[0].c_str());
+    state.scanStatus.store(0);
+}
+
 void test_c2_ru_rejects_junk_and_ignores_when_rit_xit_off()
 {
     initializeTestObjects();
@@ -2118,6 +2157,7 @@ void run_audit_ws_c2_tests()
     RUN_TEST(test_c2_fa_client_set_is_pending_until_radio_confirms);
     RUN_TEST(test_c2_fa_pending_ignores_stale_answer);
     RUN_TEST(test_c2_ru_rd_apply_step_change);
+    RUN_TEST(test_c2_bare_ru_rd_step_reads_offset_back_from_radio);
     RUN_TEST(test_c2_ru_rejects_junk_and_ignores_when_rit_xit_off);
     RUN_TEST(test_c2_da_set_forwarded_even_when_unchanged);
     RUN_TEST(test_c2_sp_tracks_setting_not_split_enabled);
