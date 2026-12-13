@@ -213,7 +213,7 @@ namespace {
 
     void test_parseRemoteResponse_TX() {
         setUpTestRadioManager();
-        testRadioManager->getRemoteCATHandler().parseMessage("TX;");
+        testRadioManager->getRemoteCATHandler().parseMessage("TX0;");
         tearDownTestRadioManager();
         // Verify the response was handled (exact behavior depends on implementation)
     }
@@ -1416,11 +1416,11 @@ namespace {
         TEST_ASSERT_EQUAL_STRING("SM0;", mockRadioSerial.sentMessages.back().c_str());
         TEST_ASSERT_TRUE(mockUsbSerial.sentMessages.empty());
 
-        // Simulate S-meter response
-        testRadioManager->getRemoteCATHandler().parseMessage("SM00050;");
-        TEST_ASSERT_EQUAL_INT(50, state.meterSmRaw.load());
+        // Simulate S-meter response (P2 is 0-30 dots, zero-padded to 4 digits)
+        testRadioManager->getRemoteCATHandler().parseMessage("SM00015;");
+        TEST_ASSERT_EQUAL_INT(15, state.meterSmRaw.load());
         TEST_ASSERT_EQUAL_UINT32(1, mockUsbSerial.sentMessages.size());
-        TEST_ASSERT_EQUAL_STRING("SM00050;", mockUsbSerial.sentMessages.back().c_str());
+        TEST_ASSERT_EQUAL_STRING("SM00015;", mockUsbSerial.sentMessages.back().c_str());
         tearDownTestRadioManager();
     }
 
@@ -1731,7 +1731,7 @@ namespace {
         // Test invalid commands
         testRadioManager->getLocalCATHandler().parseMessage("XX;");
         testRadioManager->getLocalCATHandler().parseMessage("FA999999999999;"); // Invalid frequency
-        testRadioManager->getLocalCATHandler().parseMessage("MD9;"); // Invalid mode
+        testRadioManager->getLocalCATHandler().parseMessage("MD8;"); // Invalid mode: MD8 is unassigned (MD9 is FSK-R)
 
         // Radio should still respond to valid commands after errors
         testRadioManager->getLocalCATHandler().parseMessage("ID;");
@@ -1807,8 +1807,8 @@ namespace {
     void test_mode_operations() {
         setUpTestRadioManager();
 
-        // Test all supported modes
-        const std::vector<std::string> modes = {"MD1;", "MD2;", "MD3;", "MD4;", "MD5;", "MD6;", "MD7;", "MD8;", "MD9;"};
+        // Every settable mode (MD0 and MD8 are "setting failure" in the spec)
+        const std::vector<std::string> modes = {"MD1;", "MD2;", "MD3;", "MD4;", "MD5;", "MD6;", "MD7;", "MD9;"};
 
         for (const auto &mode: modes) {
             testRadioManager->getLocalCATHandler().parseMessage(mode);
