@@ -4,7 +4,6 @@
 #include "esp_timer.h"
 #include <algorithm>
 #include <array>
-#include <cstring>
 #include <string_view>
 
 #include "CatSpec.h"
@@ -255,25 +254,32 @@ namespace radio {
             command.type == CommandType::Answer &&
             (command.command == "?" || command.command == "E" || command.command == "O")) {
 
-            // Track error response for diagnostics
+            // The radio's ?; / E; / O; carries no prefix: attribute it to the last frame
+            // written to the radio UART. That record is made at the write, so queries
+            // answered from the cache and the drainer's reordering do not leak in (R8).
+            // The CAT client that asked for that prefix comes from pendingRequests_;
+            // frames sent for ARCI itself, the panel, the display or a macro have no
+            // entry there and are reported as "Internal".
+            const LastRadioWrite lastWrite = radioManager.lastRadioWrite();
+            const std::string_view lastFrame = lastWrite.frame();
             const uint64_t currentTime = esp_timer_get_time();
+            std::optional<CommandSource> requester;
+            if (lastFrame.size() >= 2) {
+                requester = findAndConsumePendingRequest(lastFrame.substr(0, 2), currentTime);
+            }
+            const std::string_view lastSource = requester ? RadioCommand::sourceName(*requester) : "Internal";
 
             // Thread-safe: capture stats under lock, then log outside lock
-            char lastCmdCopy[DispatcherStatistics::CMD_BUF_SIZE];
-            char lastSourceCopy[DispatcherStatistics::CMD_BUF_SIZE];
             uint64_t lastErrorTimeCopy;
-            uint64_t lastCmdTimeCopy;
             size_t totalErrors, qErrors, eErrorsCnt, oErrorsCnt;
             uint64_t avgInterval;
             size_t bursts;
             bool highErrorRateStarted;
             {
                 RtosLockGuard<RtosMutex> lock(statsMutex_);
-                std::memcpy(lastCmdCopy, stats_.lastCommandBeforeError, DispatcherStatistics::CMD_BUF_SIZE);
-                std::memcpy(lastSourceCopy, stats_.lastCommandSource, DispatcherStatistics::CMD_BUF_SIZE);
                 lastErrorTimeCopy = stats_.lastErrorTime;
-                lastCmdTimeCopy = stats_.lastCommandTime;
-                highErrorRateStarted = stats_.recordError(command.command, lastCmdCopy, lastSourceCopy, currentTime);
+                stats_.recordCommandSent(lastWrite.writeUs());
+                highErrorRateStarted = stats_.recordError(command.command, lastFrame, lastSource, currentTime);
                 // Capture post-recordError stats for logging
                 totalErrors = stats_.totalErrorResponses;
                 qErrors = stats_.questionMarkErrors;
@@ -283,19 +289,20 @@ namespace radio {
                 bursts = stats_.errorBursts;
             }
 
-            // Calculate time since last command for rate analysis
-            const uint64_t timeSinceLastCmd = lastCmdTimeCopy > 0 ?
-                currentTime - lastCmdTimeCopy : 0;
+            // Calculate time since the attributed write for rate analysis
+            const uint64_t timeSinceLastCmd = lastWrite.writeUs() > 0 && currentTime >= lastWrite.writeUs() ?
+                currentTime - lastWrite.writeUs() : 0;
+            const std::string_view lastCmdForLog = lastFrame.empty() ? std::string_view{"unknown"} : lastFrame;
 
             if (highErrorRateStarted) {
                 ESP_LOGW(CommandDispatcher::TAG,
-                         "High radio error rate: %zu responses within %llums (latest='%s;', lastCmd='%s')",
+                         "High radio error rate: %zu responses within %llums (latest='%s;', lastCmd='%.*s')",
                          DispatcherStatistics::ERROR_RATE_SAMPLE_COUNT,
                          static_cast<unsigned long long>(DispatcherStatistics::ERROR_RATE_WINDOW_US / 1000),
-                         command.command.c_str(), lastCmdCopy[0] == '\0' ? "unknown" : lastCmdCopy);
+                         command.command.c_str(), static_cast<int>(lastCmdForLog.size()), lastCmdForLog.data());
             } else if (command.command == "E" || command.command == "O") {
-                ESP_LOGW(CommandDispatcher::TAG, "Radio communication error '%s;' after '%s'",
-                         command.command.c_str(), lastCmdCopy[0] == '\0' ? "unknown" : lastCmdCopy);
+                ESP_LOGW(CommandDispatcher::TAG, "Radio communication error '%s;' after '%.*s'",
+                         command.command.c_str(), static_cast<int>(lastCmdForLog.size()), lastCmdForLog.data());
             }
 
             // '?;' can be an unsolicited high-rate radio response. Its counters and
@@ -307,15 +314,16 @@ namespace radio {
             if (logErrorDetails) {
                 ESP_LOGV(CommandDispatcher::TAG, "=== ERROR RESPONSE DETECTED ===");
                 ESP_LOGV(CommandDispatcher::TAG, "Error Type: '%s;'", command.command.c_str());
-                ESP_LOGV(CommandDispatcher::TAG, "Last Command Sent: '%s' (from %s)", lastCmdCopy,
-                         lastSourceCopy[0] == '\0' ? "unknown" : lastSourceCopy);
+                ESP_LOGV(CommandDispatcher::TAG, "Last Command Sent: '%.*s' (from %.*s)",
+                         static_cast<int>(lastFrame.size()), lastFrame.data(),
+                         static_cast<int>(lastSource.size()), lastSource.data());
                 ESP_LOGV(CommandDispatcher::TAG, "Time Since Last Cmd: %.1fms", timeSinceLastCmd / 1000.0);
                 ESP_LOGV(CommandDispatcher::TAG, "Error Interval: %.1fms",
                          (lastErrorTimeCopy > 0) ? (currentTime - lastErrorTimeCopy) / 1000.0 : 0.0);
                 ESP_LOGV(CommandDispatcher::TAG, "Total Errors: %zu (?;=%zu E;=%zu O;=%zu)",
                          totalErrors, qErrors, eErrorsCnt, oErrorsCnt);
 
-                if (std::strstr(lastCmdCopy, "RM") != nullptr) {
+                if (lastFrame.find("RM") != std::string_view::npos) {
                     ESP_LOGV(CommandDispatcher::TAG, "Error followed RM command");
                 }
 
@@ -335,44 +343,37 @@ namespace radio {
                      "Processing error response '%s;' from radio",
                      command.command.c_str());
             
-            // Route 'E;'/'O;'/'?;' back to the CAT client whose request the radio is
-            // actually replying to, using the pendingRequests_ ring recorded above
-            // (see the isUsb()/isTcp() block earlier in this function) instead of
-            // always assuming CDC0. A ring miss -- nothing recorded for this prefix
-            // within PENDING_REQUEST_TTL_US, e.g. an unsolicited or stale frame, or
-            // the ring's 8 slots having wrapped under heavy traffic -- falls back to
-            // today's behaviour: 'E;'/'O;' still go to CDC0 via sendDirectResponse;
-            // '?;' falls back to the global queryTracker check (pre-existing
-            // behaviour) and is forwarded to CDC0 only if that also has a recent
-            // matching query, otherwise it is suppressed to avoid flooding clients.
+            // Route 'E;'/'O;'/'?;' back to the CAT client that sent the rejected frame
+            // (requester above) instead of always assuming CDC0. A ring miss -- nothing
+            // recorded for this prefix within PENDING_REQUEST_TTL_US, e.g. an unsolicited
+            // or stale frame, a frame ARCI sent itself, or the ring's 8 slots having
+            // wrapped under heavy traffic -- falls back: 'E;'/'O;' still go to CDC0 via
+            // sendDirectResponse; '?;' falls back to the global queryTracker check and is
+            // forwarded to CDC0 only if that also has a recent matching query, otherwise
+            // it is suppressed to avoid flooding clients.
             if (command.command != "?") {
-                std::optional<CommandSource> pendingSource;
-                if (std::strlen(lastCmdCopy) >= 2) {
-                    const std::string_view lastPrefix{lastCmdCopy, 2};
-                    pendingSource = findAndConsumePendingRequest(lastPrefix, currentTime);
-                }
-                if (pendingSource) {
+                if (requester) {
                     ESP_LOGV(CommandDispatcher::TAG, "Routing error response '%s;' to originating interface (source=%d)",
-                             command.command.c_str(), static_cast<int>(*pendingSource));
-                    radioManager.sendToSource(*pendingSource, command.originalMessage);
+                             command.command.c_str(), static_cast<int>(*requester));
+                    radioManager.sendToSource(*requester, command.originalMessage);
                 } else {
                     ESP_LOGV(CommandDispatcher::TAG, "Forwarding error response '%s;' to USB", command.command.c_str());
                     radioManager.sendDirectResponse(command.originalMessage);
                 }
-            } else if (std::strlen(lastCmdCopy) >= 2) {
-                const std::string_view prefix{lastCmdCopy, 2};
-                if (auto pendingSource = findAndConsumePendingRequest(prefix, currentTime)) {
-                    ESP_LOGV(CommandDispatcher::TAG, "Forwarding '?;' to originating interface - response to pending query '%.*s'", 2, lastCmdCopy);
-                    radioManager.sendToSource(*pendingSource, "?;");
+            } else if (lastFrame.size() >= 2) {
+                const std::string_view prefix = lastFrame.substr(0, 2);
+                if (requester) {
+                    ESP_LOGV(CommandDispatcher::TAG, "Forwarding '?;' to originating interface - response to pending query '%.*s'", 2, prefix.data());
+                    radioManager.sendToSource(*requester, "?;");
                 } else if (radioManager.getState().queryTracker.wasRecentlyQueried(prefix, currentTime)) {
                     // Ring miss (evicted by later traffic, or sent before this
                     // dispatcher instance's ring existed): fall back to the
                     // pre-existing global-tracker gate rather than newly
                     // suppressing a response a client may still be waiting on.
-                    ESP_LOGV(CommandDispatcher::TAG, "Forwarding '?;' to CDC0 (ring miss, queryTracker hit) - response to pending query '%.*s'", 2, lastCmdCopy);
+                    ESP_LOGV(CommandDispatcher::TAG, "Forwarding '?;' to CDC0 (ring miss, queryTracker hit) - response to pending query '%.*s'", 2, prefix.data());
                     radioManager.sendDirectResponse("?;");
                 } else {
-                    ESP_LOGV(CommandDispatcher::TAG, "Suppressing '?;' - no pending query for '%.*s'", 2, lastCmdCopy);
+                    ESP_LOGV(CommandDispatcher::TAG, "Suppressing '?;' - no pending query for '%.*s'", 2, prefix.data());
                 }
             } else {
                 ESP_LOGV(CommandDispatcher::TAG, "Suppressing '?;' - no command context");
@@ -387,15 +388,8 @@ namespace radio {
             if (ICommandHandler* handler = commandMap_[hashIdx]; handler != nullptr) {
                 ESP_LOGV(CommandDispatcher::TAG, "Found handler for '%s', calling handleCommand", command.command.c_str());
 
-                // Record command timing if it's a local command (will be sent to radio)
                 if (command.isUsb()) {
-                    {
-                        RtosLockGuard<RtosMutex> lock(statsMutex_);
-                        DispatcherStatistics::storeToBuf(stats_.lastCommandBeforeError, command.originalMessage);
-                        DispatcherStatistics::storeToBuf(stats_.lastCommandSource, RadioCommand::sourceName(command.source));
-                        stats_.recordCommandSent(esp_timer_get_time());
-                    }
-                    ESP_LOGV(CommandDispatcher::TAG, "LOCAL->RADIO: '%s' (via %s)",
+                    ESP_LOGV(CommandDispatcher::TAG, "LOCAL: '%s' (via %s)",
                              command.originalMessage.c_str(), handler->getDescription().data());
                 }
 
@@ -441,15 +435,8 @@ namespace radio {
         // Fallback: scan handlers (covers special cases or handlers without prefixes)
         for (const auto &handler: handlers_) {
             if (handler->canHandle(command)) {
-                // Record command timing if it's a local command (will be sent to radio)
                 if (command.isUsb()) {
-                    {
-                        RtosLockGuard<RtosMutex> lock(statsMutex_);
-                        DispatcherStatistics::storeToBuf(stats_.lastCommandBeforeError, command.originalMessage);
-                        DispatcherStatistics::storeToBuf(stats_.lastCommandSource, RadioCommand::sourceName(command.source));
-                        stats_.recordCommandSent(esp_timer_get_time());
-                    }
-                    ESP_LOGV(CommandDispatcher::TAG, "LOCAL->RADIO: '%s' (via fallback handler)",
+                    ESP_LOGV(CommandDispatcher::TAG, "LOCAL: '%s' (via fallback handler)",
                              command.originalMessage.c_str());
                 }
                 
@@ -518,13 +505,6 @@ namespace radio {
     DispatcherStatistics CommandDispatcher::getStatistics() const {
         RtosLockGuard<RtosMutex> lock(statsMutex_);
         return stats_;  // Returns a copy, safe to access from any task
-    }
-
-    void CommandDispatcher::recordCommandSentToRadio(const std::string_view command, const std::string_view source) {
-        RtosLockGuard<RtosMutex> lock(statsMutex_);
-        DispatcherStatistics::storeToBuf(stats_.lastCommandBeforeError, command);
-        DispatcherStatistics::storeToBuf(stats_.lastCommandSource, source);
-        stats_.recordCommandSent(esp_timer_get_time());
     }
 
     void CommandDispatcher::resetStatistics() {

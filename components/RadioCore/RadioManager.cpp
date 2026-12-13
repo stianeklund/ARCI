@@ -2,19 +2,16 @@
 #include <algorithm>
 #include <cinttypes>
 #include <cstdint>
-#include <cstring>
 #include <cstdlib>
 #include <memory>
 #include <string>
 #include "NvsManager.h"
-#include "DropLogThrottle.h"
 #include "ExtendedCommandHandler.h"
 #include "RadioCommand.h"
 #include "esp_err.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
-#include "freertos/queue.h"
 #include "freertos/task.h"
 #include "include/ForwardingPolicy.h"
 #include "FrequencyFormatter.h"
@@ -41,7 +38,6 @@
 #include "VoiceMessageCommandHandler.h"
 #include "include/CommandDispatcher.h"
 #include "MacroStorage.h"
-#include "DisplayLatencyProfiler.h"
 
 namespace radio
 {
@@ -130,7 +126,7 @@ namespace radio
     } // namespace
 
     RadioManager::RadioManager(ISerialChannel &radioSerial, ISerialChannel &usbSerial) :
-        radioSerial_(radioSerial), usbSerial_(usbSerial), pacedRadioSerial_(*this, radioSerial)
+        usbSerial_(usbSerial), pacedRadioSerial_(*this, radioSerial), radioTx_(radioSerial, state_)
     {
         commandDispatcher_ = std::make_unique<CommandDispatcher>();
 
@@ -200,43 +196,24 @@ namespace radio
         }
 #endif
 
-#ifndef CONFIG_RUN_UNIT_TESTS
-        // Radio-TX drainer: paces sends to the radio off every lock. Static queue so its
-        // storage is fixed at compile time (no heap growth). Unit-test builds skip this
-        // and send inline from sendRadioCommand, matching the inline boot/power-off paths.
-        radioTxQueue_ = xQueueCreateStatic(RADIO_TX_QUEUE_DEPTH, sizeof(RadioTxItem),
-                                           radioTxQueueStorage_, &radioTxQueueControl_);
-        if (radioTxQueue_ == nullptr)
+        // Radio-TX drainer: paces sends to the radio off every lock (unit-test builds
+        // write inline instead, see RadioTxScheduler::start).
+        if (radioTx_.start() != ESP_OK)
         {
-            // Non-fatal: sendRadioCommand degrades to a direct write when the queue is null.
-            ESP_LOGE(RadioManager::TAG, "Failed to create radio-TX queue; sends will bypass pacing");
-        }
-        else
-        {
-            // Priority 10: the drainer is blocked on the queue almost always and only does a
-            // short paced UART write when work arrives. No core affinity (main.cpp owns that).
-            result = xTaskCreate(radioTxDrainTask, "radio_tx", 4096, this, 10, &radioTxDrainTaskHandle_);
-            if (result != pdPASS)
-            {
-                ESP_LOGE(RadioManager::TAG, "Failed to create radio-TX drainer task");
-                vQueueDelete(radioTxQueue_);
-                radioTxQueue_ = nullptr;
 #ifdef CONFIG_RADIOCORE_MANUAL_KEEPALIVE
-                if (keepaliveTaskHandle_ != nullptr)
-                {
-                    vTaskDelete(keepaliveTaskHandle_);
-                    keepaliveTaskHandle_ = nullptr;
-                }
-#endif
-                if (txTimeoutTaskHandle_ != nullptr)
-                {
-                    vTaskDelete(txTimeoutTaskHandle_);
-                    txTimeoutTaskHandle_ = nullptr;
-                }
-                return ESP_FAIL;
+            if (keepaliveTaskHandle_ != nullptr)
+            {
+                vTaskDelete(keepaliveTaskHandle_);
+                keepaliveTaskHandle_ = nullptr;
             }
-        }
 #endif
+            if (txTimeoutTaskHandle_ != nullptr)
+            {
+                vTaskDelete(txTimeoutTaskHandle_);
+                txTimeoutTaskHandle_ = nullptr;
+            }
+            return ESP_FAIL;
+        }
 
         ESP_LOGI(RadioManager::TAG, "RadioManager tasks started successfully");
         return ESP_OK;
@@ -256,19 +233,6 @@ namespace radio
             ESP_LOGI(RadioManager::TAG, "Terminating manual keepalive task");
             vTaskDelete(keepaliveTaskHandle_);
             keepaliveTaskHandle_ = nullptr;
-        }
-#endif
-#ifndef CONFIG_RUN_UNIT_TESTS
-        if (radioTxDrainTaskHandle_ != nullptr)
-        {
-            ESP_LOGI(RadioManager::TAG, "Terminating radio-TX drainer task");
-            vTaskDelete(radioTxDrainTaskHandle_);
-            radioTxDrainTaskHandle_ = nullptr;
-        }
-        if (radioTxQueue_ != nullptr)
-        {
-            vQueueDelete(radioTxQueue_);
-            radioTxQueue_ = nullptr;
         }
 #endif
     }
@@ -1000,190 +964,6 @@ namespace radio
     }
 
 
-    bool RadioManager::validateRadioCommand(const std::string_view command) const
-    {
-        if (command.empty())
-        {
-            ESP_LOGE(RadioManager::TAG, "BLOCKED empty command to radio");
-            return false;
-        }
-        if (!command.ends_with(';'))
-        {
-            ESP_LOGE(RadioManager::TAG, "BLOCKED command missing semicolon: '%.*s'", (int)command.size(),
-                     command.data());
-            return false;
-        }
-        if (command.size() < 3)
-        {
-            ESP_LOGE(RadioManager::TAG, "BLOCKED command too short: len=%zu", command.size());
-            return false;
-        }
-        if (command.size() > RADIO_TX_CMD_MAX)
-        {
-            ESP_LOGE(RadioManager::TAG, "BLOCKED command too long: len=%zu (max=%zu)", command.size(),
-                     RADIO_TX_CMD_MAX);
-            return false;
-        }
-        for (const char c : command)
-        {
-            if (c < 32 && c != ';')
-            {
-                ESP_LOGE(RadioManager::TAG, "BLOCKED command with invalid char (ASCII %d)", (int)c);
-                return false;
-            }
-        }
-        return true;
-    }
-
-    bool RadioManager::sendRadioCommand(const std::string_view command) const
-    {
-        if (!validateRadioCommand(command))
-        {
-            return false;
-        }
-        // Special tracking for ID commands
-        if (command.find("ID;") != std::string_view::npos)
-        {
-            ESP_LOGW(RadioManager::TAG, "WARNING: ID command being sent to radio! This should be handled locally!");
-            ESP_LOGW(RadioManager::TAG, "Stack trace needed to find source of ID; command");
-        }
-        // Central power-off gate: after a user PS0 any other traffic (PC CAT polls
-        // and sets, panel actions, background queries) wakes the RRC-1258 back up.
-        // Applies in both build modes; a suppressed frame is policy, not a drop.
-        if (state_.powerOffRequestTime.load() > 0 && !isAllowedWhilePoweredOff(command))
-        {
-            ESP_LOGD(RadioManager::TAG, "Power off: suppressed radio frame '%.*s'", (int)command.size(),
-                     command.data());
-            static uint64_t lastSuppressLogUs = 0;
-            const uint64_t nowUs = esp_timer_get_time();
-            if (nowUs - lastSuppressLogUs > 1'000'000) // at most once per second
-            {
-                lastSuppressLogUs = nowUs;
-                ESP_LOGI(RadioManager::TAG, "User power-off: suppressing radio traffic (e.g. '%.*s')",
-                         (int)command.size(), command.data());
-            }
-            return true;
-        }
-
-#ifdef CONFIG_RUN_UNIT_TESTS
-        // Unit-test builds do not start the async drainer (see startTasks), so send
-        // inline for deterministic mock-serial assertions. Mirrors the inline
-        // boot / power-off paths that are guarded the same way. No pacing needed:
-        // tests are single-threaded against a mock and must not stall on vTaskDelay.
-        // This is fire-and-forget by contract (matches the production enqueue
-        // path below, which also cannot report a downstream write failure), so
-        // the inline mock write's own result is not propagated here.
-        commandDispatcher_->recordCommandSentToRadio(command);
-        radioSerial_.sendMessage(command);
-        return true;
-#else
-        // Enqueue only; the drainer paces and writes. Never blocks the caller (which may
-        // hold dispatchMutex_): on a full queue we drop and account it, not park the lock.
-        if (radioTxQueue_ == nullptr)
-        {
-            // Queue creation failed at startup: degrade to a direct write so commands
-            // are not silently lost. Rare; logged once at startup.
-            commandDispatcher_->recordCommandSentToRadio(command);
-            radioSerial_.sendMessage(command);
-            return true;
-        }
-
-        // An absolute FA/FB set supersedes any earlier unsent one: keep at most one per VFO
-        // in the queue so encoder tuning cannot fill it (see RadioTxCoalescer).
-        if (const auto kind = RadioTxCoalescer::classify(command); kind != RadioTxCoalescer::Kind::None)
-        {
-            return enqueueCoalescedRadioSet(kind, command);
-        }
-
-        bool queued = false;
-        {
-            RtosLockGuard<RtosMutex> lock(radioTxEnqueueMutex_);
-            queued = enqueueNormalFrameLocked(command, esp_timer_get_time());
-        }
-        if (!queued)
-        {
-            recordRadioTxDrop(command);
-        }
-        return queued;
-#endif
-    }
-
-    bool RadioManager::enqueueNormalFrameLocked(const std::string_view command, const uint64_t nowUs) const
-    {
-        RadioTxItem item{};
-        std::memcpy(item.data, command.data(), command.size());
-        item.len = static_cast<uint8_t>(command.size());
-        item.coalesced = RadioTxCoalescer::Kind::None;
-        item.enqueueUs = nowUs;
-        item.seq = radioTxBarrier_.stamp();
-        if (xQueueSend(radioTxQueue_, &item, 0) != pdTRUE)
-        {
-            return false;
-        }
-        // This frame now sits behind any queued FA/FB marker: a later set must not
-        // replace that marker's frame, or it would reach the radio before this frame.
-        radioTxCoalescer_.close();
-        return true;
-    }
-
-    bool RadioManager::enqueueCoalescedRadioSet(const RadioTxCoalescer::Kind kind, const std::string_view command) const
-    {
-        const uint64_t nowUs = esp_timer_get_time();
-        bool queued = false;
-        {
-            // offer + enqueue under one lock: a concurrent producer must never replace
-            // the frame of a marker that is about to fail and be discarded, and the
-            // close() of a normal frame must not interleave with an offer.
-            RtosLockGuard<RtosMutex> lock(radioTxEnqueueMutex_);
-            switch (radioTxCoalescer_.offer(kind, command, nowUs))
-            {
-            case RadioTxCoalescer::Offer::Replaced:
-                return true; // its marker is already queued, nothing queued after it
-
-            case RadioTxCoalescer::Offer::SendPlain:
-                // The marker of this kind is closed (a normal frame is queued behind it)
-                // and still holds its frame: this set queues behind that normal frame.
-                queued = enqueueNormalFrameLocked(command, nowUs);
-                break;
-
-            case RadioTxCoalescer::Offer::NeedsMarker:
-            {
-                RadioTxItem marker{};
-                marker.len = 0;
-                marker.coalesced = kind;
-                marker.enqueueUs = nowUs;
-                marker.seq = radioTxBarrier_.stamp();
-                queued = xQueueSend(radioTxQueue_, &marker, 0) == pdTRUE;
-                if (!queued)
-                {
-                    radioTxCoalescer_.discard(kind);
-                }
-                break;
-            }
-            }
-        }
-        if (!queued)
-        {
-            recordRadioTxDrop(command);
-        }
-        return queued;
-    }
-
-    void RadioManager::recordRadioTxDrop(const std::string_view command) const
-    {
-        radioTxDropCount_.fetch_add(1, std::memory_order_relaxed);
-        DisplayLatencyProfiler::instance().markRadioTxDrop();
-        // Rate-limit the warning: a full queue is a burst symptom and would otherwise
-        // spam the log at the exact moment the system is already under load. One line
-        // per second at most, carrying the drops folded into it.
-        static DropLogThrottle dropLog;
-        if (const uint32_t drops = dropLog.recordDrop(esp_timer_get_time()); drops > 0)
-        {
-            ESP_LOGW(RadioManager::TAG, "Radio-TX queue full: %lu dropped in last interval (latest '%.*s')",
-                     static_cast<unsigned long>(drops), static_cast<int>(command.size()), command.data());
-        }
-    }
-
     bool RadioManager::sendRadioCommand(const char *command) const
     {
         if (command == nullptr)
@@ -1192,188 +972,6 @@ namespace radio
             return false;
         }
         return sendRadioCommand(std::string_view{command});
-    }
-
-    bool RadioManager::sendBackgroundRadioCommand(const std::string_view command) const
-    {
-        // radioTxQueue_ is null in unit-test builds and after a failed queue creation;
-        // sendRadioCommand then writes inline, so there is no headroom to wait for.
-        while (radioTxQueue_ != nullptr && state_.powerOn.load() &&
-               !hasBackgroundTxHeadroom(uxQueueSpacesAvailable(radioTxQueue_)))
-        {
-            vTaskDelay(1); // the drainer frees a slot every 1-2 ticks
-        }
-        if (!state_.powerOn.load())
-        {
-            return false;
-        }
-        return sendRadioCommand(command);
-    }
-
-    bool RadioManager::sendUrgentRadioCommand(const std::string_view command) const
-    {
-        if (!validateRadioCommand(command))
-        {
-            return false;
-        }
-
-#ifdef CONFIG_RUN_UNIT_TESTS
-        // Same inline path as sendRadioCommand, but the actual serial result is
-        // propagated (rather than assumed true): callers of this urgent path
-        // (e.g. handleRX) must be able to observe a genuine delivery failure
-        // and keep TX ownership, which a hardcoded true would make untestable.
-        commandDispatcher_->recordCommandSentToRadio(command);
-        return radioSerial_.sendMessage(command) == ESP_OK;
-#else
-        if (radioTxQueue_ == nullptr)
-        {
-            commandDispatcher_->recordCommandSentToRadio(command);
-            return radioSerial_.sendMessage(command) == ESP_OK;
-        }
-
-        RadioTxItem item{};
-        std::memcpy(item.data, command.data(), command.size());
-        item.len = static_cast<uint8_t>(command.size());
-        item.coalesced = RadioTxCoalescer::Kind::None;
-        item.enqueueUs = esp_timer_get_time();
-
-        // RX (and other safety commands routed through this helper) must not be
-        // silently dropped like a normal paced send: jump the queue via
-        // xQueueSendToFront, and if it is still saturated, bypass pacing
-        // entirely with a direct write rather than risk leaving the radio
-        // transmitting. Jumping the queue would let RX overtake a TX queued
-        // before it (radio ends up keyed), so RX first raises the barrier that
-        // cancels every TX frame stamped so far, queued or held by the drainer.
-        // Front insertion leaves the coalescer slots open: nothing is queued
-        // behind the markers.
-        bool queued = false;
-        {
-            RtosLockGuard<RtosMutex> lock(radioTxEnqueueMutex_);
-            if (RadioTxBarrier::isUnkeyFrame(command))
-            {
-                radioTxBarrier_.raise();
-            }
-            item.seq = radioTxBarrier_.stamp();
-            queued = xQueueSendToFront(radioTxQueue_, &item, 0) == pdTRUE;
-        }
-        if (!queued)
-        {
-            ESP_LOGE(RadioManager::TAG, "urgent radio command '%.*s' queue full, writing directly",
-                     (int)command.size(), command.data());
-            // Shares the drainer's wire/commit lock: a TX the drainer approved before
-            // this RX raised the barrier finishes first, and one checked after waits
-            // and sees the barrier. Lock order: wire -> enqueue; enqueue is released above.
-            RtosLockGuard<RtosMutex> wireLock(radioTxWireMutex_);
-            commandDispatcher_->recordCommandSentToRadio(command);
-            return radioSerial_.sendMessage(command) == ESP_OK;
-        }
-        return true;
-#endif
-    }
-
-    void RadioManager::radioTxDrainTask(void *pvParameters)
-    {
-        auto *self = static_cast<RadioManager *>(pvParameters);
-        ESP_LOGD(RadioManager::TAG, "Radio-TX drainer task started (min gap: %llu us)",
-                 static_cast<unsigned long long>(RADIO_TX_MIN_GAP_US));
-
-        RadioTxItem item{};
-        // Block until work arrives; the task is deleted externally at shutdown (same
-        // lifecycle as the other RadioManager tasks). lastRadioTxUs_ is owned solely by
-        // this task, so the min-gap pacing needs no lock.
-        while (true)
-        {
-            if (xQueueReceive(self->radioTxQueue_, &item, portMAX_DELAY) != pdTRUE)
-            {
-                continue;
-            }
-
-            // Enforce the gap between the starts of two writes to the radio.
-            //
-            // At CONFIG_FREERTOS_HZ=100 (10 ms tick) the finest sleep is one tick and a
-            // vTaskDelay() can wake up to one tick early relative to a sub-tick remaining
-            // duration. Loop, re-checking esp_timer_get_time() each wake, so writes are
-            // never closer than RADIO_TX_MIN_GAP_US - RADIO_TX_GAP_WAKE_SLACK_US; in
-            // steady state that is one write per tick (see radioTxPacingRemainingUs).
-            uint64_t pacingUs = 0;
-            if (radioTxPacingRemainingUs(self->lastRadioTxUs_, esp_timer_get_time()) > 0)
-            {
-                const uint64_t pacingStartUs = esp_timer_get_time();
-                uint64_t remainingUs = 0;
-                while ((remainingUs = radioTxPacingRemainingUs(self->lastRadioTxUs_, esp_timer_get_time())) > 0)
-                {
-                    TickType_t ticks = pdMS_TO_TICKS((remainingUs + 999) / 1000);
-                    if (ticks == 0)
-                    {
-                        ticks = 1; // never spin; a 1-tick block is the finest sleep available
-                    }
-                    vTaskDelay(ticks);
-                }
-                pacingUs = esp_timer_get_time() - pacingStartUs;
-            }
-
-            // Decided after pacing, right before the write, under the wire/commit lock
-            // shared with the urgent direct-write fallback (order: wire -> enqueue):
-            //  - a coalesced marker fetches the newest FA/FB set now, so the radio gets
-            //    the latest value and later sets can queue a fresh marker;
-            //  - a TX frame an RX overtook while it waited (queued or held here during
-            //    the pacing sleep) is dropped, so the radio never sees RX; then TX;.
-            // The enqueue lock is released before the UART write; the wire lock is held
-            // until the write returns, so an approved TX cannot be overtaken by a direct RX.
-            bool cancelled = false;
-            bool taken = true;
-            {
-                RtosLockGuard<RtosMutex> wireLock(self->radioTxWireMutex_);
-                {
-                    RtosLockGuard<RtosMutex> lock(self->radioTxEnqueueMutex_);
-                    if (item.coalesced != RadioTxCoalescer::Kind::None)
-                    {
-                        RadioTxCoalescer::Frame frame{};
-                        taken = self->radioTxCoalescer_.take(item.coalesced, frame);
-                        if (taken)
-                        {
-                            std::memcpy(item.data, frame.data, frame.len);
-                            item.len = frame.len;
-                            item.enqueueUs = frame.firstOfferUs;
-                        }
-                    }
-                    cancelled = taken &&
-                                self->radioTxBarrier_.cancels(std::string_view{item.data, item.len}, item.seq);
-                }
-                if (taken && !cancelled)
-                {
-                    const std::string_view command{item.data, item.len};
-                    self->lastRadioTxUs_ = esp_timer_get_time();
-                    self->commandDispatcher_->recordCommandSentToRadio(command);
-                    self->radioSerial_.sendMessage(command);
-                }
-            }
-
-            const std::string_view command{item.data, item.len};
-            if (!taken)
-            {
-                continue; // defensive: a marker always has a pending frame
-            }
-            if (cancelled)
-            {
-                ESP_LOGW(RadioManager::TAG, "Dropped '%.*s': an RX was requested after it was queued",
-                         static_cast<int>(command.size()), command.data());
-                continue;
-            }
-
-            // queueLatency means enqueue -> wire (queue wait + this send's pacing). For a
-            // coalesced set it is measured from the oldest superseded set.
-            DisplayLatencyProfiler::instance().markRadioTx(esp_timer_get_time() - item.enqueueUs, pacingUs);
-
-            if (self->state_.isTx.load() &&
-                self->state_.getTxOwner() == static_cast<int>(CommandSource::Remote))
-            {
-                ESP_LOGD(RadioManager::TAG, "TXMON: remote TX active -> command '%.*s'", (int)command.size(),
-                         command.data());
-            }
-            ESP_LOGD(RadioManager::TAG, "SEND->RADIO: '%.*s' (len=%zu)", (int)command.size(), command.data(),
-                     command.size());
-        }
     }
 
     uint64_t RadioManager::getCurrentTimestamp() { return esp_timer_get_time(); }
@@ -1394,11 +992,11 @@ namespace radio
     void RadioManager::runBootSync(RadioManager *self)
     {
         // Pacing: the radio-TX drainer is the rate limiter. It spaces wire writes by
-        // RADIO_TX_MIN_GAP_US so the TS-590SG never sees commands faster than it can
-        // process them (otherwise it answers ?;). This task enqueues ~137 commands, far
-        // more than RADIO_TX_QUEUE_DEPTH, so every send goes through
+        // RadioTxScheduler::MIN_GAP_US so the TS-590SG never sees commands faster than it
+        // can process them (otherwise it answers ?;). This task enqueues ~137 commands, far
+        // more than RadioTxScheduler::QUEUE_DEPTH, so every send goes through
         // sendBackgroundRadioCommand: it waits for queue headroom and always leaves
-        // RADIO_TX_INTERACTIVE_RESERVE slots free, so the burst follows the drain rate
+        // RadioTxScheduler::INTERACTIVE_RESERVE slots free, so the burst follows the drain rate
         // instead of filling the queue, and CAT client / panel traffic is not dropped
         // while the sync is in flight.
         //

@@ -45,6 +45,7 @@ extern "C" void run_button_handler_tests(void);
 extern "C" void run_radiocat_handler_tests(void);
 extern "C" void run_cat_parser_utils_tests(void);
 extern "C" void run_radiomanager_cat_tests(void);
+extern "C" void run_radio_tx_scheduler_tests(void);
 extern "C" void run_encoder_handler_tests(void);
 extern "C" void run_radio_macro_manager_tests(void);
 extern "C" void run_cat_parser_tests(void);
@@ -71,6 +72,7 @@ extern "C" void run_all_tests(void) {
     runTestSuiteWithFailureTracking("CAT Parser Utils", run_cat_parser_utils_tests);
     runTestSuiteWithFailureTracking("Radio CAT Handler", run_radiocat_handler_tests);
     runTestSuiteWithFailureTracking("RadioManager CAT", run_radiomanager_cat_tests);
+    runTestSuiteWithFailureTracking("RadioTxScheduler", run_radio_tx_scheduler_tests);
     runTestSuiteWithFailureTracking("CAT Parser", run_cat_parser_tests);
     runTestSuiteWithFailureTracking("CAT Parser Frame", run_cat_parser_frame_tests);
     runTestSuiteWithFailureTracking("Cache", run_cache_tests); // Consolidated cache tests

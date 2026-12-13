@@ -41,11 +41,11 @@ struct DispatcherStatistics {
     size_t eErrors{0};                   // "E;" responses  
     size_t oErrors{0};                   // "O;" responses
     uint64_t lastErrorTime{0};           // Last error timestamp (microseconds)
-    uint64_t lastCommandTime{0};         // Last command sent timestamp (microseconds)
+    uint64_t lastCommandTime{0};         // Wire time of the last radio write before the latest error (microseconds)
     static constexpr size_t CMD_BUF_SIZE = 32;  // CAT commands are short (typically 3-15 chars)
-    char lastCommandBeforeError[CMD_BUF_SIZE]{};  // Command that preceded the error (fixed buffer, no heap)
-    char lastCommandSource[CMD_BUF_SIZE]{};       // Source interface of the command (fixed buffer, no heap)
-    uint64_t lastCommandBeforeErrorTime{0}; // Timestamp of the command that preceded the error (microseconds)
+    char lastCommandBeforeError[CMD_BUF_SIZE]{};  // Last frame written to the radio before the error (fixed buffer, no heap)
+    char lastCommandSource[CMD_BUF_SIZE]{};       // CAT client that requested that frame, or "Internal" (fixed buffer, no heap)
+    uint64_t lastCommandBeforeErrorTime{0}; // Wire time of lastCommandBeforeError (microseconds)
     uint64_t firstErrorTime{0};          // First error timestamp, used for the true overall interval
     uint64_t averageErrorInterval{0};    // Overall mean interval between errors
     size_t errorBursts{0};               // Number of distinct <5s burst groups detected
@@ -225,8 +225,9 @@ struct DispatcherStatistics {
         return count;
     }
 
-    void recordCommandSent(const uint64_t currentTime) {
-        lastCommandTime = currentTime;
+    // Wire time of the radio write the next recordError() attributes (0 = none).
+    void recordCommandSent(const uint64_t writeUs) {
+        lastCommandTime = writeUs;
     }
 };
 
@@ -277,16 +278,6 @@ public:
     DispatcherStatistics getStatistics() const;
 
     /**
-     * @brief Record that a command was sent to the radio (for error diagnostics)
-     * Called from RadioManager::sendRadioCommand to track all commands sent to the radio,
-     * not just those dispatched through handlers.
-     * Only records the timestamp; command/source strings are captured lazily on error.
-     * @param command The command string (stored in fixed buffer, no heap allocation)
-     * @param source Human-readable source identifier (e.g. "Internal", "UsbCdc0")
-     */
-    void recordCommandSentToRadio(std::string_view command, std::string_view source = "Internal");
-
-    /**
      * @brief Reset statistics (thread-safe)
      */
     void resetStatistics();
@@ -320,12 +311,14 @@ private:
     DispatcherStatistics stats_;
     mutable RtosMutex statsMutex_;  // Protects only the non-atomic error/timing/string fields of stats_ (counters are atomic)
 
-    // Small ring of recently-sent local (CAT-client) requests, used to route the
-    // radio's '?;' / 'E;' / 'O;' error replies back to the interface that actually
-    // sent the offending command instead of always assuming CDC0. Populated in
-    // dispatchCommand for every local Set/Read that reaches the radio
-    // (command.shouldSendToRadio()); Display/Panel/Macro sources are never
-    // recorded, since they are not USB/TCP CAT-client destinations. Protected by
+    // Small ring of recent local (CAT-client) requests, used to route the radio's
+    // '?;' / 'E;' / 'O;' error replies back to the interface that sent the rejected
+    // frame instead of always assuming CDC0. The rejected frame is the last one written
+    // to the radio (RadioManager::lastRadioWrite); its prefix selects the entry.
+    // Populated in dispatchCommand for every USB/TCP Set/Read
+    // (command.shouldSendToRadio()), including reads later answered from the cache;
+    // Display/Panel/Macro sources are never recorded, since they are not USB/TCP
+    // CAT-client destinations. Protected by
     // statsMutex_ (already the small-scope mutex guarding the adjacent
     // error/timing fields, so no dedicated mutex is introduced).
     struct PendingLocalRequest {
