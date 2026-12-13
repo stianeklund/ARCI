@@ -54,7 +54,8 @@ public:
     static void notifyRxAvailable(uint8_t instance);
 
     // TinyUSB-task hooks. A DTR edge (host app opened or closed the port)
-    // discards buffered TX; a mount/unmount forgets the host's DTR state.
+    // discards buffered TX; a mount/unmount forgets the host's DTR state and
+    // discards buffered TX on both instances.
     static void onLineStateChanged(uint8_t instance, bool dtr);
     static void onBusStateChanged();
 
@@ -66,7 +67,7 @@ private:
     //   2. A per-instance one-shot esp_timer (m_tx_drain_timer) that re-arms
     //      itself while the ring is non-empty, so the tail of a burst gets
     //      pushed out even with no further writes.
-    //   A DTR edge (port open/close) discards the ring instead (onLineStateChanged).
+    //   A DTR edge or a bus attach/detach discards the ring instead (discardPendingTx).
     //   The re-arm interval backs off exponentially (2 ms, 4 ms, ... capped at
     //   64 ms) each time a drain attempt moves zero bytes, e.g. a lenient-mode
     //   connection left open with the host not reading: without backoff that
@@ -98,6 +99,9 @@ private:
     // Core drain; caller MUST already hold m_tx_mutex[instance]. Non-blocking.
     // Returns the number of bytes moved into the TinyUSB FIFO.
     static size_t txDequeueToUsbLocked(uint8_t instance);
+    // Empties the ring and the TinyUSB FIFO under m_tx_mutex[instance] (bounded
+    // wait); reason is logged.
+    static void discardPendingTx(uint8_t instance, const char* reason);
     // Arms (or re-arms) the per-instance drain timer using the current
     // backoff interval (m_tx_drain_interval_us[instance]). Ignores
     // ESP_ERR_INVALID_STATE (timer already armed).
