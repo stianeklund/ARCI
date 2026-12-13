@@ -484,20 +484,18 @@ bool InterfaceSystemCommandHandler::handleSR(const RadioCommand &cmd, ISerialCha
     return false;
 }
 
-bool InterfaceSystemCommandHandler::handleLK(const RadioCommand &cmd, ISerialChannel &radioSerial,
+bool InterfaceSystemCommandHandler::handleLK(const RadioCommand &cmd, ISerialChannel & /*radioSerial*/,
                                              ISerialChannel &usbSerial, RadioManager &rm) const
 {
-    // LK: the radio's lock (LKP1P2;, P2 always 0). ARCI's own ENT-long-press panel lock is
-    // separate, so reads are answered by the radio, never from local state.
+    // LK: panel lock. On a TS-590SG it stops the front panel taking input; for ARCI the
+    // front panel in front of the operator is ARCI's own, so LK is ARCI's panel lock (the
+    // same state ENT long-press toggles). Locking the remote radio's panel would gain
+    // nothing, so LK never reaches the radio and the radio's own LK state is not reported.
     auto &state = rm.getState();
 
     if (isQuery(cmd)) {
-        if (shouldSendToRadio(cmd)) {
-            const uint64_t timestamp = esp_timer_get_time();
-            state.queryTracker.recordQuery("LK", timestamp);
-            rm.noteQueryOrigin("LK", cmd.source, timestamp);
-            sendToRadio(radioSerial, cmd.originalMessage);
-        }
+        const bool locked = state.panelLock.load(std::memory_order_relaxed);
+        respondToSource(cmd, formatLKResponse(locked ? LK_ON : LK_OFF), usbSerial, rm);
         return true;
     }
 
@@ -507,23 +505,15 @@ bool InterfaceSystemCommandHandler::handleLK(const RadioCommand &cmd, ISerialCha
             ESP_LOGW(TAG, "LK set rejected by spec: %s", cmd.originalMessage.c_str());
             return false;
         }
-        const int lockState = cmd.originalMessage[2] - '0';
-
-        ESP_LOGD(TAG, "Panel lock: %s", lockState == LK_ON ? "LOCKED" : "UNLOCKED");
-        state.panelLock.store(lockState == LK_ON, std::memory_order_relaxed);
-
-        if (shouldSendToRadio(cmd)) {
-            sendToRadio(radioSerial, formatLKResponse(lockState));
-        }
+        const bool locked = cmd.originalMessage[2] - '0' == LK_ON;
+        state.panelLock.store(locked, std::memory_order_relaxed);
+        ESP_LOGI(TAG, "CAT LK: panel %s", locked ? "LOCKED" : "UNLOCKED");
         return true;
     }
 
     if (cmd.type == CommandType::Answer) {
-        if (!cat::spec::validate(cmd.originalMessage, cat::spec::FrameKind::Answer)) {
-            ESP_LOGW(TAG, "LK answer rejected by spec: %s", cmd.originalMessage.c_str());
-            return true;
-        }
-        routeAnswerResponse(cmd, cmd.originalMessage, usbSerial, rm);
+        // The radio's own panel lock is not ARCI's: consume it without routing
+        ESP_LOGD(TAG, "Radio LK answer ignored: %s", cmd.originalMessage.c_str());
         return true;
     }
 
