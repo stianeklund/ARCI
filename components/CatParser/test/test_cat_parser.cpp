@@ -40,7 +40,7 @@ void test_getPrefix_valid_commands() {
     TEST_ASSERT_TRUE(ParserUtils::getPrefix("FA;") == "FA");
     TEST_ASSERT_TRUE(ParserUtils::getPrefix("MD1;") == "MD");
     TEST_ASSERT_TRUE(ParserUtils::getPrefix("TX;") == "TX");
-    TEST_ASSERT_TRUE(ParserUtils::getPrefix("IF00014150000;") == "IF");
+    TEST_ASSERT_TRUE(ParserUtils::getPrefix("IF00014150000      000000003020010080;") == "IF");
     
 }
 
@@ -106,7 +106,7 @@ void test_validate_MD_parameters() {
 void test_handle_long_commands() {
     
     // Test handling of very long commands
-    std::string longCommand = "IF00014150000                    000000003020010080;";
+    std::string longCommand = "MR0 0500014074000200000000000000000000000PSK31 20;";
     TEST_ASSERT_TRUE(ParserUtils::isValidCAT(longCommand));
     
 }
@@ -114,7 +114,7 @@ void test_handle_long_commands() {
 void test_handle_special_characters() {
     
     // Test handling of commands with spaces and special characters
-    std::string ifCommand = "IF00014150000      +00000003020010080;";
+    std::string ifCommand = "IF00014150000     +000000003020010080;";
     TEST_ASSERT_TRUE(ParserUtils::isValidCAT(ifCommand));
     
 }

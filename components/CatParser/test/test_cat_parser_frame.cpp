@@ -171,13 +171,13 @@ void test_frame_AS_field_split() {
 }
 
 // PL splits into two 3-wide fields: P1P1P1 (input) + P2P2P2 (output).
-// spec PL format: "PLP1P1P1P2P2P2;". Frame "PL100200;" -> "100" + "200".
+// spec PL format: "PLP1P1P1P2P2P2;". Frame "PL100050;" -> "100" + "050".
 void test_frame_PL_field_split() {
-    const RadioCommand cmd = parseSingle("PL100200;", CommandSource::UsbCdc0);
+    const RadioCommand cmd = parseSingle("PL100050;", CommandSource::UsbCdc0);
     TEST_ASSERT_EQUAL(CommandType::Set, cmd.type);
     TEST_ASSERT_EQUAL_INT(2, static_cast<int>(cmd.getParamCount()));
     TEST_ASSERT_TRUE(cmd.getParamFast(0)->asString() == "100");
-    TEST_ASSERT_TRUE(cmd.getParamFast(1)->asString() == "200");
+    TEST_ASSERT_TRUE(cmd.getParamFast(1)->asString() == "050");
 }
 
 // PA ANSWER form splits into two 1-wide fields P1P2 (e.g. radio reply "PA10;").
