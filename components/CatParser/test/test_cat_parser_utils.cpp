@@ -226,6 +226,16 @@ void test_spec_validate_rejects_wrong_kind_and_framing() {
     TEST_ASSERT_FALSE(radio::cat::spec::validate("fa;", FrameKind::Read));
 }
 
+// FR and FT share P1 0/1/2, but FT cannot select Memory Channel mode: an FT set takes
+// 0/1 only, while the answer keeps the shared 0/1/2.
+void test_spec_ft_set_excludes_memory_channel() {
+    TEST_ASSERT_TRUE(radio::cat::spec::validate("FT0;", FrameKind::Set));
+    TEST_ASSERT_TRUE(radio::cat::spec::validate("FT1;", FrameKind::Set));
+    TEST_ASSERT_FALSE(radio::cat::spec::validate("FT2;", FrameKind::Set));
+    TEST_ASSERT_TRUE(radio::cat::spec::validate("FT2;", FrameKind::Answer));
+    TEST_ASSERT_TRUE(radio::cat::spec::validate("FR2;", FrameKind::Set));
+}
+
 // Shapes that only work because the generator handles a spec quirk.
 void test_spec_validate_accepts_spec_quirks() {
     TEST_ASSERT_TRUE(radio::cat::spec::validate("MR0  5;", FrameKind::Read));    // space-padded channel
@@ -413,6 +423,7 @@ extern "C" void run_cat_parser_utils_tests(void) {
     RUN_TEST(test_spec_validate_rejects_wrong_kind_and_framing);
     RUN_TEST(test_spec_validate_accepts_spec_quirks);
     RUN_TEST(test_spec_literal_forms_per_manual);
+    RUN_TEST(test_spec_ft_set_excludes_memory_channel);
     RUN_TEST(test_spec_lookups);
 
     RUN_TEST(test_spec_every_set_form_round_trips);
