@@ -30,34 +30,49 @@ bool WiFiManager::initialize() {
     }
     
     ESP_LOGI(TAG, "Initializing WiFi subsystem");
-    
-    // Initialize NVS if needed
+
+    // Every failure below is recoverable for the firmware as a whole: return
+    // false so the caller runs without WiFi instead of aborting the boot.
+    const auto fail = [this](const char* step, esp_err_t err) {
+        ESP_LOGE(TAG, "WiFi init failed at %s: %s", step, esp_err_to_name(err));
+        cleanup();
+        return false;
+    };
+
+    // Initialize NVS if needed (the WiFi driver stores calibration data there)
     esp_err_t ret = nvs_flash_init();
     if (ret == ESP_ERR_NVS_NO_FREE_PAGES || ret == ESP_ERR_NVS_NEW_VERSION_FOUND) {
-        ESP_ERROR_CHECK(nvs_flash_erase());
-        ret = nvs_flash_init();
+        ret = nvs_flash_erase();
+        if (ret == ESP_OK) {
+            ret = nvs_flash_init();
+        }
     }
-    ESP_ERROR_CHECK(ret);
-    
+    if (ret != ESP_OK) {
+        return fail("nvs_flash_init", ret);
+    }
+
     // Create event group for WiFi events
     wifiEventGroup_ = xEventGroupCreate();
     if (!wifiEventGroup_) {
-        ESP_LOGE(TAG, "Failed to create WiFi event group");
-        return false;
+        return fail("xEventGroupCreate", ESP_ERR_NO_MEM);
     }
-    
+
     // Initialize TCP/IP adapter
-    ESP_ERROR_CHECK(esp_netif_init());
-    
-    // Create default event loop
-    ESP_ERROR_CHECK(esp_event_loop_create_default());
-    
+    ret = esp_netif_init();
+    if (ret != ESP_OK) {
+        return fail("esp_netif_init", ret);
+    }
+
+    // Create default event loop; another component may already have created it
+    ret = esp_event_loop_create_default();
+    if (ret != ESP_OK && ret != ESP_ERR_INVALID_STATE) {
+        return fail("esp_event_loop_create_default", ret);
+    }
+
     // Create WiFi station netif
     netifSta_ = esp_netif_create_default_wifi_sta();
     if (!netifSta_) {
-        ESP_LOGE(TAG, "Failed to create WiFi station netif");
-        cleanup();
-        return false;
+        return fail("esp_netif_create_default_wifi_sta", ESP_FAIL);
     }
 
     // Set custom hostname if configured
@@ -74,16 +89,27 @@ bool WiFiManager::initialize() {
 
     // Initialize WiFi with default config
     wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
-    ESP_ERROR_CHECK(esp_wifi_init(&cfg));
-    
+    ret = esp_wifi_init(&cfg);
+    if (ret != ESP_OK) {
+        return fail("esp_wifi_init", ret);
+    }
+    driverInitialized_ = true;
+
     // Register event handlers
-    ESP_ERROR_CHECK(esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, 
-                                               &WiFiManager::wifiEventHandler, this));
-    ESP_ERROR_CHECK(esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, 
-                                               &WiFiManager::ipEventHandler, this));
-    
+    ret = esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, &WiFiManager::wifiEventHandler, this);
+    if (ret != ESP_OK) {
+        return fail("register WIFI_EVENT handler", ret);
+    }
+    ret = esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, &WiFiManager::ipEventHandler, this);
+    if (ret != ESP_OK) {
+        return fail("register IP_EVENT handler", ret);
+    }
+
     // Set WiFi mode to station
-    ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
+    ret = esp_wifi_set_mode(WIFI_MODE_STA);
+    if (ret != ESP_OK) {
+        return fail("esp_wifi_set_mode", ret);
+    }
 
 #ifdef CONFIG_WIFI_AUTO_RECONNECT
     // Create the one-shot timer used to drive backoff reconnects.
@@ -141,13 +167,28 @@ bool WiFiManager::connect() {
     wifiConfig.sta.scan_method = WIFI_ALL_CHANNEL_SCAN;
     wifiConfig.sta.sort_method = WIFI_CONNECT_AP_BY_SIGNAL;
     
-    ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &wifiConfig));
-    
+    esp_err_t err = esp_wifi_set_config(WIFI_IF_STA, &wifiConfig);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "WiFi set_config failed: %s", esp_err_to_name(err));
+        return false;
+    }
+
     // Start WiFi
-    ESP_ERROR_CHECK(esp_wifi_start());
-    
+    err = esp_wifi_start();
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "WiFi start failed: %s", esp_err_to_name(err));
+        return false;
+    }
+
+    // Modem sleep delays inbound frames by up to a DTIM interval (100s of ms),
+    // which is visible as CAT latency on the TCP bridges. Stay awake.
+    err = esp_wifi_set_ps(WIFI_PS_NONE);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "Failed to disable WiFi power save: %s", esp_err_to_name(err));
+    }
+
     // Connect to AP
-    esp_err_t err = esp_wifi_connect();
+    err = esp_wifi_connect();
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "WiFi connect failed: %s", esp_err_to_name(err));
         return false;
@@ -165,6 +206,7 @@ void WiFiManager::disconnect() {
     ESP_LOGI(TAG, "Disconnecting from WiFi");
     esp_wifi_disconnect();
     status_.store(WiFiStatus::DISCONNECTED);
+    xEventGroupClearBits(wifiEventGroup_, WIFI_CONNECTED_BIT);
 }
 
 WiFiStatus WiFiManager::getStatus() const {
@@ -357,6 +399,7 @@ void WiFiManager::handleWifiEvent(esp_event_base_t eventBase, int32_t eventId, v
                     static_cast<wifi_event_sta_disconnected_t*>(eventData);
                 ESP_LOGW(TAG, "WiFi disconnected (reason: %d)", disconnected->reason);
                 status_.store(WiFiStatus::DISCONNECTED);
+                xEventGroupClearBits(wifiEventGroup_, WIFI_CONNECTED_BIT);
 
 #ifdef CONFIG_WIFI_MAXIMUM_RETRY
                 // Immediate retry budget: reconnect right away (no delay).
@@ -398,6 +441,7 @@ void WiFiManager::handleWifiEvent(esp_event_base_t eventBase, int32_t eventId, v
         reconnectBackoffMs_ = RECONNECT_BACKOFF_MIN_MS;
 #endif
         status_.store(WiFiStatus::CONNECTED);
+        xEventGroupClearBits(wifiEventGroup_, WIFI_FAIL_BIT);
         xEventGroupSetBits(wifiEventGroup_, WIFI_CONNECTED_BIT);
 
         // Initialize SNTP for UTC time sync (only once)
@@ -447,15 +491,18 @@ void WiFiManager::cleanup() {
         reconnectTimer_ = nullptr;
     }
 #endif
-    if (initialized_) {
-        esp_event_handler_unregister(IP_EVENT, IP_EVENT_STA_GOT_IP, &WiFiManager::ipEventHandler);
-        esp_event_handler_unregister(WIFI_EVENT, ESP_EVENT_ANY_ID, &WiFiManager::wifiEventHandler);
-        
+    // Also runs on a partially failed initialize(): unregistering a handler that
+    // was never registered only returns an error, which is ignored here.
+    esp_event_handler_unregister(IP_EVENT, IP_EVENT_STA_GOT_IP, &WiFiManager::ipEventHandler);
+    esp_event_handler_unregister(WIFI_EVENT, ESP_EVENT_ANY_ID, &WiFiManager::wifiEventHandler);
+
+    if (driverInitialized_) {
         esp_wifi_stop();
         esp_wifi_deinit();
-        initialized_ = false;
+        driverInitialized_ = false;
     }
-    
+    initialized_ = false;
+
     if (netifSta_) {
         esp_netif_destroy_default_wifi(netifSta_);
         netifSta_ = nullptr;
