@@ -819,11 +819,14 @@ inline constexpr std::array<Form, 2> SM_FORMS{{
 }};
 
 // SP
-inline constexpr std::array<ParamSpec, 1> SP_PARAMS{{
+inline constexpr std::array<ParamSpec, 3> SP_PARAMS{{
     {"P1", ParamType::Enum, 1, 1, 0, 0, "012"},
+    {"P2", ParamType::Enum, 1, 1, 0, 0, "01"},
+    {"P3", ParamType::Number, 1, 1, 1, 9, ""},
 }};
-inline constexpr std::array<Form, 3> SP_FORMS{{
+inline constexpr std::array<Form, 4> SP_FORMS{{
     {FrameKind::Set, "\001"},  // SPP1;
+    {FrameKind::Set, "0\002\003"},  // SP0P2P3;
     {FrameKind::Read, ""},  // SP;
     {FrameKind::Answer, "\001"},  // SPP1;
 }};

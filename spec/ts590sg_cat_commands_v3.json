@@ -509,9 +509,9 @@
     ],
     "notes": "Extended menu item access. Menu number (000-099) + 4 zeros for READ, menu number + 4 zeros + value for SET/ANSWER. Values may be zero-padded (e.g., '05') or unpadded (e.g., '5') - both are valid. Command type determined by source: Local with value = SET, Remote with value = ANSWER. See 'TS-590SG EX Command Parameter List.json' for menu-specific parameters.",
     "formats": {
-      "set": "EX[menu][0000][value];",
-      "read": "EX[menu][0000];",
-      "answer": "EX[menu][0000][value];"
+      "set": "EX[menu][padding][value];",
+      "read": "EX[menu][padding];",
+      "answer": "EX[menu][padding][value];"
     },
     "examples": {
       "read": "EX0060000;",
@@ -536,7 +536,8 @@
       },
       {
         "id": "value",
-        "width": "var",
+        "min_width": 1,
+        "max_width": 8,
         "type": "string",
         "optional": true,
         "description": "Menu value (omitted for READ). May be zero-padded (e.g., '05') or unpadded (e.g., '5'). Maximum 8 characters. Valid values depend on specific menu item."
@@ -729,7 +730,7 @@
     "params": [
       {
         "id": "P1",
-        "width": "4",
+        "width": 4,
         "type": "string",
         "description": "ASCII firmware version string, e.g., 'FV1.00;'. Returned only."
       }
@@ -854,7 +855,7 @@
     "notes": "Comprehensive status frame. Not available in Data mode; AI causes auto answers on certain changes.",
     "formats": {
       "read": "IF;",
-      "answer": "IFP1P1P1P1P1P1P1P1P1P1P1P2P2P2P2P2P3P3P3P3P3P4P5P6P7P7P8P9P10P11P12P13P14P15;"
+      "answer": "IFP1P1P1P1P1P1P1P1P1P1P1P2P2P2P2P2P3P3P3P3P3P4P5P6P7P7P8P9P10P11P12P13P14P14P15;"
     },
     "params": [
       {
@@ -1148,7 +1149,7 @@
         "width": 3,
         "type": "number",
         "min": 0,
-        "max": 299,
+        "max": 309,
         "padding": "space",
         "description": "Channel number (right-justified, space-padded). 000–299 regular, 300–309 section channels."
       },
@@ -1252,9 +1253,9 @@
       },
       {
         "id": "P15",
-        "width": "var",
+        "min_width": 0,
+        "max_width": 8,
         "type": "string",
-        "maxlen": 8,
         "description": "Memory name (up to 8 ASCII)"
       }
     ]
@@ -1597,8 +1598,8 @@
         "width": 1,
         "type": "enum",
         "enum": {
-          "00": "DATA OFF",
-          "01": "DATA ON"
+          "0": "DATA OFF",
+          "1": "DATA ON"
         },
         "description": "DATA mode flag"
       },
@@ -1871,7 +1872,6 @@
     "availability": "TS-590S/TS-590SG",
     "supports": [
       "set",
-      "read",
       "answer"
     ],
     "notes": "If no parameter, defaults to 0 (SEND). Answer is only output when AI is ON.",
@@ -1918,8 +1918,8 @@
         "id": "P2",
         "width": 2,
         "type": "const",
-        "const": "0",
-        "description": "Always 0"
+        "const": "00",
+        "description": "Always 00"
       }
     ]
   },
@@ -2292,26 +2292,7 @@
         "type": "number",
         "min": 0,
         "max": 10,
-        "description": "Band number; see enum"
-      },
-      {
-        "id": "P1_enum",
-        "width": 2,
-        "type": "enum",
-        "enum": {
-          "00": "1.8 MHz",
-          "01": "3.5 MHz",
-          "02": "7 MHz",
-          "03": "10 MHz",
-          "04": "14 MHz",
-          "05": "18 MHz",
-          "06": "21 MHz",
-          "07": "24 MHz",
-          "08": "28 MHz",
-          "09": "50 MHz",
-          "10": "GENE (general coverage)"
-        },
-        "description": "Band mapping"
+        "description": "Band number: 00=1.8 MHz, 01=3.5 MHz, 02=7 MHz, 03=10 MHz, 04=14 MHz, 05=18 MHz, 06=21 MHz, 07=24 MHz, 08=28 MHz, 09=50 MHz, 10=GENE (general coverage)"
       }
     ]
   },
@@ -2333,26 +2314,7 @@
         "type": "number",
         "min": 0,
         "max": 10,
-        "description": "Band number; see enum"
-      },
-      {
-        "id": "P1_enum",
-        "width": 2,
-        "type": "enum",
-        "enum": {
-          "00": "1.8 MHz",
-          "01": "3.5 MHz",
-          "02": "7 MHz",
-          "03": "10 MHz",
-          "04": "14 MHz",
-          "05": "18 MHz",
-          "06": "21 MHz",
-          "07": "24 MHz",
-          "08": "28 MHz",
-          "09": "50 MHz",
-          "10": "GENE (general coverage)"
-        },
-        "description": "Band mapping"
+        "description": "Band number: 00=1.8 MHz, 01=3.5 MHz, 02=7 MHz, 03=10 MHz, 04=14 MHz, 05=18 MHz, 06=21 MHz, 07=24 MHz, 08=28 MHz, 09=50 MHz, 10=GENE (general coverage)"
       }
     ]
   },
@@ -2575,34 +2537,9 @@
     "command": "ES",
     "name": "Sets or reads the Advanced startup option",
     "availability": "TS-590S",
-    "supports": [
-      "set",
-      "read",
-      "answer"
-    ],
+    "supports": [],
     "notes": "Not supported on TS-590SG.",
-    "formats": {},
-    "params": [
-      {
-        "id": "P1",
-        "width": 1,
-        "type": "enum",
-        "enum": {
-          "0": "Shiftable RX during split TX"
-        },
-        "description": "Function (TS-590S)"
-      },
-      {
-        "id": "P2",
-        "width": 1,
-        "type": "enum",
-        "enum": {
-          "0": "OFF",
-          "1": "ON"
-        },
-        "description": "State (TS-590S)"
-      }
-    ]
+    "formats": {}
   },
   "IS": {
     "command": "IS",
@@ -2833,7 +2770,7 @@
     ],
     "notes": "Field layout mirrors MR; see MR/PR for full semantics.",
     "formats": {
-      "set": "MWP1P2P3P3P4P4P4P4P4P4P4P4P4P4P4P5P6P7P8P8P9P10P10P10P11P12P13P13P13P13P13P13P13P13P13P14P14P15P16P16P16P16P16P16P16P16;"
+      "set": "MWP1P2P3P3P4P4P4P4P4P4P4P4P4P4P4P5P6P7P8P8P9P9P10P10P10P11P12P13P13P13P13P13P13P13P13P13P14P14P15P16P16P16P16P16P16P16P16;"
     },
     "params": [
       {
@@ -2967,11 +2904,11 @@
       },
       {
         "id": "P14",
-        "width": 1,
+        "width": 2,
         "type": "enum",
         "enum": {
-          "0": "FM Normal",
-          "1": "FM Narrow"
+          "00": "FM Normal",
+          "01": "FM Narrow"
         },
         "description": "FM mode"
       },
@@ -2986,12 +2923,10 @@
       },
       {
         "id": "P16",
-        "type": "number",
-        "min": 0,
-        "max": 9,
-        "width": 8,
-        "unit": "",
-        "description": "Memory name (up to 8 digits)"
+        "type": "string",
+        "min_width": 0,
+        "max_width": 8,
+        "description": "Memory name (up to 8 ASCII)"
       }
     ]
   },
@@ -3198,7 +3133,7 @@
     ],
     "notes": "When Scan is OFF: This command is only used for the RIT/XIT frequency. The RU command is used to increase the frequency and the RD command is used to decrease the frequency. When no value for parameter P1 is entered, the frequency is adjusted by 1 step. The RIT/XIT setting has a frequency range of +- 9.999 kHz ~ -9.999 kHz. When Scan is ON: This command is used to set or read the scan speed. When the scan speed changes, a response is returned. When no value for parameter P1 is entered, the current scan speed is retrieved. Enter “RDxxxxx;” to increase the scan speed (where “x” can be\nany character). Enter “RUxxxxx;” to increase the scan speed (where “x” can be nany character).  Enter “RDxxxxx;” to decrease the scan speed (where “x” can be any character)",
     "formats": {
-      "set": "RDP1P1P1P1;",
+      "set": "RDP1P1P1P1P1;",
       "read": "RD;",
       "answer": "RDP2;"
     },
@@ -3232,7 +3167,7 @@
     "notes": "When Scan is OFF: This command is only used for the RIT/XIT frequency. The RU command is used to increase the frequency and the RD command is used to decrease the frequency. When no value for parameter P1 is entered, the frequency is adjusted by 1 step. The RIT/XIT setting has a frequency range of +- 9.999 kHz ~ -9.999 kHz. When Scan is ON: This command is used to set or read the scan speed. When the scan speed changes, a response is returned. When no value for parameter P1 is entered, the current scan speed is retrieved. Enter “RDxxxxx;” to increase the scan speed (where “x” can be\nany character). Enter “RUxxxxx;” to increase the scan speed (where “x” can be nany character).  Enter “RDxxxxx;” to decrease the scan speed (where “x” can be any character)",
     "formats": {
       "read": "RU;",
-      "set": "RUP1P1P1P1;",
+      "set": "RUP1P1P1P1P1;",
       "answer": "RUP2;"
     },
     "params": [
@@ -3291,7 +3226,7 @@
     ],
     "notes": "A response is output only when the AI function is working",
     "formats": {
-      "read": "RX;",
+      "set": "RX;",
       "answer": "RX;"
     }
   },
@@ -3306,7 +3241,7 @@
     "notes": "Undocumented CAT command",
     "formats": {
       "read": "RS;",
-      "answer": "RSP1"
+      "answer": "RSP1;"
     },
     "params": [
       {
@@ -3410,9 +3345,12 @@
       "read",
       "answer"
     ],
-    "notes": "",
+    "notes": "Set 2 (SP0P2P3;) takes P1 = 0 only. Executing Set 2 confirms the split operation frequency setting automatically. The SPLIT LED flashes during the setting operation.",
     "formats": {
-      "set": "SPP1;",
+      "set": [
+        "SPP1;",
+        "SP0P2P3;"
+      ],
       "read": "SP;",
       "answer": "SPP1;"
     },
@@ -3426,7 +3364,7 @@
           "1": "During the setting operation Setting start.",
           "2": "Cancel (Setting command only)"
         },
-        "description": "Sets the split opertaion frequency"
+        "description": "Sets the split operation frequency"
       },
       {
         "id": "P2",
@@ -3441,20 +3379,10 @@
       {
         "id": "P3",
         "width": 1,
-        "type": "enum",
-        "enum": {
-          "0": "Plus direction",
-          "1": "Minus direction"
-        },
-        "description": "Shift direction of the split operation frequency"
-      },
-      {
-        "id": "P3",
-        "width": 1,
         "type": "number",
-        "min": 0,
+        "min": 1,
         "max": 9,
-        "unit": "Hz",
+        "unit": "kHz",
         "description": "Shift value of split operation frequency 1-9 kHz"
       }
     ]
@@ -3580,8 +3508,8 @@
         "id": "P2",
         "width": 1,
         "type": "number",
-        "min": "0",
-        "max": "4",
+        "min": 0,
+        "max": 4,
         "description": "Slow down frequency spot"
       },
       {

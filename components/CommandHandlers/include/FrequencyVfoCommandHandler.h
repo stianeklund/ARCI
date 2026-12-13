@@ -74,7 +74,6 @@ namespace radio {
         // A local FA/FB set stays pending until the radio echoes the same value
         static void markFrequencyPending(RadioState &state, Vfo vfo, uint64_t radioFrequency);
         [[nodiscard]] static bool isAwaitingRadioConfirmation(const RadioState &state, Vfo vfo);
-        [[nodiscard]] static bool isValidSplitSetParams(std::string_view params);
         [[nodiscard]] static std::optional<int> parseRitXitStepHz(std::string_view params);
         [[nodiscard]] static std::string formatRitXitStepCommand(std::string_view prefix, int stepHz);
         [[nodiscard]] int parseVfoValue(const RadioCommand &cmd) const;
