@@ -205,7 +205,8 @@ inline constexpr std::array<Form, 3> DA_FORMS{{
 inline constexpr std::array<ParamSpec, 1> DN_PARAMS{{
     {"P1", ParamType::Number, 2, 2, 0, 99, ""},
 }};
-inline constexpr std::array<Form, 1> DN_FORMS{{
+inline constexpr std::array<Form, 2> DN_FORMS{{
+    {FrameKind::Set, ""},  // DN;
     {FrameKind::Set, "\001"},  // DNP1P1;
 }};
 
@@ -964,7 +965,8 @@ inline constexpr std::array<Form, 2> TY_FORMS{{
 inline constexpr std::array<ParamSpec, 1> UP_PARAMS{{
     {"P1", ParamType::Number, 2, 2, 0, 99, ""},
 }};
-inline constexpr std::array<Form, 1> UP_FORMS{{
+inline constexpr std::array<Form, 2> UP_FORMS{{
+    {FrameKind::Set, ""},  // UP;
     {FrameKind::Set, "\001"},  // UPP1P1;
 }};
 
