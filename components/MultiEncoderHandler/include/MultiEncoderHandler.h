@@ -41,7 +41,6 @@ public:
     using SwitchCallback = std::function<void(EncoderId encoderId, bool isPressed)>;
 
     explicit MultiEncoderHandler(radio::RadioManager* radioManager);
-    ~MultiEncoderHandler();
 
     /**
      * @brief Initialize all direct GPIO encoders
@@ -80,16 +79,6 @@ public:
      */
     void configureDefaultCallbacks();
 
-    /**
-     * @brief Start all encoder handlers
-     */
-    void startAll();
-
-    /**
-     * @brief Stop all encoder handlers
-     */
-    void stopAll();
-
 private:
     radio::RadioManager* m_radioManager;
 
@@ -100,12 +89,10 @@ private:
     PCF8575Handler* m_pcf8575;
     struct I2CEncoderState {
         uint8_t lastState;  // 2-bit quadrature state (A:B)
-        int32_t position;
         bool switchPressed;
         int64_t lastSwitchPressTime;  // Timestamp of last switch press (microseconds)
-        uint8_t invalidTransitionCount;  // Count consecutive invalid transitions for jitter filtering
         int8_t accumulator;  // Accumulate transitions before firing callback (for detent encoders)
-        // Speed tracking for acceleration
+        // Speed tracking for acceleration (AF/RF gain only)
         int64_t lastDetentTime;  // Timestamp of last detent completion (microseconds)
         uint8_t accelBand;  // Current acceleration band (0-4)
     };
@@ -113,11 +100,9 @@ private:
     I2CEncoderState m_afGainState{};     // EC11E #1 Axis 2 (inner shaft)
     I2CEncoderState m_ec11e2Enc1State{}; // EC11E #2 Axis 1
     I2CEncoderState m_ec11e2Enc2State{}; // EC11E #2 Axis 2
-    I2CEncoderState m_multiKnobState{};  // MULTI_KNOB acceleration tracking
 
     // Debounce settings
     static constexpr int64_t SWITCH_ROTATION_DEBOUNCE_US = 50000;  // 50ms ignore rotation after switch press
-    static constexpr uint8_t MAX_INVALID_TRANSITIONS = 2;  // Ignore rotation if too many invalid transitions
     static constexpr int8_t ACCUMULATOR_THRESHOLD = 2;  // Require 2 transitions (1 detent) for EC11E encoders
 
     // Acceleration settings - speed thresholds in detents per second
@@ -128,8 +113,7 @@ private:
     static constexpr float ACCEL_BAND4_DETENTS_PER_SEC = 20.0f;  // Very Fast → Max (20 detents/sec)
     static constexpr float ACCEL_HYSTERESIS = 0.20f;  // 20% hysteresis for downshift stability
 
-    // Acceleration multipliers per band (for AF/RF gain encoders: 0-255 range)
-    // EC11E #2 (filter/IF shift) uses lighter acceleration: 1x/1x/2x/3x/4x (see getAccelMultiplier)
+    // Acceleration multipliers per band (AF/RF gain encoders only: 0-255 range)
     static constexpr int32_t ACCEL_MULT_BAND0 = 1;    // Slow: 1x (fine control)
     static constexpr int32_t ACCEL_MULT_BAND1 = 2;    // Medium: 2x (reduced for better resolution)
     static constexpr int32_t ACCEL_MULT_BAND2 = 4;    // Fast: 4x (reduced for better resolution)
@@ -190,5 +174,5 @@ private:
                           EncoderId encoderId);
     int8_t decodeQuadrature(uint8_t oldState, uint8_t newState);
     uint8_t updateAccelBand(I2CEncoderState& state, int64_t now);
-    int32_t getAccelMultiplier(uint8_t band, EncoderId encoderId) const;
+    static int32_t getAccelMultiplier(uint8_t band);
 };

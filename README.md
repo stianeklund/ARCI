@@ -163,19 +163,6 @@ The firmware forwards Set/Read to the radio and returns Answer frames to the PC,
 - `docs/WIRING_DIAGRAM.md`: Hardware wiring reference.
 
 
-## Known Issues & Dependencies
-
-### esp_websocket_client Version Constraint
-
-The `esp_websocket_client` component is pinned to `~1.2.0` in `main/idf_component.yml` due to ESP-IDF 5.5 compatibility:
-
-- **Issue**: `esp_websocket_client` v1.6.0+ requires `esp_transport_ws_get_redir_uri()` which was added to ESP-IDF's `tcp_transport` component *after* v5.5.
-- **Symptom**: Build fails with `implicit declaration of function 'esp_transport_ws_get_redir_uri'`
-- **Fix**: Pin to `~1.2.0` (resolves to 1.2.3) which doesn't use the redirect URI feature.
-- **Future**: When upgrading to ESP-IDF 5.6+, the constraint can be relaxed to `*` to use the latest version.
-
-The redirect URI feature (HTTP 301/302/307/308 handling during WebSocket handshake) is not needed for direct server connections.
-
 ## License
 
 GNU General Public License v3.0 or later

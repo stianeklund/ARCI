@@ -12,16 +12,6 @@ MultiEncoderHandler::MultiEncoderHandler(radio::RadioManager *radioManager)
       , m_pcf8575(nullptr)
       , m_encoderCallback(nullptr)
       , m_switchCallback(nullptr) {
-    // Initialize I2C encoder states (with acceleration tracking)
-    m_rfGainState = {0, 0, false, 0, 0, 0, 0, 0};
-    m_afGainState = {0, 0, false, 0, 0, 0, 0, 0};
-    m_ec11e2Enc1State = {0, 0, false, 0, 0, 0, 0, 0};
-    m_ec11e2Enc2State = {0, 0, false, 0, 0, 0, 0, 0};
-    m_multiKnobState = {0, 0, false, 0, 0, 0, 0, 0};
-}
-
-MultiEncoderHandler::~MultiEncoderHandler() {
-    stopAll();
 }
 
 esp_err_t MultiEncoderHandler::initializeDirectEncoders() {
@@ -33,16 +23,12 @@ esp_err_t MultiEncoderHandler::initializeDirectEncoders() {
         PIN_MULTIKNOB_SW
     );
 
-    // CRITICAL: Set callbacks BEFORE initialize() since the task starts immediately
+    // CRITICAL: Set callbacks BEFORE initialize() since the task starts immediately.
+    // No acceleration: the multi-knob needs precise 1:1 steps for UI popups, whose
+    // step size is configured per control (e.g. step=5 for power).
     m_multiKnobEncoder->setRotationCallback([this](int32_t delta) {
         if (m_encoderCallback) {
-            // Apply acceleration based on rotation speed (same as I2C encoders)
-            const int64_t now = esp_timer_get_time();
-            const uint8_t accelBand = updateAccelBand(m_multiKnobState, now);
-            const int32_t accelMult = getAccelMultiplier(accelBand, EncoderId::MULTI_KNOB);
-            const int32_t acceleratedDelta = delta * accelMult;
-
-            m_encoderCallback(EncoderId::MULTI_KNOB, acceleratedDelta);
+            m_encoderCallback(EncoderId::MULTI_KNOB, delta);
         }
     });
     m_multiKnobEncoder->setSwitchCallback([this](bool pressed) {
@@ -137,14 +123,6 @@ void MultiEncoderHandler::setSwitchCallback(SwitchCallback callback) {
     m_switchCallback = callback;
 }
 
-void MultiEncoderHandler::startAll() {
-    // SimpleQuadratureEncoder starts automatically after initialize()
-}
-
-void MultiEncoderHandler::stopAll() {
-    // Encoders will be stopped when destroyed (in destructor)
-}
-
 void MultiEncoderHandler::handlePCF8575Change(uint8_t pinNumber, bool newState) {
     // Read all pins to get consistent state
     const uint16_t pins = m_pcf8575->getLastPinStates();
@@ -187,12 +165,10 @@ void MultiEncoderHandler::processI2CEncoder(I2CEncoderState &state, bool pinA, b
 
         if (timeSincePress < SWITCH_ROTATION_DEBOUNCE_US) {
             // Ignore rotation during switch debounce window
-            state.invalidTransitionCount = 0;  // Reset jitter counter
-            state.accumulator = 0;  // Reset accumulator
+            state.accumulator = 0;
         } else {
             // Accumulate transitions (2 transitions = 1 detent for EC11E encoders)
             state.accumulator += delta;
-            state.invalidTransitionCount = 0;  // Reset jitter counter on valid transition
 
             ESP_LOGD(TAG, "Encoder %d: delta=%d, accumulator=%d (threshold=%d)",
                      static_cast<int>(encoderId), delta, state.accumulator, ACCUMULATOR_THRESHOLD);
@@ -200,31 +176,22 @@ void MultiEncoderHandler::processI2CEncoder(I2CEncoderState &state, bool pinA, b
             // Only fire callback when accumulator reaches threshold
             if (abs(state.accumulator) >= ACCUMULATOR_THRESHOLD) {
                 const int8_t steps = state.accumulator / ACCUMULATOR_THRESHOLD;
-                state.position += steps;
                 state.accumulator = state.accumulator % ACCUMULATOR_THRESHOLD;  // Keep remainder
 
                 ESP_LOGV(TAG, "Encoder %d: FIRED steps=%d, remainder=%d",
                          static_cast<int>(encoderId), steps, state.accumulator);
 
-                // Apply acceleration based on rotation speed (encoder-specific)
-                const uint8_t accelBand = updateAccelBand(state, now);
-                const int32_t accelMult = getAccelMultiplier(accelBand, encoderId);
-                const int32_t acceleratedSteps = steps * accelMult;
+                // AF/RF gain accelerate with rotation speed. EC11E #2 (filter/IF shift)
+                // stays 1:1: it steps discrete filter values that need precise control.
+                const bool isGainEncoder = encoderId == EncoderId::RF_GAIN || encoderId == EncoderId::AF_GAIN;
+                const int32_t outputSteps = isGainEncoder ? steps * getAccelMultiplier(updateAccelBand(state, now))
+                                                          : steps;
 
                 if (m_encoderCallback) {
-                    m_encoderCallback(encoderId, acceleratedSteps);
+                    m_encoderCallback(encoderId, outputSteps);
                 }
             }
         }
-    } else if (state.lastState != newState) {
-        // Invalid transition detected (quadrature error)
-        state.invalidTransitionCount++;
-        if (state.invalidTransitionCount > MAX_INVALID_TRANSITIONS) {
-            state.invalidTransitionCount = MAX_INVALID_TRANSITIONS;
-        }
-    } else {
-        // No state change, reset jitter counter
-        state.invalidTransitionCount = 0;
     }
 
     state.lastState = newState;
@@ -292,19 +259,7 @@ uint8_t MultiEncoderHandler::updateAccelBand(I2CEncoderState& state, int64_t now
     return newBand;
 }
 
-int32_t MultiEncoderHandler::getAccelMultiplier(uint8_t band, EncoderId encoderId) const {
-    // EC11E #2 encoders (filter/IF shift): no acceleration - 1:1 control
-    // These control discrete filter values where precise adjustment is needed
-    if (encoderId == EncoderId::EC11E2_ENC1 || encoderId == EncoderId::EC11E2_ENC2) {
-        return 1;
-    }
-
-    // MULTI_KNOB: no acceleration - needs precise 1:1 control for UI popups
-    // The step size is already configured per-control (e.g., step=5 for power)
-    if (encoderId == EncoderId::MULTI_KNOB) {
-        return 1;  // Always 1x - no acceleration
-    }
-
+int32_t MultiEncoderHandler::getAccelMultiplier(uint8_t band) {
     // AF/RF gain encoders: aggressive acceleration for 0-255 range
     switch (band) {
         case 0: return ACCEL_MULT_BAND0;

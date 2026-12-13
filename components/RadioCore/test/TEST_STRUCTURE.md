@@ -2,7 +2,7 @@
 
 ## Current Test Architecture
 
-The test system is now organized by component with dedicated test suites for each major functionality area. Tests use Unity framework and are executed via `idf.py test`.
+The test system is now organized by component with dedicated test suites for each major functionality area. Tests use the Unity framework and run on target (see Running Tests).
 
 ## Test Components
 
@@ -143,17 +143,13 @@ TEST_ASSERT_FALSE(mockRadioSerial.sentMessages.empty());
 
 ## Running Tests
 
-To run all tests:
-```bash
-idf.py test
-```
+There is no `idf.py test`. The `unit_test` component builds every test file
+into the firmware:
 
-To run specific component tests:
 ```bash
-idf.py test -T unit_test  # All tests via the unit_test component
+idf.py menuconfig          # enable CONFIG_RUN_UNIT_TESTS
+idf.py build flash monitor # results print on the serial monitor
 ```
-
-Individual test filtering can be done via Unity's built-in test filtering mechanisms.
 
 ## Current Test Coverage
 

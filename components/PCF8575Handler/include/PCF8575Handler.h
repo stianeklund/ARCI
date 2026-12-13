@@ -16,9 +16,9 @@ class TCA9548Handler;
 /**
  * @brief PCF8575 16-bit I2C GPIO Expander Handler with Interrupt Support
  *
- * Manages PCF8575 I/O expander for EC11E dual-axis encoder #2.
- * Uses interrupt-driven change detection for minimal latency.
- * Supports quadrature encoder decoding and switch debouncing.
+ * Manages the PCF8575 I/O expander that carries both EC11E dual-axis encoders.
+ * Uses interrupt-driven change detection for minimal latency and reports every
+ * changed pin to a callback; decoding is done by MultiEncoderHandler.
  */
 class PCF8575Handler {
 public:
@@ -53,22 +53,6 @@ public:
     esp_err_t setPinMode(uint8_t pinNumber, bool isInput);
 
     /**
-     * @brief Write to output pin
-     * @param pinNumber Pin number (0-15)
-     * @param state Pin state (true=high, false=low)
-     * @return ESP_OK on success
-     */
-    esp_err_t writePin(uint8_t pinNumber, bool state);
-
-    /**
-     * @brief Read input pin
-     * @param pinNumber Pin number (0-15)
-     * @param state Output: current pin state
-     * @return ESP_OK on success
-     */
-    esp_err_t readPin(uint8_t pinNumber, bool& state);
-
-    /**
      * @brief Read all 16 pins at once
      * @param pins Output: 16-bit pin state (bit 0 = P0, bit 15 = P15)
      * @return ESP_OK on success
@@ -96,9 +80,6 @@ public:
 
 private:
     static constexpr uint16_t MAX_PINS = 16;
-    // CRITICAL: Minimal debounce for quadrature encoders (4 transitions per detent at ~1-2ms each)
-    // Encoder state machine in MultiEncoderHandler handles proper debouncing via accumulator
-    static constexpr uint32_t DEBOUNCE_TIME_MS = 0; // No debounce - rely on hardware glitch filter and state machine
 
     uint8_t m_i2cAddr;
     gpio_num_t m_interruptPin;
@@ -110,7 +91,7 @@ private:
 
     // Pin state tracking
     uint16_t m_outputMask;      // 1 = output (drive), 0 = input (high-Z)
-    uint16_t m_outputState;     // Output pin states
+    uint16_t m_outputState;     // Output pin states (no output pins are driven today: all high)
     uint16_t m_lastPinState;    // Last read input state
 
     // Interrupt handling
@@ -123,9 +104,6 @@ private:
     // release AFTER m_changeCallback is assigned; checked with acquire before
     // invocation. One-shot publish: the callback is registered exactly once.
     std::atomic<bool> m_callbackReady{false};
-
-    // Debouncing
-    int64_t m_lastReadTime;
 
     // I2C multiplexer support
     TCA9548Handler* m_muxHandler;

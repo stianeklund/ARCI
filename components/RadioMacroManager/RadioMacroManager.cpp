@@ -85,11 +85,6 @@ esp_err_t RadioMacroManager::executeSlotAsync(uint8_t slot) {
     bool RadioMacroManager::executeTransverterMacro(const bool enable) {
         ESP_LOGI(TAG, "Executing transverter macro: %s", enable ? "ENABLE" : "DISABLE");
 
-        if (!validateRadioState()) {
-            setError("Radio not in valid state for transverter macro");
-            return false;
-        }
-
         // Set macro-in-progress flag to suppress AI coordination during execution
         auto &state = radioManager_.getState();
         state.macroInProgress.store(true);
@@ -118,67 +113,6 @@ esp_err_t RadioMacroManager::executeSlotAsync(uint8_t slot) {
         setError("Failed to execute transverter macro command sequence");
         state.macroInProgress.store(false);
         ESP_LOGD(TAG, "Macro failed: AI coordination restored");
-        return false;
-    }
-
-    bool RadioMacroManager::executeBandChangeMacro(int band) {
-        ESP_LOGW(TAG, "Band change macro not yet implemented (band: %d)", band);
-        setError("Band change macro not implemented");
-        return false;
-    }
-
-    bool RadioMacroManager::executeContestModeMacro() {
-        ESP_LOGW(TAG, "Contest mode macro not yet implemented");
-        setError("Contest mode macro not implemented");
-        return false;
-    }
-
-    bool RadioMacroManager::executeSplitMacro(bool enable, bool copyVfoBeforeEnable) {
-        ESP_LOGD(TAG, "Executing split macro: %s", enable ? "ENABLE" : "DISABLE");
-
-        if (!validateRadioState()) {
-            setError("Radio not in valid state for split macro");
-            return false;
-        }
-
-        // Set macro-in-progress flag to suppress AI coordination during execution
-        auto &state = radioManager_.getState();
-        state.macroInProgress.store(true);
-
-        std::vector<std::string> commands;
-        if (enable) {
-            if (copyVfoBeforeEnable) {
-                commands.emplace_back("VV;"); // Copy VFO A → VFO B
-            }
-
-            if (radioManager_.getRxVfo() == 0) {
-                commands.emplace_back("FT1;");
-            }
-            if (radioManager_.getRxVfo() == 1) {
-                commands.emplace_back("FT0;");
-            }
-        }
-
-        if (!sendCommandSequence(commands)) {
-            setError("Failed to execute split macro command sequence");
-            state.macroInProgress.store(false);
-            return false;
-        }
-
-        state.macroInProgress.store(false);
-        return true;
-    }
-
-    bool RadioMacroManager::canExecuteMacro(std::string_view macroName) {
-        if (macroName == "transverter") {
-            return validateRadioState();
-        }
-        if (macroName == "band_change" || macroName == "contest_mode") {
-            // Not yet implemented
-            return false;
-        }
-
-        ESP_LOGW(TAG, "Unknown macro: %.*s", (int)macroName.size(), macroName.data());
         return false;
     }
 
@@ -214,17 +148,6 @@ esp_err_t RadioMacroManager::executeSlotAsync(uint8_t slot) {
             ESP_LOGW(TAG, "Command sequence completed with dispatch failures");
         }
         return allSucceeded;
-    }
-
-    bool RadioMacroManager::validateRadioState() {
-        // For now, just return true. In the future, we could check:
-        // - Radio is powered on (PS state)
-        // - CAT interface is responsive
-        // - No critical operations in progress
-        // - Valid frequency/mode settings
-
-        ESP_LOGV(TAG, "Radio state validation passed");
-        return true;
     }
 
     void RadioMacroManager::setError(const char *error) {

@@ -3,7 +3,6 @@
 #include <cstdlib>
 #include <iterator>
 
-#include "../../include/pin_definitions.h"
 #include "../RadioMacroManager/include/RadioMacroManager.h"
 #include "RadioManager.h"
 #include "ISerialChannel.h"
@@ -20,15 +19,13 @@ const char *bandNames[] = {"1.8MHz", "3.5MHz", "7MHz",  "10MHz", "14MHz", "18MHz
 // Shared constant lookup tables — kept at file scope so they live in .rodata
 // instead of being rebuilt on the stack every button press.
 static const char *const modeNames[] = {"Invalid", "LSB", "USB", "CW", "FM", "AM", "FSK", "CW-R", "Invalid", "FSK-R"};
-static const int8_t      validModes[] = {1, 2, 3, 4, 5, 6, 7, 9};
 
 // RadioState::mode is -1 until the first MD answer, so never index modeNames directly.
 static const char *modeName(const int mode)
 {
     return (mode >= 0 && static_cast<size_t>(mode) < std::size(modeNames)) ? modeNames[mode] : "Unknown";
 }
-static const char *const vfoNames[]  = {"VFO A", "VFO B", "Memory"};
-static const int         voxDelays[] = {150, 300, 500, 1000};
+static const int voxDelays[] = {150, 300, 500, 1000};
 
 namespace
 {
@@ -338,33 +335,7 @@ void ButtonHandler::handlePowerButton(MatrixButton &button)
     }
 }
 
-// TCA8418 trigger methods - used by key mappings
-void ButtonHandler::triggerTfSetButton()
-{
-    // This handles the TF Set button via TCA8418
-    // Note: TF Set is a press/release type button, handled in the TCA8418 key mappings
-    ESP_LOGI(TAG, "TF Set button triggered from TCA8418 matrix");
-}
-
-void ButtonHandler::triggerSplitButton()
-{
-    if (!m_radioManager.getState().keepAlive.load())
-        return;
-
-    // Check panel lock state - block button when locked
-    if (m_radioManager.getState().panelLock.load(std::memory_order_relaxed))
-    {
-        ESP_LOGD(TAG, "Split button blocked - panel is LOCKED");
-        return;
-    }
-
-    m_radioManager.recordButtonActivity();
-
-    ESP_LOGI(TAG, "Split button triggered from TCA8418 matrix");
-    // Toggle split via RadioManager helpers (keeps ButtonHandler CAT-agnostic)
-    m_radioManager.toggleSplit(/*copyVfoBeforeEnable*/ false);
-}
-
+// PROC OFF -> PROC -> DATA cycle without matrix-button state (tests drive this directly)
 void ButtonHandler::triggerSpeechProcessorButton()
 {
     if (!m_radioManager.getState().keepAlive.load())
@@ -395,48 +366,6 @@ void ButtonHandler::trigger_A_equals_B_button()
     ESP_LOGI(TAG, "A=B button pressed - copying current RX VFO to other VFO");
     m_radioManager.dispatchMessage(m_radioManager.getPanelCATHandler(), "VV;");
     ESP_LOGI(TAG, "Sent VV command for VFO copy");
-}
-
-// Function button triggers - used by TCA8418 key mappings
-void ButtonHandler::triggerFunctionButton3()
-{
-    if (!m_radioManager.getState().keepAlive.load())
-        return;
-
-    // Cycle down through bands using BD command. bandNumber is the shared source of
-    // truth for the radio's current band: it is updated by the BU/BD command handler
-    // (local or CAT-initiated) and re-derived from FA/FB frequency readback, so both
-    // band buttons stay coherent with the radio instead of drifting from a private
-    // counter. BU/BD are set-only per the TS-590SG spec (no band readback), so the
-    // maintained bandNumber is the only current-band signal available.
-    int currentBandIndex = m_radioManager.getState().bandNumber.load(std::memory_order_relaxed);
-    int nextBandIndex = (currentBandIndex == 0) ? 10 : currentBandIndex - 1; // Wrap from band 0 to band 10 (GENE)
-
-    // Use BD command for band down
-    char bdCommand[8];
-    std::snprintf(bdCommand, sizeof(bdCommand), "BD%02d;", nextBandIndex);
-    m_radioManager.dispatchMessage(m_radioManager.getPanelCATHandler(), bdCommand);
-
-    // Read the selected radio memory's mode; never override it with an MDx setting.
-    m_radioManager.dispatchMessage(m_radioManager.getPanelCATHandler(), "MD;");
-
-    ESP_LOGI(TAG, "Function Button 3 pressed: Band Down from %s to %s", bandNames[currentBandIndex],
-             bandNames[nextBandIndex]);
-
-    // Invalidate frequency cache and request fresh FA/FB from radio
-    m_radioManager.requestFrequencyUpdate();
-}
-
-void ButtonHandler::triggerFunctionButton5()
-{
-    // Function button 5 doesn't have a dedicated handler yet
-    ESP_LOGI("BUTTONHANDLER", "Function Button 5 triggered from matrix");
-}
-
-void ButtonHandler::triggerFunctionButton6()
-{
-    // Function button 6 doesn't have a dedicated handler yet
-    ESP_LOGI("BUTTONHANDLER", "Function Button 6 triggered from matrix");
 }
 
 void ButtonHandler::triggerTransverterMacroButton()
@@ -473,219 +402,6 @@ void ButtonHandler::triggerTransverterMacroButton()
              m_radioManager.getState().transverter.load(std::memory_order_relaxed),
              m_radioManager.getState().drvOut.load(std::memory_order_relaxed),
              m_radioManager.getState().rxAnt.load(std::memory_order_relaxed));
-}
-
-void ButtonHandler::triggerBandUpButton()
-{
-    if (!m_radioManager.getState().keepAlive.load())
-        return;
-
-    // Check panel lock state - block button when locked
-    if (m_radioManager.getState().panelLock.load(std::memory_order_relaxed))
-    {
-        ESP_LOGD(TAG, "Band Up button blocked - panel is LOCKED");
-        return;
-    }
-
-    m_radioManager.recordButtonActivity();
-
-    // Cycle up through bands using BU command. bandNumber is the shared source of
-    // truth (see triggerFunctionButton3), kept coherent by the BU/BD command handler
-    // and FA/FB frequency readback, so band-up decrements/increments from the radio's
-    // actual band rather than a private counter.
-    int currentBandIndex = m_radioManager.getState().bandNumber.load(std::memory_order_relaxed);
-    int nextBandIndex = (currentBandIndex + 1) % 11; // Cycle through 0-10, wrap from band 10 (GENE) to band 0 (1.8MHz)
-
-    // Use BU command for band up
-    char buCommand[8];
-    std::snprintf(buCommand, sizeof(buCommand), "BU%02d;", nextBandIndex);
-    m_radioManager.dispatchMessage(m_radioManager.getPanelCATHandler(), buCommand);
-
-    // Read the selected radio memory's mode; never override it with an MDx setting.
-    m_radioManager.dispatchMessage(m_radioManager.getPanelCATHandler(), "MD;");
-
-    ESP_LOGI(TAG, "Matrix Mode key pressed: Band Up from %s to %s", bandNames[currentBandIndex],
-             bandNames[nextBandIndex]);
-
-    // Invalidate frequency cache and request fresh FA/FB from radio
-    m_radioManager.requestFrequencyUpdate();
-}
-
-void ButtonHandler::triggerModeUpButton()
-{
-    if (!m_radioManager.getState().keepAlive.load())
-        return;
-
-    // Get current mode and increment it
-    int8_t currentMode = m_radioManager.getState().mode.load();
-
-    // Find current mode in valid modes array
-    int currentIndex = -1;
-    for (int i = 0; i < 8; i++)
-    {
-        if (validModes[i] == currentMode)
-        {
-            currentIndex = i;
-            break;
-        }
-    }
-
-    // If current mode is invalid, start from LSB (1)
-    int8_t nextMode;
-    if (currentIndex == -1)
-    {
-        nextMode = 1; // LSB
-    }
-    else
-    {
-        // Increment with wraparound
-        int nextIndex = (currentIndex + 1) % 8;
-        nextMode = validModes[nextIndex];
-    }
-
-    // Use MD command for mode change
-    char mdCommand[8];
-    std::snprintf(mdCommand, sizeof(mdCommand), "MD%d;", nextMode);
-    m_radioManager.dispatchMessage(m_radioManager.getPanelCATHandler(), mdCommand);
-
-    ESP_LOGI(TAG, "Matrix TF Set key pressed: Mode Up from %s to %s",
-             modeName(currentMode), modeName(nextMode));
-}
-
-void ButtonHandler::triggerModeDownButton()
-{
-    if (!m_radioManager.getState().keepAlive.load())
-        return;
-
-    // Get current mode and decrement it
-    int8_t currentMode = m_radioManager.getState().mode.load();
-
-    // Find current mode in valid modes array
-    int currentIndex = -1;
-    for (int i = 0; i < 8; i++)
-    {
-        if (validModes[i] == currentMode)
-        {
-            currentIndex = i;
-            break;
-        }
-    }
-
-    // If current mode is invalid, start from FSK-R (9)
-    int8_t nextMode;
-    if (currentIndex == -1)
-    {
-        nextMode = 9; // FSK-R
-    }
-    else
-    {
-        // Decrement with wraparound
-        int nextIndex = (currentIndex == 0) ? 7 : currentIndex - 1;
-        nextMode = validModes[nextIndex];
-    }
-
-    // Use MD command for mode change
-    char mdCommand[8];
-    std::snprintf(mdCommand, sizeof(mdCommand), "MD%d;", nextMode);
-    m_radioManager.dispatchMessage(m_radioManager.getPanelCATHandler(), mdCommand);
-
-    ESP_LOGI(TAG, "Matrix Band key pressed: Mode Down from %s to %s",
-             modeName(currentMode), modeName(nextMode));
-}
-
-void ButtonHandler::triggerVfoToggleButton()
-{
-    if (!m_radioManager.getState().keepAlive.load())
-        return;
-    m_radioManager.recordButtonActivity();
-
-    // Get current RX VFO state
-    int currentRxVfo = m_radioManager.getRxVfo();
-    bool splitEnabled = m_radioManager.isSplitEnabled();
-
-    if (splitEnabled)
-    {
-        // In split mode: switch RX VFO while keeping TX on opposite VFO to maintain split
-        if (currentRxVfo == 1)
-        {
-            // Currently RX=B, switch to RX=A with TX=B (to maintain split)
-            m_radioManager.dispatchMessage(m_radioManager.getPanelCATHandler(), "FR0;FT1;");
-            ESP_LOGI(TAG, "VFO A/B toggle (split mode): RX=B -> RX=A, TX=B (split maintained)");
-        }
-        else
-        {
-            // Currently RX=A, switch to RX=B with TX=A (to maintain split)
-            m_radioManager.dispatchMessage(m_radioManager.getPanelCATHandler(), "FR1;FT0;");
-            ESP_LOGI(TAG, "VFO A/B toggle (split mode): RX=A -> RX=B, TX=A (split maintained)");
-        }
-    }
-    else
-    {
-        // In simplex mode: normal toggle using FR command only
-        int newRxVfo = (currentRxVfo == 0) ? 1 : 0;
-        char frCommand[8];
-        std::snprintf(frCommand, sizeof(frCommand), "FR%d;", newRxVfo);
-        m_radioManager.dispatchMessage(m_radioManager.getPanelCATHandler(), frCommand);
-
-        ESP_LOGI(TAG, "VFO A/B toggle (simplex): RX VFO changed from %s to %s",
-                 (currentRxVfo >= 0 && currentRxVfo <= 2) ? vfoNames[currentRxVfo] : "Unknown",
-                 (newRxVfo >= 0 && newRxVfo <= 2) ? vfoNames[newRxVfo] : "Unknown");
-    }
-}
-
-void ButtonHandler::setupDiagnosticMode(TCA8418Handler *tca8418)
-{
-    if (!tca8418)
-    {
-        ESP_LOGE(TAG, "TCA8418Handler is null, cannot setup diagnostic mode");
-        return;
-    }
-
-    ESP_LOGI(TAG, "+==============================================================+");
-    ESP_LOGI(TAG, "|          BUTTON DIAGNOSTIC MODE ENABLED                      |");
-    ESP_LOGI(TAG, "|  All buttons will log their key codes without executing      |");
-    ESP_LOGI(TAG, "|  Press each button and record the key code shown below       |");
-    ESP_LOGI(TAG, "+==============================================================+");
-
-    // Define all possible key codes we want to monitor
-    const uint8_t testKeys[] = {
-        // Left PCB expected keys
-        0x24, 0x25, 0x26, 0x27, 0x2D, 0x2E, 0x2F, 0x30, 0x31,
-        // Right PCB expected keys
-        0x01, 0x02, 0x03, 0x04, 0x06, 0x07, 0x08, 0x09,
-        0x0B, 0x0C, 0x0D, 0x0E, 0x15, 0x16, 0x17,
-        // Additional keys that might be present
-        0x05, 0x0A, 0x0F, 0x10, 0x11, 0x12, 0x13, 0x14,
-        0x18, 0x19, 0x1A, 0x1B, 0x1C, 0x1D, 0x1E, 0x1F,
-        0x20, 0x21, 0x22, 0x23, 0x28, 0x29, 0x2A, 0x2B, 0x2C
-    };
-
-    for (uint8_t keyCode : testKeys)
-    {
-        ESP_LOGD(TAG, "Registering callback for key 0x%02X", keyCode);
-        tca8418->setKeyCallback(
-            static_cast<TCA8418Handler::MatrixKey>(keyCode),
-            [keyCode](TCA8418Handler::MatrixKey key, bool isPressed)
-            {
-                // Force log at INFO level to ensure it's visible
-                printf("\n");
-                printf("===============================================\n");
-                printf("BUTTON TEST - KEY CODE: 0x%02X (decimal %d)\n", keyCode, keyCode);
-                printf("STATUS: %s\n", isPressed ? "PRESSED" : "RELEASED");
-                printf("Which physical button did you press?\n");
-                printf("===============================================\n");
-
-                ESP_LOGI("BUTTON_TEST", "===============================================");
-                ESP_LOGI("BUTTON_TEST", "KEY CODE: 0x%02X (decimal %d)", keyCode, keyCode);
-                ESP_LOGI("BUTTON_TEST", "STATUS: %s", isPressed ? "PRESSED" : "RELEASED");
-                ESP_LOGI("BUTTON_TEST", "Which physical button did you press?");
-                ESP_LOGI("BUTTON_TEST", "===============================================");
-            });
-    }
-
-    ESP_LOGI(TAG, "Diagnostic mode setup complete - monitoring %d key codes", sizeof(testKeys));
-    ESP_LOGI(TAG, "Record the key code for each physical button you press");
-    ESP_LOGI(TAG, "If you don't see BUTTON_TEST messages, callbacks aren't firing");
 }
 
 void ButtonHandler::setupTCA8418KeyMappings(TCA8418Handler *tca8418)
@@ -946,57 +662,57 @@ void ButtonHandler::initializeMatrixButtons()
 
     // Left PCB buttons that need button-like behavior (verified by PCB testing)
     m_matrixButtons.emplace(std::piecewise_construct, std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x01),
-                            std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x01, 50, 500)); // SEND/MOX
+                            std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x01, 500)); // SEND/MOX
     m_matrixButtons.emplace(std::piecewise_construct, std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x02),
-                            std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x02, 50, 500)); // VOX
+                            std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x02, 500)); // VOX
     m_matrixButtons.emplace(std::piecewise_construct, std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x03),
-                            std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x03, 50, 500)); // TUNE (verified: physical TUNE→0x03)
+                            std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x03, 500)); // TUNE (verified: physical TUNE→0x03)
     m_matrixButtons.emplace(std::piecewise_construct, std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x04),
-                            std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x04, 50, 500)); // PRE (preamp)
+                            std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x04, 500)); // PRE (preamp)
     m_matrixButtons.emplace(std::piecewise_construct, std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x05),
-                            std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x05, 50, 500)); // PWR output
+                            std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x05, 500)); // PWR output
     m_matrixButtons.emplace(std::piecewise_construct, std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x06),
-                            std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x06, 50, 500)); // TUNE fallback
+                            std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x06, 500)); // TUNE fallback
     m_matrixButtons.emplace(std::piecewise_construct, std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x07),
-                            std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x07, 50, 500)); // XVTR (transverter)
+                            std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x07, 500)); // XVTR (transverter)
     m_matrixButtons.emplace(std::piecewise_construct, std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x08),
-                            std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x08, 50, 500)); // PROC (alt)
+                            std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x08, 500)); // PROC (alt)
     m_matrixButtons.emplace(std::piecewise_construct, std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x09),
-                            std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x09, 50, 500)); // ATT (attenuator)
+                            std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x09, 500)); // ATT (attenuator)
     m_matrixButtons.emplace(std::piecewise_construct, std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x0C),
-                            std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x0C, 50, 500)); // POWER
+                            std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x0C, 500)); // POWER
     m_matrixButtons.emplace(std::piecewise_construct, std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x0D),
-                            std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x0D, 50, 500)); // XVTR (alt)
+                            std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x0D, 500)); // XVTR (alt)
     m_matrixButtons.emplace(std::piecewise_construct, std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x0E),
-                            std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x0E, 50, 500)); // PROC
+                            std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x0E, 500)); // PROC
     m_matrixButtons.emplace(std::piecewise_construct, std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x0F),
-                            std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x0F, 50, 500)); // ATT (alt)
+                            std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x0F, 500)); // ATT (alt)
 
     // Right PCB buttons that need button-like behavior
     m_matrixButtons.emplace(std::piecewise_construct, std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x1A),
-                            std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x1A, 50, 500)); // NTCH (Notch)
+                            std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x1A, 500)); // NTCH (Notch)
     m_matrixButtons.emplace(std::piecewise_construct, std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x1B),
-                            std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x1B, 50, 500)); // BND+ (Band Up)
+                            std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x1B, 500)); // BND+ (Band Up)
     m_matrixButtons.emplace(std::piecewise_construct, std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x1C),
-                            std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x1C, 50, 500)); // BND- (Band Down)
+                            std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x1C, 500)); // BND- (Band Down)
     m_matrixButtons.emplace(std::piecewise_construct, std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x1D),
-                            std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x1D, 50, 500)); // CLR (Clear RIT/XIT)
+                            std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x1D, 500)); // CLR (Clear RIT/XIT)
     m_matrixButtons.emplace(std::piecewise_construct, std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x24),
-                            std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x24, 50, 500)); // NR
+                            std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x24, 500)); // NR
     m_matrixButtons.emplace(std::piecewise_construct, std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x25),
-                            std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x25, 50, 500)); // RIT
+                            std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x25, 500)); // RIT
     m_matrixButtons.emplace(std::piecewise_construct, std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x26),
-                            std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x26, 50, 500)); // A/B
+                            std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x26, 500)); // A/B
     m_matrixButtons.emplace(std::piecewise_construct, std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x27),
-                            std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x27, 50, 500)); // MODE
+                            std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x27, 500)); // MODE
     m_matrixButtons.emplace(std::piecewise_construct, std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x2E),
-                            std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x2E, 50, 500)); // NB
+                            std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x2E, 500)); // NB
     m_matrixButtons.emplace(std::piecewise_construct, std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x2F),
-                            std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x2F, 50, 500)); // XIT
+                            std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x2F, 500)); // XIT
     m_matrixButtons.emplace(std::piecewise_construct, std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x30),
-                            std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x30, 50, 500)); // SPLIT
+                            std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x30, 500)); // SPLIT
     m_matrixButtons.emplace(std::piecewise_construct, std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x31),
-                            std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x31, 50, 500)); // ENT
+                            std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x31, 500)); // ENT
 }
 
 void ButtonHandler::initializeMatrixButtons2()
@@ -1004,17 +720,17 @@ void ButtonHandler::initializeMatrixButtons2()
     // F-buttons (TCA8418 #2) - support short/long press for 12 macro slots
     // Short press: slots 0-5, Long press: slots 6-11
     m_matrixButtons2.emplace(std::piecewise_construct, std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x01),
-                             std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x01, 50, 500)); // F1
+                             std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x01, 500)); // F1
     m_matrixButtons2.emplace(std::piecewise_construct, std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x0B),
-                             std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x0B, 50, 500)); // F2
+                             std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x0B, 500)); // F2
     m_matrixButtons2.emplace(std::piecewise_construct, std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x02),
-                             std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x02, 50, 500)); // F3
+                             std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x02, 500)); // F3
     m_matrixButtons2.emplace(std::piecewise_construct, std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x0C),
-                             std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x0C, 50, 500)); // F4
+                             std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x0C, 500)); // F4
     m_matrixButtons2.emplace(std::piecewise_construct, std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x03),
-                             std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x03, 50, 500)); // F5
+                             std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x03, 500)); // F5
     m_matrixButtons2.emplace(std::piecewise_construct, std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x0D),
-                             std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x0D, 50, 500)); // F6
+                             std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x0D, 500)); // F6
 
     ESP_LOGD(TAG, "F1-F6 buttons initialized with long press support (12 macro slots)");
 }
@@ -2488,14 +2204,6 @@ void ButtonHandler::handleVoxButton(MatrixButton &button)
                                       radio::ToggleTarget::Vox);
         ESP_LOGI(TAG, "VOX button short press: VX toggled");
     }
-}
-
-void ButtonHandler::fallbackToRadioAntennaSwitch()
-{
-    // Fallback to radio's built-in antenna switching (ANT1/ANT2)
-    m_radioManager.dispatchToggle(m_radioManager.getPanelCATHandler(),
-                                  radio::ToggleTarget::Antenna);
-    ESP_LOGI(TAG, "Radio antenna fallback: AN main antenna toggled");
 }
 
 void ButtonHandler::handleAntennaTunerButton(MatrixButton &button)

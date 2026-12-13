@@ -6,7 +6,6 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "freertos/semphr.h"
-#include "freertos/portmacro.h" // For portMUX_TYPE
 #include "../../RadioCore/include/RadioManager.h" // Include RadioManager header
 #include <atomic>
 
@@ -30,12 +29,8 @@ public:
     void stop();
     void task(bool movementDetected);
     
-    // Check if encoder is currently being turned (for feedback loop prevention)
+    // True while a tuning gesture is in progress (used by tests)
     bool isTuning() const { return m_isTuning; }
-    
-    // TS-590SG configuration methods
-    void setTs590PulsesPerRev(int ppr);  // Menu 13: 250/500/1000 pulses per revolution
-    int getTs590PulsesPerRev() const { return m_pulsesPerRev.load(); }
 
 private:
     const gpio_num_t m_pinA;
@@ -46,12 +41,7 @@ private:
     SemaphoreHandle_t m_stopSemaphore{nullptr}; // Semaphore for clean shutdown synchronization
     std::atomic<bool> m_running{false};
 
-    volatile int32_t m_position;
-    std::atomic<int64_t> m_lastMovementTime;
-    volatile uint8_t m_state;
-    portMUX_TYPE m_spinlock{};
-
-    int32_t m_lastReportedPosition;
+    std::atomic<int64_t> m_lastMovementTime; // Written by the wake ISR, read by the task
     int64_t m_lastUpdateTime; // Tracks time of the last sent update for throttling
     bool m_isTuning; // Usb flag to track when encoder is actively being turned
     int8_t m_cachedTuneVfo; // VFO latched at start of turn (0=A,1=B,-1=unset)
@@ -59,20 +49,14 @@ private:
     // TS-590SG emulation fields - RMS20-250-201 encoder
     // x4 quadrature decoding: 250 P/R × 4 edges (A rise/fall, B rise/fall) = 1000 total edges/rev
     static constexpr int RAW_EDGES_PER_REV = 1000;
-    std::atomic<int> m_pulsesPerRev;  // Menu 13: 250/500/1000 logical pulses per rev
+    static constexpr int PULSES_PER_REV = 250; // Logical pulses per rev (TS-590SG Menu 13 = 250)
+    static_assert(RAW_EDGES_PER_REV % PULSES_PER_REV == 0, "edges per pulse must be whole");
     int32_t m_edgeRemainder;          // Fractional edge accumulator for pulse conversion
 
     // Simplified acceleration (discrete bands with hysteresis)
-    uint8_t m_accelBand;              // 0..2 discrete bands
+    uint8_t m_accelBand;              // 0..4 discrete bands
     int64_t m_lastSampleTimeUs;       // Time of last window sample
-    int32_t m_lastLogicalDelta;       // Logical pulses observed in last window
-    int32_t m_stepSizeCache;          // Cached step size for current band/mode
-    std::atomic<uint32_t> m_wakeIsrCount{0}; // ISR wake counter (PCNT mode)
-    
-    // GPIO software filtering (fallback mode only)
-    std::atomic<int64_t> m_lastGpioToggleTimeA{0};
-    std::atomic<int64_t> m_lastGpioToggleTimeB{0};
-    
+
     // Edge counting validation (debug only)
     volatile uint32_t m_edgeCountForValidation{0};
     volatile int64_t m_lastValidationResetTime{0};
@@ -80,7 +64,6 @@ private:
     // Frequency validation helpers
     bool isValidFrequency(uint64_t frequency, uint64_t currentVfoBaseFreq) const;
     uint64_t clampToValidFrequency(uint64_t frequency, uint64_t currentVfoBaseFreq) const;
-    // NOTE: Transverter offset helpers moved to RadioManager (baseToDisplayFrequency/displayToBaseFrequency)
 
     // TS-590SG authentic step calculation
     int pickKenwoodStepHz(bool fine, Mode mode) const;
@@ -90,13 +73,12 @@ private:
     int32_t selectStepDiscrete(bool fine, Mode mode) const;
     uint64_t snapToStepGrid(uint64_t frequency, int32_t stepSize) const;
 
-    static void IRAM_ATTR isrHandler(void *arg);
     static void encoderTask(void* arg);
-    // Lightweight GPIO ISR used in PCNT mode to wake the task on any edge
+    // Lightweight GPIO ISR that wakes the task on any edge; PCNT does the counting
     static void IRAM_ATTR wakeIsrHandler(void* arg);
 
-    // PCNT (pulse counter) based quadrature decoding (optional, new driver)
+    // PCNT (pulse counter) quadrature decoding
     pcnt_unit_handle_t m_pcntUnit = nullptr;
-    bool m_usePcnt = false;
+    bool m_pcntReady = false; // Set once setup() has the PCNT unit counting
     int m_lastPcntCount = 0;
 };

@@ -9,7 +9,7 @@ Provides 16 additional GPIO pins over I2C for button inputs, LED outputs, or gen
 ## Features
 
 - **16-bit I/O**: 16 bidirectional GPIO pins (P00-P17)
-- **Read/write**: Individual bit or full port operations
+- **Input reads**: full-port read plus per-pin change callback
 - **Interrupt support**: INT pin triggers on any input change
 - **Quasi-bidirectional**: No direction register, pins are input by default
 - **I2C interface**: Up to 400 kHz, address 0x20-0x27
@@ -27,25 +27,26 @@ Provides 16 additional GPIO pins over I2C for button inputs, LED outputs, or gen
 ```cpp
 #include "PCF8575Handler.h"
 
-PCF8575Handler gpio(I2C_NUM_0, 0x20, GPIO_NUM_36);
+PCF8575Handler gpio(0x20, PIN_PCF8575_INT);
 
-// Initialize
-gpio.initialize();
+// Optional: route through a TCA9548 I2C multiplexer channel
+gpio.setMuxChannel(&tca9548, TCA9548_CHANNEL_PCF8575);
 
-// Write outputs (LEDs)
-gpio.setPin(0, true);   // Set P00 high
-gpio.setPin(1, false);  // Set P01 low
-gpio.writePort(0x00FF); // Set lower 8 bits high
+// Initialize on an existing I2C master bus
+gpio.initialize(i2cBusHandle);
 
-// Read inputs (buttons)
-bool button = gpio.readPin(8);  // Read P10
-uint16_t inputs = gpio.readPort();
+// Read all 16 inputs at once
+uint16_t inputs = 0;
+gpio.readAllPins(inputs);
 
-// Interrupt handling
-gpio.setInterruptCallback([]() {
-    // Input changed, read port to determine which pin
+// Interrupt-driven change reports, one call per changed pin
+gpio.setChangeCallback([](uint8_t pin, bool level) {
+    // Decode encoder/button edges here
 });
 ```
+
+Contact bounce is not filtered here. MultiEncoderHandler's quadrature decoder
+and detent accumulator filter encoder bounce.
 
 ## Common Applications
 

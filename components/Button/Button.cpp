@@ -1,6 +1,6 @@
 #include "Button.h"
 
-Button::Button(gpio_num_t /*pin*/, uint32_t /*debounceTime*/, const uint32_t longPressTime)
+Button::Button(const uint32_t longPressTime)
     : m_longPressTime(longPressTime),
       m_state(false),
       m_stateChanged(false),
@@ -46,30 +46,6 @@ void Button::handleRelease(const int64_t releaseMs) {
 
 bool Button::isPressed() const {
     return m_state;
-}
-
-bool Button::wasPressed() {
-    if (m_stateChanged && m_state) {
-        m_stateChanged = false;
-        return true;
-    }
-    return false;
-}
-
-bool Button::wasReleased() {
-    if (m_stateChanged && !m_state) {
-        m_stateChanged = false;
-        return true;
-    }
-    return false;
-}
-
-bool Button::isLongPressed() const {
-    return m_longPressed;
-}
-
-int64_t Button::pressedTime() const {
-    return m_pressedTime;
 }
 
 bool Button::wasLongPressed() {

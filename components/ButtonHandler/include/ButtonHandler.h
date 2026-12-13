@@ -44,29 +44,15 @@ public:
     void start();
     void stop();
 
-    // Public trigger methods used by TCA8418 key mappings
+    // Trigger methods used by TCA8418 key mappings
     void trigger_A_equals_B_button();
-    void triggerFunctionButton3();
-    void triggerFunctionButton5();
-    void triggerFunctionButton6();
     void triggerTransverterMacroButton();
-    void triggerBandUpButton();
-    void triggerModeUpButton();
-    void triggerModeDownButton();
-    void triggerVfoToggleButton();
-    void triggerTfSetButton();
-    void triggerSplitButton();
+    // PROC OFF -> PROC -> DATA cycle without the matrix-button state (used by tests)
     void triggerSpeechProcessorButton();
 
     // Setup TCA8418 key matrix mappings
     void setupTCA8418KeyMappings(TCA8418Handler *tca8418);
     void setupF1F6KeyMappings(TCA8418Handler *tca8418Handler2);
-
-    // Diagnostic test mode - logs all button presses without executing functions
-    void setupDiagnosticMode(TCA8418Handler *tca8418);
-
-    // Template button accessors removed - using TCA8418 matrix buttons only
-    // Test helpers available via TestButtonHandler friend class if needed
 
 private:
     radio::RadioManager &m_radioManager;
@@ -76,9 +62,6 @@ private:
     std::atomic<bool> m_running{false};
 
     static void buttonTask(void *arg);
-
-    // All GPIO buttons removed - using TCA8418 matrix buttons only
-    // Kept for potential future ADC-based or special purpose buttons if needed
 
     // Display backlight state tracking
     bool m_displayBacklightOn = true;
@@ -149,9 +132,6 @@ private:
     void handleClearButton();
     void handleSplitButton();
 
-    // Helper methods
-    void fallbackToRadioAntennaSwitch();
-    
     // Mode cycling helper methods
     template <size_t N>
     int8_t getNextModeInCycle(int8_t currentMode, const std::array<int8_t, N>& validModes) const;

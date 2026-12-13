@@ -10,8 +10,6 @@
 #include "freertos/queue.h"
 #include "freertos/task.h"
 #include "rtos_mutex.h"
-#include "../../AntennaSwitch/include/AntennaSwitch.h"
-#include "../../CommonConstants/include/radio_constants.h"
 #include "CATHandler.h"
 #include "CommandDispatcher.h"
 #include "RadioState.h"
@@ -62,7 +60,6 @@ namespace radio
         Xit,         // XT
         Vox,         // VX
         TxAtu,       // AC (TX-AT in/thru; RX-AT cannot be set)
-        Antenna,     // AN (main antenna P1 only; P2/P3 = 9 = no change)
     };
 
     // Targets for atomic multi-state button cycles (M3 follow-up): read-current-and-
@@ -214,21 +211,10 @@ namespace radio
         void updateBandFromVfoA();
 
         /**
-         * @brief Update band from VFO B frequency
-         */
-        void updateBandFromVfoB();
-
-        /**
          * @brief Decode band from frequency in Hz
          * @param frequencyHz Frequency in Hz
          */
         void decodeBandFromFreq(uint64_t frequencyHz);
-
-        /**
-         * @brief Decode band from frequency string (convenience overload)
-         * @param frequency Frequency string to decode
-         */
-        void decodeBandFromFreq(std::string_view frequency);
 
         /**
          * Record the current receive band's desired ATU IN/THRU state and persist it.
@@ -241,10 +227,6 @@ namespace radio
          * No-op while the radio is powered off; bootSequenceTask applies it on power-on.
          */
         void applyCurrentBandTunerSetting();
-
-        // Runtime toggle for transverter offset behavior (affects display and USB CDC)
-        bool isTransverterOffsetEnabled() const { return state_.transverterOffsetEnabled.load(std::memory_order_relaxed); }
-        void setTransverterOffsetEnabled(bool enabled) { state_.transverterOffsetEnabled.store(enabled, std::memory_order_relaxed); }
 
         // === TRANSVERTER FREQUENCY CONVERSION (Centralized - THE authoritative implementation) ===
 
@@ -327,8 +309,6 @@ namespace radio
          */
         void setPowerStateChangeCallback(void (*callback)(bool powerOn, bool oldState));
 
-        // Legacy: clearPendingQuery(EventType) removed with RadioEvent pipeline
-
         /**
          * @brief Send direct response to USB (for error responses, etc.)
          * @param response The response string to send
@@ -381,9 +361,6 @@ namespace radio
 
         // Optional second USB CDC serial (CDC1) for targeted routing
         void setUsbCdc1Serial(ISerialChannel *cdc1) { usbCdc1Serial_ = cdc1; }
-
-        // USB serial access for encoder frequency updates in AI2/AI4 modes
-        ISerialChannel &getUsbSerial() { return usbSerial_; }
 
         // Frequency access methods for command handlers
         /**
@@ -478,9 +455,7 @@ namespace radio
 
         // Primary control lease helpers for multi-client arbitration
         bool acquirePrimaryControl(CommandSource source);
-        bool refreshPrimaryControl(CommandSource source);
         void releasePrimaryControl(CommandSource source);
-        bool hasPrimaryControl(CommandSource source) const;
         int currentPrimaryControlOwner() const;
         void forceReleasePrimaryControl();
 
@@ -579,12 +554,6 @@ namespace radio
         int getRitOffset() const { return state_.ritXitOffset.load(); }
 
         /**
-         * @brief Get current XIT offset (same as RIT offset in TS-590SG)
-         * @return XIT offset in Hz
-         */
-        int getXitOffset() const { return state_.ritXitOffset.load(); }
-
-        /**
          * @brief Update RIT offset
          * @param offset New RIT offset in Hz
          * @return true if offset was changed
@@ -647,12 +616,6 @@ namespace radio
          * @brief Get access to the macro CAT handler (for internal macros)
          */
         CATHandler &getMacroCATHandler() const { return *macroHandler_; }
-
-        /**
-         * @brief Get access to the antenna switch
-         */
-        antenna::AntennaSwitch &getAntennaSwitch() { return *antennaSwitch_; }
-        const antenna::AntennaSwitch &getAntennaSwitch() const { return *antennaSwitch_; }
 
         /**
          * @brief Get access to the command dispatcher
@@ -726,24 +689,9 @@ namespace radio
         void setLowCut(int delta) const;
 
         /**
-         * @brief Set operating mode
-         */
-        void setMode(int mode) const;
-
-        /**
-         * @brief Set data mode
+         * @brief Set data mode (dispatches DA through the local CAT handler; used by tests)
          */
         void setDataMode(int8_t mode) const;
-
-        /**
-         * @brief Toggle data mode
-         */
-        void toggleDataMode() const;
-
-        /**
-         * @brief Set processor state
-         */
-        void setProcessorState(int proc) const;
 
         // === LEGACY ACCESSORS ===
 
@@ -758,28 +706,9 @@ namespace radio
         PowerState getPowerState() const { return state_.powerOn.load() ? On : Off; }
 
         /**
-         * @brief Get power state enum
+         * @brief Get preamp state (used by tests)
          */
         bool getPreamp() const { return state_.preAmplifier; }
-
-        /**
-         * @brief Get radio AI mode (from radio/display)
-         */
-        AIMode getAiMode() const { return static_cast<AIMode>(state_.aiMode.load()); }
-
-        // Per-CDC AI mode getters
-        AIMode getUsbCdc0AiMode() const { return static_cast<AIMode>(state_.usbCdc0AiMode.load()); }
-        AIMode getUsbCdc1AiMode() const { return static_cast<AIMode>(state_.usbCdc1AiMode.load()); }
-
-        /**
-         * @brief Get display AI mode (independent from radio and USB)
-         */
-        AIMode getDisplayAiMode() const { return static_cast<AIMode>(state_.displayAiMode.load()); }
-
-        /**
-         * @brief Get split status
-         */
-        int getSplitStatus() const { return state_.split.load() ? 1 : 0; }
 
         // === UI MODE METHODS (Panel-Display Interaction) ===
 
@@ -805,11 +734,6 @@ namespace radio
          * @brief Check if UI mode is currently active
          */
         bool isUIModeActive() const { return state_.uiState.isActive(); }
-
-        /**
-         * @brief Get the active UI control type
-         */
-        UIControl getActiveUIControl() const { return state_.uiState.getActiveControl(); }
 
         /**
          * @brief Adjust UI value by delta (for encoder turns)
@@ -997,9 +921,6 @@ namespace radio
         // tasks start, so it needs no lock.
         mutable uint64_t lastRadioTxUs_ = 0;
 
-        // Antenna switching system
-        std::unique_ptr<antenna::AntennaSwitch> antennaSwitch_;
-
         // Statistics and monitoring. mutable: incremented from the const dispatch path
         // (dispatchMessageEx), which runs on many tasks, so the counters are atomic.
         mutable std::atomic<uint32_t> totalCommandsProcessed_{0};
@@ -1085,12 +1006,6 @@ namespace radio
         // control characters.
         bool validateRadioCommand(std::string_view command) const;
 
-        // State validation and updates
-        bool updateFrequency(uint64_t newFreq);
-        bool updateMode(int8_t newMode);
-        bool updateSplit(bool newSplit);
-        bool updateTx(bool newTx);
-
         static int bandFromFrequency(uint64_t frequencyHz);
         void persistTunerBandSettings() const;
 
@@ -1137,13 +1052,9 @@ namespace radio
         // resets the counter to 1.
         void noteQueryOrigin(std::string_view prefix, CommandSource src, uint64_t nowUs, bool cacheServed = false);
 
-        // Try to route a radio Answer based on the last recorded origin for this prefix
-        // Returns true if routed to a specific interface; false if no recent origin found
-        // Counted consume: see routeMatchedAnswerWithSource below.
-        bool routeMatchedAnswer(std::string_view prefix, std::string_view response, uint64_t nowUs) const;
-
-        // Overloaded version that returns the CommandSource that received the message
-        // Returns std::nullopt if no recent origin found
+        // Route a radio Answer based on the last recorded origin for this prefix.
+        // Returns the CommandSource that received the message, or std::nullopt if
+        // no recent origin was found.
         // Counted-consume semantics: N outstanding same-prefix queries recorded
         // from one source (see noteQueryOrigin's burst handling) get N answers
         // delivered here, one per match, decrementing the pending counter each

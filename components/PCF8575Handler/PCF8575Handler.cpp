@@ -1,8 +1,6 @@
 #include "include/PCF8575Handler.h"
 #include "TCA9548Handler.h"
 #include "esp_log.h"
-#include "esp_timer.h"
-#include <cstring>
 
 static const char* TAG = "PCF8575Handler";
 
@@ -19,7 +17,6 @@ PCF8575Handler::PCF8575Handler(uint8_t i2cAddr, gpio_num_t interruptPin)
     , m_taskHandle(nullptr)
     , m_interruptSemaphore(nullptr)
     , m_changeCallback(nullptr)
-    , m_lastReadTime(0)
     , m_muxHandler(nullptr)
     , m_muxChannel(0)
 {
@@ -167,46 +164,6 @@ esp_err_t PCF8575Handler::setPinMode(uint8_t pinNumber, bool isInput)
     return writePort(portValue);
 }
 
-esp_err_t PCF8575Handler::writePin(uint8_t pinNumber, bool state)
-{
-    if (!m_initialized) {
-        return ESP_ERR_INVALID_STATE;
-    }
-
-    if (pinNumber >= MAX_PINS) {
-        return ESP_ERR_INVALID_ARG;
-    }
-
-    // Update output state
-    if (state) {
-        m_outputState |= (1 << pinNumber);
-    } else {
-        m_outputState &= ~(1 << pinNumber);
-    }
-
-    // Write to port (only affects output pins)
-    uint16_t portValue = m_outputState | ~m_outputMask;
-    return writePort(portValue);
-}
-
-esp_err_t PCF8575Handler::readPin(uint8_t pinNumber, bool& state)
-{
-    if (!m_initialized) {
-        return ESP_ERR_INVALID_STATE;
-    }
-
-    if (pinNumber >= MAX_PINS) {
-        return ESP_ERR_INVALID_ARG;
-    }
-
-    uint16_t pins = 0;
-    esp_err_t ret = readPort(pins);
-    if (ret == ESP_OK) {
-        state = (pins & (1 << pinNumber)) != 0;
-    }
-    return ret;
-}
-
 esp_err_t PCF8575Handler::readAllPins(uint16_t& pins)
 {
     return readPort(pins);
@@ -254,13 +211,8 @@ esp_err_t PCF8575Handler::writePort(uint16_t value)
 
 esp_err_t PCF8575Handler::readPort(uint16_t& value)
 {
-    // Debounce: Don't read too frequently (only if DEBOUNCE_TIME_MS > 0)
-    int64_t now = esp_timer_get_time();
-    if (DEBOUNCE_TIME_MS > 0 && (now - m_lastReadTime) < (DEBOUNCE_TIME_MS * 1000)) {
-        value = m_lastPinState;
-        return ESP_OK;
-    }
-
+    // No software debounce: MultiEncoderHandler's quadrature state machine and
+    // detent accumulator filter encoder bounce.
     // PCF8575: Read 2 bytes (LSB first)
     // Hold the mux on this device's channel only across the channel-select + read
     // so the two are atomic against a concurrent channel switch. The guard is
@@ -286,10 +238,6 @@ esp_err_t PCF8575Handler::readPort(uint16_t& value)
     }
 
     value = buf[0] | (buf[1] << 8);
-
-    // CRITICAL: Only update timestamp AFTER successful I2C read
-    // This prevents blocking future reads if the I2C transaction failed
-    m_lastReadTime = now;
 
     // Process changes if different from last state
     // CRITICAL: Update m_lastPinState BEFORE calling processChanges so that

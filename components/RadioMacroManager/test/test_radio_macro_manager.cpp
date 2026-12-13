@@ -108,54 +108,6 @@ void test_transverter_macro_disable() {
     radioMacroManagerTearDown();
 }
 
-void test_can_execute_macro_validation(void) {
-    radioMacroManagerSetUp();
-    
-    // Test known macros
-    TEST_ASSERT_TRUE(macroManager->canExecuteMacro("transverter"));
-    
-    // Test unimplemented macros
-    TEST_ASSERT_FALSE(macroManager->canExecuteMacro("band_change"));
-    TEST_ASSERT_FALSE(macroManager->canExecuteMacro("contest_mode"));
-    
-    // Test unknown macro
-    TEST_ASSERT_FALSE(macroManager->canExecuteMacro("unknown_macro"));
-    
-    radioMacroManagerTearDown();
-}
-
-void test_unimplemented_macros_return_false(void) {
-    radioMacroManagerSetUp();
-    
-    // Band change macro should return false (not implemented)
-    bool result = macroManager->executeBandChangeMacro(5);
-    TEST_ASSERT_FALSE(result);
-    TEST_ASSERT_TRUE(strlen(macroManager->getLastError().c_str()) > 0);
-    
-    // Contest mode macro should return false (not implemented)
-    result = macroManager->executeContestModeMacro();
-    TEST_ASSERT_FALSE(result);
-    TEST_ASSERT_TRUE(strlen(macroManager->getLastError().c_str()) > 0);
-    
-    radioMacroManagerTearDown();
-}
-
-void test_error_handling(void) {
-    radioMacroManagerSetUp();
-    
-    // Test that error messages are properly stored and retrieved
-    const std::string initialError = macroManager->getLastError();
-    TEST_ASSERT_EQUAL_STRING("", initialError.c_str());
-    
-    // Execute an unimplemented macro to trigger error
-    macroManager->executeBandChangeMacro(1);
-    const std::string error = macroManager->getLastError();
-    TEST_ASSERT_TRUE(strlen(error.c_str()) > 0);
-    TEST_ASSERT_TRUE(error.find("not implemented") != std::string::npos);
-    
-    radioMacroManagerTearDown();
-}
-
 // =============================================================================
 // MXE slot parsing (strict: "MXE" + 1-2 digits, value 1-12)
 // =============================================================================
@@ -392,9 +344,6 @@ void test_macro_cannot_requeue_itself(void) {
 extern "C" void run_radio_macro_manager_tests(void) {
     RUN_TEST(test_transverter_macro_enable);
     RUN_TEST(test_transverter_macro_disable);
-    RUN_TEST(test_can_execute_macro_validation);
-    RUN_TEST(test_unimplemented_macros_return_false);
-    RUN_TEST(test_error_handling);
     RUN_TEST(test_mxe_parse_accepts_valid_slots);
     RUN_TEST(test_mxe_parse_rejects_malformed_slots);
     RUN_TEST(test_macro_blob_current_round_trip);

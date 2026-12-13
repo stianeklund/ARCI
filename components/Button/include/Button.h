@@ -2,8 +2,6 @@
 
 #include <cstdint>
 
-#include "driver/gpio.h"
-
 /**
  * @brief Press/hold state machine for one key, driven by timestamped edges.
  *
@@ -22,8 +20,8 @@
  */
 class Button {
 public:
-    // NOTE: pin and debounceTime are unused: TCA8418 matrix keys are debounced in hardware.
-    explicit Button(gpio_num_t pin, uint32_t debounceTime = 50, uint32_t longPressTime = 1000);
+    // No debouncing here: TCA8418 matrix keys are debounced in hardware.
+    explicit Button(uint32_t longPressTime = 1000);
 
     void update(int64_t nowMs);          // Declares a long press for a key still held at nowMs
     void handlePress(int64_t pressMs);   // Key went down at pressMs
@@ -31,10 +29,6 @@ public:
 
     [[nodiscard]] bool isPressed() const;
     [[nodiscard]] bool hasStateChanged() const;
-    bool wasPressed();
-    bool wasReleased();
-    [[nodiscard]] bool isLongPressed() const;
-    [[nodiscard]] int64_t pressedTime() const;
 
     bool wasLongPressed();     // Once, when the hold first reaches the long-press time
     bool wasShortPressed();    // Once, on release of a short press
@@ -49,7 +43,7 @@ private:
     const uint32_t m_longPressTime;
 
     bool m_state;               // Key currently held
-    bool m_stateChanged;        // Edge not yet consumed by wasPressed()/wasReleased()
+    bool m_stateChanged;        // An edge happened and was not cleared by discardEvents()
     int64_t m_pressedTime;      // Timestamp (ms) of the current/last press edge
     bool m_longPressed;         // Current/last press reached the long-press time
     bool m_longPressReported;   // wasLongPressed() already reported this press

@@ -8,9 +8,6 @@ RadioMacroManager provides a single execution engine for:
 
 1. **Semantic Macros**: Complex, stateful operations with conditional logic
    - Transverter mode (EX056, antenna, DRV out configuration)
-   - Split operation (VFO copy, FR/FT commands)
-   - Band change (planned)
-   - Contest mode (planned)
 
 2. **User-Defined Macros**: Stored CAT command sequences
    - Up to 50 macros stored in NVS via MacroStorage
@@ -26,10 +23,9 @@ RadioMacroManager macros(radioManager);
 
 // Enable transverter mode
 macros.executeTransverterMacro(true);
-
-// Enable split with VFO A copied to B
-macros.executeSplitMacro(true, true);
 ```
+
+Split is not a macro: use `RadioManager::enableSplit()` / `toggleSplit()`.
 
 ### User-Defined Macros
 
@@ -53,7 +49,6 @@ static initialisation and the worker starts with the scheduler.
 - Commands dispatched through CATHandler for proper state tracking
 - Configurable inter-command delay (50ms for user macros, 20ms for semantic);
   every pause is at least one tick
-- State validation before execution
 - Semantic macro error reporting via `getLastError()`
 
 ## Command Format

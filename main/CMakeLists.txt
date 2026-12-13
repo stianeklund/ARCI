@@ -1,6 +1,6 @@
 idf_component_register(SRCS "main.cpp"
                     INCLUDE_DIRS "."
-                    REQUIRES RadioCore ButtonHandler ADCHandler EncoderHandler MultiEncoderHandler nvs_flash UsbCdc TCA8418Handler TCA9548Handler PCF8575Handler NvsManager Diagnostics driver RadioMacroManager CommonConstants WiFiManager TcpCatBridge)
+                    REQUIRES RadioCore ButtonHandler ADCHandler EncoderHandler MultiEncoderHandler nvs_flash UsbCdc SerialHandler TCA8418Handler TCA9548Handler PCF8575Handler NvsManager Diagnostics driver RadioMacroManager CommonConstants WiFiManager TcpCatBridge)
 
 # On-target test mode (CONFIG_RUN_UNIT_TESTS): app_main calls run_all_tests() from the
 # unit_test component. REQUIRES cannot depend on Kconfig (requirements are expanded
