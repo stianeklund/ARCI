@@ -1,11 +1,14 @@
 #include "ButtonHandler.h"
 
+#include <algorithm>
+#include <cstdio>
 #include <cstdlib>
-#include <iterator>
+#include <utility>
 
-#include "../RadioMacroManager/include/RadioMacroManager.h"
-#include "RadioManager.h"
 #include "ISerialChannel.h"
+#include "MacroStorage.h"
+#include "RadioMacroManager.h"
+#include "RadioManager.h"
 #include "TCA8418Handler.h"
 #include "esp_log.h"
 #include "esp_timer.h"
@@ -13,39 +16,235 @@
 using radio::RadioManager;
 
 static const char *TAG = "BUTTONHANDLER";
-const char *bandNames[] = {"1.8MHz", "3.5MHz", "7MHz",  "10MHz", "14MHz", "18MHz",
-                           "21MHz",  "24MHz",  "28MHz", "50MHz", "GENE"};
 
-// Shared constant lookup tables — kept at file scope so they live in .rodata
-// instead of being rebuilt on the stack every button press.
-static const char *const modeNames[] = {"Invalid", "LSB", "USB", "CW", "FM", "AM", "FSK", "CW-R", "Invalid", "FSK-R"};
-
-// RadioState::mode is -1 until the first MD answer, so never index modeNames directly.
-static const char *modeName(const int mode)
+// Raw TCA8418 edge carried from the keypad callbacks (keypad task) to buttonTask.
+struct ButtonHandler::KeyEvent
 {
-    return (mode >= 0 && static_cast<size_t>(mode) < std::size(modeNames)) ? modeNames[mode] : "Unknown";
-}
-static const int voxDelays[] = {150, 300, 500, 1000};
+    KeyMatrix matrix;
+    MatrixKey key;
+    bool keyUp;
+    int64_t timestampUs;  // esp_timer_get_time() captured at enqueue
+};
+
+// One row per TCA #1 key code, in key-code order. Key codes verified against the
+// ARCI-SMT PCB; an "alt" row is a second key code wired to the same function.
+constexpr std::array<ButtonHandler::KeyBinding, ButtonHandler::kPanelKeyCount> ButtonHandler::kPanelKeys{{
+    // Left PCB
+    {MatrixKey::KEY_0x01, &ButtonHandler::handleMoxButton, Trigger::LongWhileHeld, Gate::Mox},               // SEND/MOX
+    {MatrixKey::KEY_0x02, &ButtonHandler::handleVoxButton, Trigger::LongWhileHeld, Gate::Panel},             // VOX
+    {MatrixKey::KEY_0x03, &ButtonHandler::handleAntennaTunerButton, Trigger::LongWhileHeld, Gate::Panel},    // TUNE
+    {MatrixKey::KEY_0x04, &ButtonHandler::handlePreampButton, Trigger::KeyUp, Gate::Panel},                  // PRE
+    {MatrixKey::KEY_0x05, &ButtonHandler::handlePowerOutputButton, Trigger::LongWhileHeld, Gate::Panel},     // PWR
+    {MatrixKey::KEY_0x06, &ButtonHandler::handleAntennaTunerButton, Trigger::LongWhileHeld, Gate::Panel},    // TUNE alt
+    {MatrixKey::KEY_0x07, &ButtonHandler::handleTransverterButton, Trigger::KeyUp, Gate::Panel},             // XVTR
+    {MatrixKey::KEY_0x08, &ButtonHandler::handleSpeechProcessorButton, Trigger::LongWhileHeld, Gate::Panel}, // PROC
+    {MatrixKey::KEY_0x09, &ButtonHandler::handleRfAttenuatorButton, Trigger::KeyUp, Gate::Panel},            // ATT
+    {MatrixKey::KEY_0x0C, &ButtonHandler::handlePowerButton, Trigger::LongAtRelease, Gate::None},            // POWER
+    {MatrixKey::KEY_0x0D, &ButtonHandler::handleTransverterButton, Trigger::KeyUp, Gate::Panel},             // XVTR alt
+    {MatrixKey::KEY_0x0E, &ButtonHandler::handleSpeechProcessorButton, Trigger::LongWhileHeld, Gate::Panel}, // PROC alt
+    {MatrixKey::KEY_0x0F, &ButtonHandler::handleRfAttenuatorButton, Trigger::KeyUp, Gate::Panel},            // ATT alt
+    // Right PCB
+    {MatrixKey::KEY_0x1A, &ButtonHandler::handleNotchButton, Trigger::LongWhileHeld, Gate::Panel},           // NTCH
+    {MatrixKey::KEY_0x1B, &ButtonHandler::handleBandUpButton, Trigger::LongWhileHeld, Gate::Panel},          // BND+
+    {MatrixKey::KEY_0x1C, &ButtonHandler::handleBandDownButton, Trigger::LongWhileHeld, Gate::Panel},        // BND-
+    {MatrixKey::KEY_0x1D, &ButtonHandler::handleClearButton, Trigger::KeyUp, Gate::Panel},                   // CLR
+    {MatrixKey::KEY_0x24, &ButtonHandler::handleNoiseReductionButton, Trigger::LongWhileHeld, Gate::Panel},  // NR
+    {MatrixKey::KEY_0x25, &ButtonHandler::handleRitButton, Trigger::LongWhileHeld, Gate::Panel},             // RIT
+    {MatrixKey::KEY_0x26, &ButtonHandler::handleVfoButton, Trigger::LongWhileHeld, Gate::Panel},             // A/B
+    {MatrixKey::KEY_0x27, &ButtonHandler::handleModeButton, Trigger::LongWhileHeld, Gate::Panel},            // MODE
+    {MatrixKey::KEY_0x2E, &ButtonHandler::handleNoiseBlankerButton, Trigger::LongWhileHeld, Gate::Panel},    // NB
+    {MatrixKey::KEY_0x2F, &ButtonHandler::handleXitButton, Trigger::LongWhileHeld, Gate::Panel},             // XIT
+    {MatrixKey::KEY_0x30, &ButtonHandler::handleSplitButton, Trigger::KeyDown, Gate::Panel},                 // SPLIT
+    {MatrixKey::KEY_0x31, &ButtonHandler::handleLockButton, Trigger::LongWhileHeld, Gate::Panel},            // ENT/LOCK
+}};
 
 namespace
 {
-// POD event carried on ButtonHandler's internal key-event queue. Enqueued by the
-// TCA8418 keypad callbacks (keypad task); drained and applied by buttonTask.
-struct MatrixKeyEvent
+using MatrixKey = TCA8418Handler::MatrixKey;
+
+constexpr uint32_t kLongPressMs = 500;
+
+// Deep enough that a brief buttonTask stall cannot drop realistic human key bursts.
+constexpr UBaseType_t kKeyEventQueueDepth = 24;
+
+// F-keys on TCA #2: a short press runs shortSlot, a long press longSlot. Both are
+// decided at release (the F-keys are not polled while held).
+struct FunctionKey
 {
-    uint8_t which;                  // 1 = left/right PCB matrix, 2 = F-button matrix
-    TCA8418Handler::MatrixKey key;  // key identifier delivered by the keypad callback
-    bool pressed;                   // raw TCA8418 state: false = key down, true = key up
-    int64_t timestampUs;            // esp_timer_get_time() captured at enqueue
+    MatrixKey key;
+    uint8_t shortSlot;
+    uint8_t longSlot;
 };
 
-// Depth chosen so a brief buttonTask stall cannot drop realistic human key bursts.
-constexpr UBaseType_t kMatrixEventQueueDepth = 24;
+constexpr std::array<FunctionKey, 6> kFunctionKeys{{
+    {MatrixKey::KEY_0x01, 0, 6},   // F1
+    {MatrixKey::KEY_0x0B, 1, 7},   // F2
+    {MatrixKey::KEY_0x02, 2, 8},   // F3
+    {MatrixKey::KEY_0x0C, 3, 9},   // F4
+    {MatrixKey::KEY_0x03, 4, 10},  // F5
+    {MatrixKey::KEY_0x0D, 5, 11},  // F6
+}};
+
+constexpr std::array<int, 4> kVoxDelaysMs{150, 300, 500, 1000};
+
+template <typename Table>
+constexpr size_t indexOfKey(const Table &table, const MatrixKey key)
+{
+    for (size_t i = 0; i < table.size(); ++i)
+    {
+        if (table[i].key == key)
+        {
+            return i;
+        }
+    }
+    return table.size();
+}
+
+template <typename Table>
+constexpr bool keysAreUnique(const Table &table)
+{
+    for (size_t i = 0; i < table.size(); ++i)
+    {
+        if (indexOfKey(table, table[i].key) != i)
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+// Key codes wired to the same handler must behave the same (the PROC 0x08 / 0x0E
+// drift: only one of them was polled while held).
+template <typename Table>
+constexpr bool aliasesAgree(const Table &table)
+{
+    for (size_t i = 0; i < table.size(); ++i)
+    {
+        if (table[i].handler == nullptr)
+        {
+            return false;
+        }
+        for (size_t j = i + 1; j < table.size(); ++j)
+        {
+            if (table[i].handler == table[j].handler &&
+                (table[i].trigger != table[j].trigger || table[i].gate != table[j].gate))
+            {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+constexpr bool slotsAreValid()
+{
+    std::array<bool, storage::kMacroSlotCount> used{};
+    for (const FunctionKey &fkey : kFunctionKeys)
+    {
+        for (const uint8_t slot : {fkey.shortSlot, fkey.longSlot})
+        {
+            if (slot >= used.size() || used[slot])
+            {
+                return false;
+            }
+            used[slot] = true;
+        }
+    }
+    return true;
+}
+
+static_assert(keysAreUnique(kFunctionKeys), "kFunctionKeys: a key code is bound twice");
+static_assert(slotsAreValid(), "kFunctionKeys: macro slots must be distinct and below kMacroSlotCount");
+
+template <typename Table, size_t... I>
+std::array<MatrixButton, sizeof...(I)> makeButtons(const Table &table, std::index_sequence<I...>)
+{
+    return {MatrixButton(table[I].key, kLongPressMs)...};
+}
+
+// RIT and XIT share the RIT/XIT offset popup; only their CAT frames differ.
+struct OffsetKey
+{
+    const char *name;
+    bool (RadioManager::*isEnabled)() const;
+    const char *enableFrame;
+    const char *queryFrame;
+    radio::ToggleTarget toggle;
+};
+
+constexpr OffsetKey kRitKey{"RIT", &RadioManager::isRitEnabled, "RT1;", "RT;", radio::ToggleTarget::Rit};
+constexpr OffsetKey kXitKey{"XIT", &RadioManager::isXitEnabled, "XT1;", "XT;", radio::ToggleTarget::Xit};
+
+constexpr int kOffsetLimitHz = 9999;
+
+// Long press toggles the offset popup (switching the function on first); short
+// press toggles the function. Both re-query its state from the radio.
+void runOffsetKey(RadioManager &radioManager, MatrixButton &button, const OffsetKey &offset)
+{
+    auto &panelHandler = radioManager.getPanelCATHandler();
+    const auto &uiState = radioManager.getState().uiState;
+
+    if (button.wasLongPressed())
+    {
+        if (uiState.isActive() && uiState.getActiveControl() == radio::UIControl::RitXitOffset)
+        {
+            ESP_LOGI(TAG, "%s long press - closing RIT/XIT offset popup", offset.name);
+            radioManager.exitUIMode(false);
+            return;
+        }
+        if (!(radioManager.*offset.isEnabled)())
+        {
+            ESP_LOGI(TAG, "%s long press - enabling %s first", offset.name, offset.name);
+            radioManager.dispatchMessage(panelHandler, offset.enableFrame);
+        }
+        radioManager.dispatchMessage(panelHandler, offset.queryFrame);
+
+        const int value =
+            std::clamp(static_cast<int>(radioManager.getState().ritXitOffset.load()), -kOffsetLimitHz, kOffsetLimitHz);
+        ESP_LOGI(TAG, "%s long press - entering RIT/XIT offset UI mode (value=%d Hz)", offset.name, value);
+        radioManager.enterUIMode(radio::UIControl::RitXitOffset, value, -kOffsetLimitHz, kOffsetLimitHz, 10);
+        return;
+    }
+
+    if (button.wasShortReleased())
+    {
+        radioManager.dispatchToggle(panelHandler, offset.toggle);
+        radioManager.dispatchMessage(panelHandler, offset.queryFrame);
+        ESP_LOGI(TAG, "%s short press: toggled", offset.name);
+    }
+}
+
+// PL levels read 0 before the first PL answer; show 50 until it arrives.
+int procLevelOrDefault(const int level)
+{
+    return level == 0 ? 50 : std::clamp(level, 0, 100);
+}
+
+const char *notchName(const int mode, const int bandwidth)
+{
+    if (mode == 0)
+        return "OFF";
+    if (mode == 1)
+        return "Auto";
+    return bandwidth == 0 ? "Manual Normal" : "Manual Wide";
+}
+
+bool isCwMode(const int mode)
+{
+    return mode == panel::kModeCw || mode == panel::kModeCwR;
+}
 }  // namespace
 
 ButtonHandler::ButtonHandler(RadioManager *radioManager, radio::RadioMacroManager *macroManager) :
-    m_radioManager(*radioManager), m_macroManager(*macroManager), m_taskHandle(nullptr)
+    m_radioManager(*radioManager), m_macroManager(*macroManager),
+    m_panelButtons(makeButtons(kPanelKeys, std::make_index_sequence<kPanelKeyCount>{})),
+    m_functionButtons(makeButtons(kFunctionKeys, std::make_index_sequence<kFunctionKeyCount>{}))
 {
+    static_assert(keysAreUnique(kPanelKeys), "kPanelKeys: a key code is bound twice");
+    static_assert(aliasesAgree(kPanelKeys), "kPanelKeys: every row needs a handler; key codes bound to one "
+                                            "handler must share trigger and gate");
+    static_assert(kFunctionKeys.size() == kFunctionKeyCount);
+
     // Create synchronization semaphore for clean task shutdown
     m_stopSemaphore = xSemaphoreCreateBinary();
     if (m_stopSemaphore == nullptr)
@@ -53,9 +252,9 @@ ButtonHandler::ButtonHandler(RadioManager *radioManager, radio::RadioMacroManage
         ESP_LOGE(TAG, "Failed to create stop semaphore");
     }
 
-    // Create the internal key-event queue. Keypad callbacks enqueue onto this;
-    // buttonTask is the sole consumer and sole mutator of button state.
-    m_matrixEventQueue = xQueueCreate(kMatrixEventQueueDepth, sizeof(MatrixKeyEvent));
+    // Keypad callbacks enqueue onto this; buttonTask is the sole consumer and the
+    // sole mutator of button state.
+    m_matrixEventQueue = xQueueCreate(kKeyEventQueueDepth, sizeof(KeyEvent));
     if (m_matrixEventQueue == nullptr)
     {
         ESP_LOGE(TAG, "Failed to create matrix key-event queue - matrix buttons will be inert");
@@ -137,8 +336,8 @@ void ButtonHandler::buttonTask(void *arg)
     // buttonTask is the SOLE owner of all MatrixButton/Button state. Keypad
     // callbacks only enqueue events; every mutation and action dispatch happens
     // below. We block up to one 50 ms cycle for the next key event so presses are
-    // applied promptly, while still running the periodic long-press timing/poll at
-    // a steady 50 ms cadence (matching the previous vTaskDelay(50) behaviour).
+    // applied promptly, while still running the periodic long-press poll at a
+    // steady 50 ms cadence.
     int64_t lastPeriodicMs = esp_timer_get_time() / 1000;
 
     while (handler->m_running.load(std::memory_order_acquire))
@@ -146,18 +345,18 @@ void ButtonHandler::buttonTask(void *arg)
         if (handler->m_matrixEventQueue != nullptr)
         {
             // Wait up to one cycle for an event, then drain any burst without blocking.
-            MatrixKeyEvent event;
+            KeyEvent event;
             if (xQueueReceive(handler->m_matrixEventQueue, &event, pdMS_TO_TICKS(50)) == pdTRUE)
             {
                 do
                 {
-                    if (event.which == 2)
+                    if (event.matrix == KeyMatrix::Function)
                     {
-                        handler->applyMatrixButton2Event(event.key, event.pressed, event.timestampUs);
+                        handler->applyFunctionKeyEvent(event.key, event.keyUp, event.timestampUs);
                     }
                     else
                     {
-                        handler->applyMatrixButtonEvent(event.key, event.pressed, event.timestampUs);
+                        handler->applyPanelKeyEvent(event.key, event.keyUp, event.timestampUs);
                     }
                 } while (xQueueReceive(handler->m_matrixEventQueue, &event, 0) == pdTRUE);
             }
@@ -194,115 +393,213 @@ void ButtonHandler::buttonTask(void *arg)
     vTaskDelete(nullptr);
 }
 
+void ButtonHandler::setupTCA8418KeyMappings(TCA8418Handler *tca8418)
+{
+    if (!tca8418)
+    {
+        ESP_LOGE(TAG, "TCA8418Handler is null, cannot setup key mappings");
+        return;
+    }
+
+    // TCA8418Handler's callback flag is true on key up (see MatrixButton::updateState).
+    for (const KeyBinding &binding : kPanelKeys)
+    {
+        tca8418->setKeyCallback(binding.key, [this](const MatrixKey key, const bool keyUp)
+                                { enqueueKeyEvent(KeyMatrix::Panel, key, keyUp); });
+    }
+    ESP_LOGD(TAG, "TCA8418 key mappings configured");
+}
+
+void ButtonHandler::setupF1F6KeyMappings(TCA8418Handler *tca8418Handler2)
+{
+    if (!tca8418Handler2)
+    {
+        ESP_LOGE(TAG, "TCA8418Handler #2 is null, cannot setup F1-F6 key mappings");
+        return;
+    }
+
+    for (const FunctionKey &fkey : kFunctionKeys)
+    {
+        tca8418Handler2->setKeyCallback(fkey.key, [this](const MatrixKey key, const bool keyUp)
+                                        { enqueueKeyEvent(KeyMatrix::Function, key, keyUp); });
+    }
+    ESP_LOGD(TAG, "F1-F6 macro key mappings configured");
+}
+
+void ButtonHandler::enqueueKeyEvent(const KeyMatrix matrix, const MatrixKey key, const bool keyUp)
+{
+    // Keypad-task context: enqueue only. All button-state mutation and action
+    // dispatch happens on buttonTask.
+    if (m_matrixEventQueue == nullptr)
+    {
+        return;
+    }
+
+    const KeyEvent event{matrix, key, keyUp, esp_timer_get_time()};
+    if (xQueueSend(m_matrixEventQueue, &event, 0) != pdTRUE)
+    {
+        ESP_LOGW(TAG, "Matrix key-event queue full - dropping %s key 0x%02X %s",
+                 matrix == KeyMatrix::Function ? "F" : "panel", static_cast<uint8_t>(key), keyUp ? "up" : "down");
+    }
+}
+
+void ButtonHandler::applyFunctionKeyEvent(const MatrixKey key, const bool keyUp, const int64_t eventTimeUs)
+{
+    const size_t index = indexOfKey(kFunctionKeys, key);
+    if (index == kFunctionKeys.size())
+    {
+        ESP_LOGW(TAG, "Unknown F-button key: 0x%02X", static_cast<uint8_t>(key));
+        return;
+    }
+
+    MatrixButton &button = m_functionButtons[index];
+    if (!button.updateState(keyUp, eventTimeUs / 1000))
+    {
+        return;
+    }
+
+    if (m_radioManager.getState().panelLock.load(std::memory_order_relaxed))
+    {
+        if (keyUp)
+        {
+            ESP_LOGD(TAG, "F%u blocked - panel is LOCKED", static_cast<unsigned>(index + 1));
+        }
+        return;
+    }
+
+    const FunctionKey &fkey = kFunctionKeys[index];
+    const bool longPress = button.wasLongPressed();
+    if (!longPress && !button.wasShortPressed())
+    {
+        return;
+    }
+
+    const uint8_t slot = longPress ? fkey.longSlot : fkey.shortSlot;
+    m_radioManager.signalUserActivity();
+    ESP_LOGI(TAG, "F%u %s press - executing macro slot %u", static_cast<unsigned>(index + 1),
+             longPress ? "long" : "short", static_cast<unsigned>(slot));
+    m_macroManager.executeSlotAsync(slot);
+}
+
+void ButtonHandler::applyPanelKeyEvent(const MatrixKey key, const bool keyUp, const int64_t eventTimeUs)
+{
+    const size_t index = indexOfKey(kPanelKeys, key);
+    if (index == kPanelKeyCount)
+    {
+        return;
+    }
+    const KeyBinding &binding = kPanelKeys[index];
+    MatrixButton &button = m_panelButtons[index];
+
+    // Always apply the edge, whatever the interface/lock state: a dropped release
+    // leaves the button "held" (the next real press is then swallowed) and a
+    // dropped MOX release leaves the transmitter keyed. Only actions are gated.
+    if (!button.updateState(keyUp, eventTimeUs / 1000))
+    {
+        return;
+    }
+
+    const bool allowed = isPanelInputAllowed(key);
+    switch (binding.gate)
+    {
+    case Gate::Panel:
+        if (!allowed)
+        {
+            if (keyUp && !m_radioManager.getState().keepAlive.load())
+            {
+                ESP_LOGW(TAG, "Key 0x%02X ignored - interface is OFF, turn it on first", static_cast<uint8_t>(key));
+            }
+            else if (keyUp)
+            {
+                ESP_LOGD(TAG, "Key 0x%02X blocked - panel is LOCKED (long-press ENT to unlock)",
+                         static_cast<uint8_t>(key));
+            }
+            button.discardEvents();
+            return;
+        }
+        // Wake the display (debounced UIPS1)
+        m_radioManager.signalUserActivity();
+        break;
+    case Gate::Mox:
+        if (allowed)
+        {
+            m_radioManager.signalUserActivity();
+        }
+        break;
+    case Gate::None:
+        break;
+    }
+
+    if ((binding.trigger == Trigger::KeyUp && !keyUp) || (binding.trigger == Trigger::KeyDown && keyUp))
+    {
+        return;
+    }
+    (this->*binding.handler)(button);
+}
 
 void ButtonHandler::pollHeldButtons(const int64_t nowMs)
 {
-    // Only keys whose handlers act on a long press WHILE held are polled. Every other
-    // key (including the F-buttons on TCA #2) gets its long/short decision from the
-    // release timestamp.
-    for (auto &[key, button] : m_matrixButtons)
+    // Only LongWhileHeld keys run their handler here. Every other key (and the
+    // F-keys on TCA #2) gets its long/short decision from the release timestamp.
+    for (size_t i = 0; i < kPanelKeyCount; ++i)
     {
+        MatrixButton &button = m_panelButtons[i];
         if (!button.isPressed())
         {
             continue;
         }
         button.update(nowMs);
 
-        // MOX gates itself: a locked/off panel must still be able to end its own TX.
-        if (key == TCA8418Handler::MatrixKey::KEY_0x01)
-        {
-            handleMoxButton(button);
-            continue;
-        }
-
-        if (!isPanelInputAllowed(key))
+        const KeyBinding &binding = kPanelKeys[i];
+        if (binding.gate == Gate::Panel && !isPanelInputAllowed(binding.key))
         {
             button.discardEvents();
             continue;
         }
-
-        switch (key)
+        if (binding.trigger == Trigger::LongWhileHeld)
         {
-        // Left PCB buttons with long-press handlers
-        case TCA8418Handler::MatrixKey::KEY_0x02:  // VOX
-            handleVoxButton(button);
-            break;
-        case TCA8418Handler::MatrixKey::KEY_0x03:  // TUNE (verified: physical TUNE→0x03)
-            handleAntennaTunerButton(button);
-            break;
-        case TCA8418Handler::MatrixKey::KEY_0x05:  // PWR output
-            handleLeftPcbButton8(button);
-            break;
-        case TCA8418Handler::MatrixKey::KEY_0x06:  // TUNE fallback
-            handleAntennaTunerButton(button);
-            break;
-        case TCA8418Handler::MatrixKey::KEY_0x08:  // PROC (speech processor)
-            handleSpeechProcessorButton(button);
-            break;
-        // Right PCB buttons with long-press handlers
-        case TCA8418Handler::MatrixKey::KEY_0x26:  // A/B (VFO swap)
-            handleAEqualsBMatrixButton(button);
-            break;
-        case TCA8418Handler::MatrixKey::KEY_0x27:  // MODE
-            handleModeMatrixButton(button);
-            break;
-        case TCA8418Handler::MatrixKey::KEY_0x1B:  // BND+ (long press = band slot up)
-            handleBandUpButton(button);
-            break;
-        case TCA8418Handler::MatrixKey::KEY_0x1C:  // BND- (long press = band slot down)
-            handleBandDownButton(button);
-            break;
-        default:
-            break;
+            (this->*binding.handler)(button);
         }
     }
 }
 
-bool ButtonHandler::isPanelInputAllowed(const TCA8418Handler::MatrixKey key) const
+bool ButtonHandler::isPanelInputAllowed(const MatrixKey key) const
 {
     const auto &state = m_radioManager.getState();
     if (!state.keepAlive.load())
     {
         return false;
     }
-    return key == TCA8418Handler::MatrixKey::KEY_0x31 || !state.panelLock.load(std::memory_order_relaxed);
+    return key == MatrixKey::KEY_0x31 || !state.panelLock.load(std::memory_order_relaxed);
+}
+
+void ButtonHandler::sendPanelCommand(const char *frames) const
+{
+    m_radioManager.dispatchMessage(m_radioManager.getPanelCATHandler(), frames);
 }
 
 void ButtonHandler::handlePowerButton(MatrixButton &button)
 {
-    // Get current state
-    uint8_t currentState = m_radioManager.getOnOffState();
-    bool keepAliveState = m_radioManager.getState().keepAlive.load();
-    bool radioIsOff = (currentState == 0 || !keepAliveState);
+    const bool radioIsOff = m_radioManager.getOnOffState() == 0 || !m_radioManager.getState().keepAlive.load();
 
-    // Sync backlight tracking with radio power state
-    // When radio is OFF, backlight should also be OFF
-    if (radioIsOff && m_displayBacklightOn)
-    {
-        ESP_LOGD(TAG, "Syncing display backlight state: radio OFF -> backlight tracking set to OFF");
-        m_displayBacklightOn = false;
-    }
-
-    // When radio is OFF, any press (short or long) turns it ON
+    // When radio is OFF (its display is off too), any press (short or long) turns it ON
     if (radioIsOff)
     {
+        m_displayBacklightOn = false;
         if (button.wasShortPressed() || button.wasLongPressed())
         {
             ESP_LOGI(TAG, "Power button pressed while OFF - turning interface ON (PS1)");
-            m_radioManager.dispatchMessage(m_radioManager.getPanelCATHandler(), "PS1;");
-            m_displayBacklightOn = true; // RadioManager will send UIBL255 when power state changes
-            ESP_LOGI(TAG, "PS1 command sent - interface turning on, backlight will restore");
+            sendPanelCommand("PS1;");
+            m_displayBacklightOn = true;  // RadioManager will send UIBL255 when power state changes
         }
         return;
     }
 
-    // Radio is ON - handle short vs long press
     if (button.wasLongPressed())
     {
-        ESP_LOGI(TAG, "Power button LONG press - shutting down radio (PS0)");
-        m_radioManager.dispatchMessage(m_radioManager.getPanelCATHandler(), "PS0;");
-        m_displayBacklightOn = false; // Display will be off when radio powers down
-        ESP_LOGI(TAG, "PS0 command sent - radio powering off");
+        ESP_LOGI(TAG, "Power button long press - shutting down radio (PS0)");
+        sendPanelCommand("PS0;");
+        m_displayBacklightOn = false;  // Display will be off when radio powers down
         return;
     }
 
@@ -316,1794 +613,9 @@ void ButtonHandler::handlePowerButton(MatrixButton &button)
             return;
         }
 
-        if (m_displayBacklightOn)
-        {
-            // Turn OFF display backlight
-            ESP_LOGI(TAG, "Power button SHORT press - turning OFF display backlight (UIBL000)");
-            displaySerial->sendMessage("UIBL000;");
-            m_displayBacklightOn = false;
-            ESP_LOGI(TAG, "UIBL000 sent - display backlight off, radio remains powered");
-        }
-        else
-        {
-            // Turn ON display backlight
-            ESP_LOGI(TAG, "Power button SHORT press - turning ON display backlight (UIBL255)");
-            displaySerial->sendMessage("UIBL255;");
-            m_displayBacklightOn = true;
-            ESP_LOGI(TAG, "UIBL255 sent - display backlight restored");
-        }
-    }
-}
-
-// PROC OFF -> PROC -> DATA cycle without matrix-button state (tests drive this directly)
-void ButtonHandler::triggerSpeechProcessorButton()
-{
-    if (!m_radioManager.getState().keepAlive.load())
-        return;
-
-    // Check panel lock state - block button when locked
-    if (m_radioManager.getState().panelLock.load(std::memory_order_relaxed))
-    {
-        ESP_LOGD(TAG, "Speech Processor button blocked - panel is LOCKED");
-        return;
-    }
-
-    m_radioManager.recordButtonActivity();
-
-    ESP_LOGV(TAG, "Speech Processor button triggered - cycling OFF -> PROC -> DATA");
-    (void)m_radioManager.cycleProcessorDataMode(m_radioManager.getPanelCATHandler());
-}
-
-void ButtonHandler::trigger_A_equals_B_button()
-{
-    if (!m_radioManager.getState().keepAlive.load())
-    {
-        ESP_LOGW(TAG, "Interface is off, ignoring A=B button");
-        return;
-    }
-    m_radioManager.recordButtonActivity();
-
-    ESP_LOGI(TAG, "A=B button pressed - copying current RX VFO to other VFO");
-    m_radioManager.dispatchMessage(m_radioManager.getPanelCATHandler(), "VV;");
-    ESP_LOGI(TAG, "Sent VV command for VFO copy");
-}
-
-void ButtonHandler::triggerTransverterMacroButton()
-{
-    if (!m_radioManager.getState().keepAlive.load())
-    {
-        ESP_LOGD(TAG, "Keep alive not active; ignoring transverter macro trigger");
-        return;
-    }
-
-    // Check panel lock state - block button when locked
-    if (m_radioManager.getState().panelLock.load(std::memory_order_relaxed))
-    {
-        ESP_LOGD(TAG, "Transverter Macro button blocked - panel is LOCKED");
-        return;
-    }
-
-    ESP_LOGI(TAG, "Transverter macro button pressed, toggling state");
-    const bool currentState = m_radioManager.getState().transverter;
-    const bool newState = !currentState;
-
-    bool result = m_macroManager.executeTransverterMacro(newState);
-    if (result)
-    {
-        ESP_LOGI(TAG, "Transverter macro executed successfully");
-        ESP_LOGI(TAG, "Transverter state toggled to: %s", newState ? "ENABLED" : "DISABLED");
-    }
-    else
-    {
-        ESP_LOGE(TAG, "Failed to execute transverter macro: %s", m_macroManager.getLastError().c_str());
-    }
-
-    ESP_LOGI(TAG, "Final states - Transverter: %d, DRV Out: %d, RX ANT: %d",
-             m_radioManager.getState().transverter.load(std::memory_order_relaxed),
-             m_radioManager.getState().drvOut.load(std::memory_order_relaxed),
-             m_radioManager.getState().rxAnt.load(std::memory_order_relaxed));
-}
-
-void ButtonHandler::setupTCA8418KeyMappings(TCA8418Handler *tca8418)
-{
-    if (!tca8418)
-    {
-        ESP_LOGE(TAG, "TCA8418Handler is null, cannot setup key mappings");
-        return;
-    }
-
-    // Initialize matrix buttons first
-    initializeMatrixButtons();
-
-    // ========================================================================
-    // LEFT PCB Matrix (C0-C1 × R0-R4) - 9 buttons
-    // Physical layout verified against ARCI-SMT PCB
-    // ========================================================================
-
-    // 0x01 - SEND/MOX (C0,R0) - verified by PCB testing
-    tca8418->setKeyCallback(TCA8418Handler::MatrixKey::KEY_0x01,
-                            [this](TCA8418Handler::MatrixKey key, const bool pressed)
-                            {
-                                handleMatrixButtonEvent(key, pressed); // SEND/MOX
-                            });
-
-    // 0x0C - POWER on/off (C2,R1) - verified by PCB testing
-    tca8418->setKeyCallback(TCA8418Handler::MatrixKey::KEY_0x0C,
-                            [this](TCA8418Handler::MatrixKey key, const bool pressed)
-                            {
-                                handleMatrixButtonEvent(key, pressed); // POWER with short/long press support
-                            });
-
-    // 0x02 - VOX (verified by PCB testing)
-    tca8418->setKeyCallback(TCA8418Handler::MatrixKey::KEY_0x02,
-                            [this](TCA8418Handler::MatrixKey key, const bool pressed)
-                            {
-                                handleMatrixButtonEvent(key, pressed); // VOX with long-press support
-                            });
-
-    // 0x03 - TUNE (verified by PCB testing - physical TUNE button generates 0x03)
-    tca8418->setKeyCallback(TCA8418Handler::MatrixKey::KEY_0x03,
-                            [this](TCA8418Handler::MatrixKey key, const bool pressed)
-                            {
-                                handleMatrixButtonEvent(key, pressed); // TUNE/Antenna tuner
-                            });
-
-    // 0x04 - PRE/Preamp (verified by PCB testing - physical PRE button generates 0x04)
-    tca8418->setKeyCallback(TCA8418Handler::MatrixKey::KEY_0x04,
-                            [this](TCA8418Handler::MatrixKey key, const bool pressed)
-                            {
-                                handleMatrixButtonEvent(key, pressed); // PRE
-                            });
-
-    // 0x06 - (alternate/unused - physical TUNE uses 0x03)
-    tca8418->setKeyCallback(TCA8418Handler::MatrixKey::KEY_0x06,
-                            [this](TCA8418Handler::MatrixKey key, const bool pressed)
-                            {
-                                handleMatrixButtonEvent(key, pressed); // Fallback TUNE
-                            });
-
-    // 0x07 - XVTR/Transverter (C1,R1)
-    tca8418->setKeyCallback(TCA8418Handler::MatrixKey::KEY_0x07,
-                            [this](TCA8418Handler::MatrixKey key, const bool pressed)
-                            {
-                                handleMatrixButtonEvent(key, pressed); // XVTR
-                            });
-
-    // 0x08 - PROC/Speech Processor (C1,R2)
-    tca8418->setKeyCallback(TCA8418Handler::MatrixKey::KEY_0x08,
-                            [this](TCA8418Handler::MatrixKey key, const bool pressed)
-                            {
-                                handleMatrixButtonEvent(key, pressed); // PROC
-                            });
-
-    // 0x09 - ATT/Attenuator (C1,R3)
-    tca8418->setKeyCallback(TCA8418Handler::MatrixKey::KEY_0x09,
-                            [this](TCA8418Handler::MatrixKey key, const bool pressed)
-                            {
-                                handleMatrixButtonEvent(key, pressed); // ATT
-                            });
-
-    // 0x05 - PWR output (verified by PCB testing - bottom left button)
-    tca8418->setKeyCallback(TCA8418Handler::MatrixKey::KEY_0x05,
-                            [this](TCA8418Handler::MatrixKey key, const bool pressed)
-                            {
-                                handleMatrixButtonEvent(key, pressed); // PWR output
-                            });
-
-    // Left PCB Column 2 (physical right column) - verified by PCB testing
-    // 0x0D - XVTR/Transverter
-    tca8418->setKeyCallback(TCA8418Handler::MatrixKey::KEY_0x0D,
-                            [this](TCA8418Handler::MatrixKey key, const bool pressed)
-                            {
-                                handleMatrixButtonEvent(key, pressed); // XVTR (alt)
-                            });
-
-    // 0x0E - PROC/Speech Processor
-    tca8418->setKeyCallback(TCA8418Handler::MatrixKey::KEY_0x0E,
-                            [this](TCA8418Handler::MatrixKey key, const bool pressed)
-                            {
-                                handleMatrixButtonEvent(key, pressed); // PROC
-                            });
-
-    // 0x0F - ATT/Attenuator
-    tca8418->setKeyCallback(TCA8418Handler::MatrixKey::KEY_0x0F,
-                            [this](TCA8418Handler::MatrixKey key, const bool pressed)
-                            {
-                                handleMatrixButtonEvent(key, pressed); // ATT (alt)
-                            });
-
-    // ========================================================================
-    // RIGHT PCB Matrix (C5,C7,C9 × R0-R3) - 12 buttons
-    // Physical columns skip C6, C8
-    // ========================================================================
-
-    // Column 1 (C5): NTCH, BND+, BND-, CLR
-    // 0x1A - NTCH/Notch (C5,R0)
-    tca8418->setKeyCallback(TCA8418Handler::MatrixKey::KEY_0x1A,
-                            [this](TCA8418Handler::MatrixKey key, const bool pressed)
-                            {
-                                handleMatrixButtonEvent(key, pressed); // Notch filter
-                            });
-
-    // 0x1B - BND+/Band Up (C5,R1)
-    tca8418->setKeyCallback(TCA8418Handler::MatrixKey::KEY_0x1B,
-                            [this](TCA8418Handler::MatrixKey key, const bool pressed)
-                            {
-                                handleMatrixButtonEvent(key, pressed); // BND+
-                            });
-
-    // 0x1C - BND-/Band Down (C5,R2)
-    tca8418->setKeyCallback(TCA8418Handler::MatrixKey::KEY_0x1C,
-                            [this](TCA8418Handler::MatrixKey key, const bool pressed)
-                            {
-                                handleMatrixButtonEvent(key, pressed); // BND-
-                            });
-
-    // 0x1D - CLR/Clear (C5,R3)
-    tca8418->setKeyCallback(TCA8418Handler::MatrixKey::KEY_0x1D,
-                            [this](TCA8418Handler::MatrixKey key, const bool pressed)
-                            {
-                                handleMatrixButtonEvent(key, pressed); // CLR
-                            });
-
-    // Column 2 (C7): NR, RIT, A/B, MODE
-    // 0x24 - NR/Noise Reduction (C7,R0)
-    tca8418->setKeyCallback(TCA8418Handler::MatrixKey::KEY_0x24,
-                            [this](TCA8418Handler::MatrixKey key, const bool pressed)
-                            {
-                                handleMatrixButtonEvent(key, pressed); // NR
-                            });
-
-    // 0x25 - RIT (C7,R1)
-    tca8418->setKeyCallback(TCA8418Handler::MatrixKey::KEY_0x25,
-                            [this](TCA8418Handler::MatrixKey key, const bool pressed)
-                            {
-                                handleMatrixButtonEvent(key, pressed); // RIT
-                            });
-
-    // 0x26 - A/B VFO swap (C7,R2)
-    tca8418->setKeyCallback(TCA8418Handler::MatrixKey::KEY_0x26,
-                            [this](TCA8418Handler::MatrixKey key, const bool pressed)
-                            {
-                                handleMatrixButtonEvent(key, pressed); // A/B
-                            });
-
-    // 0x27 - MODE (C7,R3)
-    tca8418->setKeyCallback(TCA8418Handler::MatrixKey::KEY_0x27,
-                            [this](TCA8418Handler::MatrixKey key, const bool pressed)
-                            {
-                                handleMatrixButtonEvent(key, pressed); // MODE
-                            });
-
-    // Column 3 (C9): NB, XIT, SPLIT, ENT
-    // 0x2E - NB/Noise Blanker (C9,R0)
-    tca8418->setKeyCallback(TCA8418Handler::MatrixKey::KEY_0x2E,
-                            [this](TCA8418Handler::MatrixKey key, const bool pressed)
-                            {
-                                handleMatrixButtonEvent(key, pressed); // NB
-                            });
-
-    // 0x2F - XIT (C9,R1)
-    tca8418->setKeyCallback(TCA8418Handler::MatrixKey::KEY_0x2F,
-                            [this](TCA8418Handler::MatrixKey key, const bool pressed)
-                            {
-                                handleMatrixButtonEvent(key, pressed); // XIT
-                            });
-
-    // 0x30 - SPLIT (C9,R2)
-    tca8418->setKeyCallback(TCA8418Handler::MatrixKey::KEY_0x30,
-                            [this](TCA8418Handler::MatrixKey key, const bool pressed)
-                            {
-                                handleMatrixButtonEvent(key, pressed); // SPLIT
-                            });
-
-    // 0x31 - ENT/Enter (C9,R3)
-    tca8418->setKeyCallback(TCA8418Handler::MatrixKey::KEY_0x31,
-                            [this](TCA8418Handler::MatrixKey key, const bool pressed)
-                            {
-                                handleMatrixButtonEvent(key, pressed); // ENT
-                            });
-
-    ESP_LOGD(TAG, "TCA8418 key mappings configured");
-}
-
-void ButtonHandler::setupF1F6KeyMappings(TCA8418Handler *tca8418Handler2)
-{
-    if (!tca8418Handler2)
-    {
-        ESP_LOGE(TAG, "TCA8418Handler #2 is null, cannot setup F1-F6 key mappings");
-        return;
-    }
-
-    // Initialize F-button matrix with long press support
-    initializeMatrixButtons2();
-
-    // F1 - Actual key code 0x01 (Row 0, Col 0)
-    tca8418Handler2->setKeyCallback(TCA8418Handler::MatrixKey::KEY_0x01,
-        [this](TCA8418Handler::MatrixKey key, bool isPressed) {
-            handleMatrixButton2Event(key, isPressed);  // Route through timing system
-        });
-
-    // F2 - Actual key code 0x0B (Row 0, Col 2)
-    tca8418Handler2->setKeyCallback(TCA8418Handler::MatrixKey::KEY_0x0B,
-        [this](TCA8418Handler::MatrixKey key, bool isPressed) {
-            handleMatrixButton2Event(key, isPressed);  // Route through timing system
-        });
-
-    // F3 - Confirmed code 0x02 via short test (PCB Row 2, Col 1 = TCA C1+R0)
-    tca8418Handler2->setKeyCallback(TCA8418Handler::MatrixKey::KEY_0x02,
-        [this](TCA8418Handler::MatrixKey key, bool isPressed) {
-            handleMatrixButton2Event(key, isPressed);  // Route through timing system
-        });
-
-    // F4 - Confirmed code 0x0C via short test (PCB Row 2, Col 2 = TCA C1+R1)
-    tca8418Handler2->setKeyCallback(TCA8418Handler::MatrixKey::KEY_0x0C,
-        [this](TCA8418Handler::MatrixKey key, bool isPressed) {
-            handleMatrixButton2Event(key, isPressed);  // Route through timing system
-        });
-
-    // F5 - Actual key code 0x03 (Row 2, Col 0)
-    tca8418Handler2->setKeyCallback(TCA8418Handler::MatrixKey::KEY_0x03,
-        [this](TCA8418Handler::MatrixKey key, bool isPressed) {
-            handleMatrixButton2Event(key, isPressed);  // Route through timing system
-        });
-
-    // F6 - Actual key code 0x0D (Row 2, Col 2)
-    tca8418Handler2->setKeyCallback(TCA8418Handler::MatrixKey::KEY_0x0D,
-        [this](TCA8418Handler::MatrixKey key, bool isPressed) {
-            handleMatrixButton2Event(key, isPressed);  // Route through timing system
-        });
-
-    ESP_LOGD(TAG, "F1-F6 macro key mappings configured");
-}
-
-void ButtonHandler::initializeMatrixButtons()
-{
-
-    // Left PCB buttons that need button-like behavior (verified by PCB testing)
-    m_matrixButtons.emplace(std::piecewise_construct, std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x01),
-                            std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x01, 500)); // SEND/MOX
-    m_matrixButtons.emplace(std::piecewise_construct, std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x02),
-                            std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x02, 500)); // VOX
-    m_matrixButtons.emplace(std::piecewise_construct, std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x03),
-                            std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x03, 500)); // TUNE (verified: physical TUNE→0x03)
-    m_matrixButtons.emplace(std::piecewise_construct, std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x04),
-                            std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x04, 500)); // PRE (preamp)
-    m_matrixButtons.emplace(std::piecewise_construct, std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x05),
-                            std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x05, 500)); // PWR output
-    m_matrixButtons.emplace(std::piecewise_construct, std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x06),
-                            std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x06, 500)); // TUNE fallback
-    m_matrixButtons.emplace(std::piecewise_construct, std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x07),
-                            std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x07, 500)); // XVTR (transverter)
-    m_matrixButtons.emplace(std::piecewise_construct, std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x08),
-                            std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x08, 500)); // PROC (alt)
-    m_matrixButtons.emplace(std::piecewise_construct, std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x09),
-                            std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x09, 500)); // ATT (attenuator)
-    m_matrixButtons.emplace(std::piecewise_construct, std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x0C),
-                            std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x0C, 500)); // POWER
-    m_matrixButtons.emplace(std::piecewise_construct, std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x0D),
-                            std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x0D, 500)); // XVTR (alt)
-    m_matrixButtons.emplace(std::piecewise_construct, std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x0E),
-                            std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x0E, 500)); // PROC
-    m_matrixButtons.emplace(std::piecewise_construct, std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x0F),
-                            std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x0F, 500)); // ATT (alt)
-
-    // Right PCB buttons that need button-like behavior
-    m_matrixButtons.emplace(std::piecewise_construct, std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x1A),
-                            std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x1A, 500)); // NTCH (Notch)
-    m_matrixButtons.emplace(std::piecewise_construct, std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x1B),
-                            std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x1B, 500)); // BND+ (Band Up)
-    m_matrixButtons.emplace(std::piecewise_construct, std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x1C),
-                            std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x1C, 500)); // BND- (Band Down)
-    m_matrixButtons.emplace(std::piecewise_construct, std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x1D),
-                            std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x1D, 500)); // CLR (Clear RIT/XIT)
-    m_matrixButtons.emplace(std::piecewise_construct, std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x24),
-                            std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x24, 500)); // NR
-    m_matrixButtons.emplace(std::piecewise_construct, std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x25),
-                            std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x25, 500)); // RIT
-    m_matrixButtons.emplace(std::piecewise_construct, std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x26),
-                            std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x26, 500)); // A/B
-    m_matrixButtons.emplace(std::piecewise_construct, std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x27),
-                            std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x27, 500)); // MODE
-    m_matrixButtons.emplace(std::piecewise_construct, std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x2E),
-                            std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x2E, 500)); // NB
-    m_matrixButtons.emplace(std::piecewise_construct, std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x2F),
-                            std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x2F, 500)); // XIT
-    m_matrixButtons.emplace(std::piecewise_construct, std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x30),
-                            std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x30, 500)); // SPLIT
-    m_matrixButtons.emplace(std::piecewise_construct, std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x31),
-                            std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x31, 500)); // ENT
-}
-
-void ButtonHandler::initializeMatrixButtons2()
-{
-    // F-buttons (TCA8418 #2) - support short/long press for 12 macro slots
-    // Short press: slots 0-5, Long press: slots 6-11
-    m_matrixButtons2.emplace(std::piecewise_construct, std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x01),
-                             std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x01, 500)); // F1
-    m_matrixButtons2.emplace(std::piecewise_construct, std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x0B),
-                             std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x0B, 500)); // F2
-    m_matrixButtons2.emplace(std::piecewise_construct, std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x02),
-                             std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x02, 500)); // F3
-    m_matrixButtons2.emplace(std::piecewise_construct, std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x0C),
-                             std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x0C, 500)); // F4
-    m_matrixButtons2.emplace(std::piecewise_construct, std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x03),
-                             std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x03, 500)); // F5
-    m_matrixButtons2.emplace(std::piecewise_construct, std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x0D),
-                             std::forward_as_tuple(TCA8418Handler::MatrixKey::KEY_0x0D, 500)); // F6
-
-    ESP_LOGD(TAG, "F1-F6 buttons initialized with long press support (12 macro slots)");
-}
-
-void ButtonHandler::handleMatrixButton2Event(const TCA8418Handler::MatrixKey key, const bool pressed)
-{
-    // Keypad-task context: enqueue only. All F-button state mutation and macro
-    // dispatch happens on buttonTask in applyMatrixButton2Event().
-    if (m_matrixEventQueue == nullptr)
-    {
-        return;
-    }
-
-    const MatrixKeyEvent event{2, key, pressed, esp_timer_get_time()};
-    if (xQueueSend(m_matrixEventQueue, &event, 0) != pdTRUE)
-    {
-        ESP_LOGW(TAG, "Matrix key-event queue full - dropping F-button 0x%02X %s",
-                 static_cast<uint8_t>(key), pressed ? "release" : "press");
-    }
-}
-
-void ButtonHandler::applyMatrixButton2Event(const TCA8418Handler::MatrixKey key, const bool pressed,
-                                            const int64_t pressTimeUs)
-{
-    // F-buttons handler (TCA8418 #2) with short/long press detection
-    // Routes to macro slots 0-5 (short press) or 6-11 (long press)
-
-    auto it = m_matrixButtons2.find(key);
-    if (it == m_matrixButtons2.end())
-    {
-        ESP_LOGW(TAG, "Unknown F-button key: 0x%02X", static_cast<uint8_t>(key));
-        return;
-    }
-
-    MatrixButton &button = it->second;
-    bool previousTcaState = button.getLastTcaState();
-    button.updateState(pressed, pressTimeUs / 1000);
-
-    // Only process if state changed
-    if (pressed == previousTcaState)
-    {
-        return;
-    }
-
-    // Check panel lock state - F-buttons blocked when locked
-    if (m_radioManager.getState().panelLock.load(std::memory_order_relaxed))
-    {
-        if (pressed)
-        {
-            ESP_LOGD(TAG, "F-button 0x%02X blocked - panel is LOCKED", static_cast<uint8_t>(key));
-        }
-        return;
-    }
-
-    // Process short vs long press after timing logic runs
-    if (!button.hasStateChanged())
-    {
-        return;
-    }
-
-    // Handle short and long press events
-    switch (key)
-    {
-    case TCA8418Handler::MatrixKey::KEY_0x01: // F1
-        if (button.wasLongPressed())
-        {
-            m_radioManager.signalUserActivity();
-            ESP_LOGI(TAG, "F1 long press - executing macro slot 6");
-            m_macroManager.executeSlotAsync(6);
-        }
-        else if (button.wasShortPressed())
-        {
-            m_radioManager.signalUserActivity();
-            ESP_LOGI(TAG, "F1 short press - executing macro slot 0");
-            m_macroManager.executeSlotAsync(0);
-        }
-        break;
-
-    case TCA8418Handler::MatrixKey::KEY_0x0B: // F2
-        if (button.wasLongPressed())
-        {
-            m_radioManager.signalUserActivity();
-            ESP_LOGI(TAG, "F2 long press - executing macro slot 7");
-            m_macroManager.executeSlotAsync(7);
-        }
-        else if (button.wasShortPressed())
-        {
-            m_radioManager.signalUserActivity();
-            ESP_LOGI(TAG, "F2 short press - executing macro slot 1");
-            m_macroManager.executeSlotAsync(1);
-        }
-        break;
-
-    case TCA8418Handler::MatrixKey::KEY_0x02: // F3
-        if (button.wasLongPressed())
-        {
-            m_radioManager.signalUserActivity();
-            ESP_LOGI(TAG, "F3 long press - executing macro slot 8");
-            m_macroManager.executeSlotAsync(8);
-        }
-        else if (button.wasShortPressed())
-        {
-            m_radioManager.signalUserActivity();
-            ESP_LOGI(TAG, "F3 short press - executing macro slot 2");
-            m_macroManager.executeSlotAsync(2);
-        }
-        break;
-
-    case TCA8418Handler::MatrixKey::KEY_0x0C: // F4
-        if (button.wasLongPressed())
-        {
-            m_radioManager.signalUserActivity();
-            ESP_LOGI(TAG, "F4 long press - executing macro slot 9");
-            m_macroManager.executeSlotAsync(9);
-        }
-        else if (button.wasShortPressed())
-        {
-            m_radioManager.signalUserActivity();
-            ESP_LOGI(TAG, "F4 short press - executing macro slot 3");
-            m_macroManager.executeSlotAsync(3);
-        }
-        break;
-
-    case TCA8418Handler::MatrixKey::KEY_0x03: // F5
-        if (button.wasLongPressed())
-        {
-            m_radioManager.signalUserActivity();
-            ESP_LOGI(TAG, "F5 long press - executing macro slot 10");
-            m_macroManager.executeSlotAsync(10);
-        }
-        else if (button.wasShortPressed())
-        {
-            m_radioManager.signalUserActivity();
-            ESP_LOGI(TAG, "F5 short press - executing macro slot 4");
-            m_macroManager.executeSlotAsync(4);
-        }
-        break;
-
-    case TCA8418Handler::MatrixKey::KEY_0x0D: // F6
-        if (button.wasLongPressed())
-        {
-            m_radioManager.signalUserActivity();
-            ESP_LOGI(TAG, "F6 long press - executing macro slot 11");
-            m_macroManager.executeSlotAsync(11);
-        }
-        else if (button.wasShortPressed())
-        {
-            m_radioManager.signalUserActivity();
-            ESP_LOGI(TAG, "F6 short press - executing macro slot 5");
-            m_macroManager.executeSlotAsync(5);
-        }
-        break;
-
-    default:
-        ESP_LOGW(TAG, "Unhandled F-button key: 0x%02X", static_cast<uint8_t>(key));
-        break;
-    }
-}
-
-void ButtonHandler::handleMatrixButtonEvent(const TCA8418Handler::MatrixKey key, const bool pressed)
-{
-    // Keypad-task context: enqueue only. All button-state mutation and action
-    // dispatch happens on buttonTask in applyMatrixButtonEvent().
-    if (m_matrixEventQueue == nullptr)
-    {
-        return;
-    }
-
-    const MatrixKeyEvent event{1, key, pressed, esp_timer_get_time()};
-    if (xQueueSend(m_matrixEventQueue, &event, 0) != pdTRUE)
-    {
-        ESP_LOGW(TAG, "Matrix key-event queue full - dropping key 0x%02X %s",
-                 static_cast<uint8_t>(key), pressed ? "release" : "press");
-    }
-}
-
-void ButtonHandler::applyMatrixButtonEvent(const TCA8418Handler::MatrixKey key, const bool pressed,
-                                           const int64_t eventTimeUs)
-{
-    auto it = m_matrixButtons.find(key);
-    if (it == m_matrixButtons.end())
-    {
-        return;
-    }
-    MatrixButton &button = it->second;
-
-    // Always apply the edge, whatever the interface/lock state: a dropped release
-    // leaves the button "held" (the next real press is then swallowed) and a
-    // dropped MOX release leaves the transmitter keyed. Only actions are gated.
-    const bool previousTcaState = button.getLastTcaState();
-    button.updateState(pressed, eventTimeUs / 1000);
-    if (pressed == previousTcaState)
-    {
-        return;
-    }
-
-    // POWER works with the interface off and the panel locked (it turns them on).
-    if (key == TCA8418Handler::MatrixKey::KEY_0x0C)
-    {
-        handlePowerButton(button);
-        return;
-    }
-
-    const bool allowed = isPanelInputAllowed(key);
-
-    // MOX gates itself: ending a transmit the panel started is never blocked.
-    if (key == TCA8418Handler::MatrixKey::KEY_0x01)
-    {
-        if (allowed)
-        {
-            m_radioManager.signalUserActivity();
-        }
-        handleMoxButton(button);
-        return;
-    }
-
-    if (!allowed)
-    {
-        if (pressed && !m_radioManager.getState().keepAlive.load())
-        { // Only log once per press to avoid spam
-            ESP_LOGW(TAG, "Button 0x%02X pressed but RRC interface is OFF - turn on interface first",
-                     static_cast<uint8_t>(key));
-        }
-        else if (pressed)
-        {
-            ESP_LOGD(TAG, "Button 0x%02X blocked - panel is LOCKED (long-press ENT to unlock)",
-                     static_cast<uint8_t>(key));
-        }
-        button.discardEvents();
-        return;
-    }
-
-    // Signal user activity to wake display (debounced UIPS1)
-    m_radioManager.signalUserActivity();
-
-    switch (key)
-    {
-    // Left PCB buttons - mappings verified by PCB testing (SEND/MOX 0x01 handled above)
-    case TCA8418Handler::MatrixKey::KEY_0x02:
-        handleVoxButton(button);             // VOX (0x02)
-        break;
-    case TCA8418Handler::MatrixKey::KEY_0x03:
-        handleAntennaTunerButton(button);    // TUNE (0x03) - verified physical TUNE→0x03
-        break;
-    case TCA8418Handler::MatrixKey::KEY_0x05:
-        handleLeftPcbButton8(button);        // PWR output (0x05)
-        break;
-    case TCA8418Handler::MatrixKey::KEY_0x06:
-        handleAntennaTunerButton(button);    // TUNE fallback (0x06)
-        break;
-    case TCA8418Handler::MatrixKey::KEY_0x08:
-        handleSpeechProcessorButton(button); // PROC (0x08)
-        break;
-    case TCA8418Handler::MatrixKey::KEY_0x0E:
-        handleSpeechProcessorButton(button); // PROC (0x0E)
-        break;
-    case TCA8418Handler::MatrixKey::KEY_0x04:
-        if (pressed) handlePreampButton();       // PRE (0x04)
-        break;
-    case TCA8418Handler::MatrixKey::KEY_0x07:
-        if (pressed) triggerTransverterMacroButton(); // XVTR (0x07)
-        break;
-    case TCA8418Handler::MatrixKey::KEY_0x09:
-        if (pressed) handleRfAttenuatorButton(); // ATT (0x09)
-        break;
-    case TCA8418Handler::MatrixKey::KEY_0x0D:
-        if (pressed) triggerTransverterMacroButton(); // XVTR alt (0x0D)
-        break;
-    case TCA8418Handler::MatrixKey::KEY_0x0F:
-        if (pressed) handleRfAttenuatorButton(); // ATT alt (0x0F)
-        break;
-
-    // Right PCB buttons
-    case TCA8418Handler::MatrixKey::KEY_0x1A:
-        handleNotchButton(button);           // NTCH (0x1A)
-        break;
-    case TCA8418Handler::MatrixKey::KEY_0x24:
-        handleNoiseReductionButton(button);  // NR (0x24)
-        break;
-    case TCA8418Handler::MatrixKey::KEY_0x25:
-        handleRitButton(button);             // RIT (0x25)
-        break;
-    case TCA8418Handler::MatrixKey::KEY_0x26:
-        handleAEqualsBMatrixButton(button);  // A/B (0x26)
-        break;
-    case TCA8418Handler::MatrixKey::KEY_0x27:
-        handleModeMatrixButton(button);      // MODE (0x27)
-        break;
-    case TCA8418Handler::MatrixKey::KEY_0x2E:
-        handleNoiseBlankerButton(button);    // NB (0x2E)
-        break;
-    case TCA8418Handler::MatrixKey::KEY_0x2F:
-        handleXitButton(button);             // XIT (0x2F)
-        break;
-    case TCA8418Handler::MatrixKey::KEY_0x1B:
-        handleBandUpButton(button);          // BND+ (0x1B)
-        break;
-    case TCA8418Handler::MatrixKey::KEY_0x1C:
-        handleBandDownButton(button);        // BND- (0x1C)
-        break;
-    case TCA8418Handler::MatrixKey::KEY_0x1D:
-        if (pressed) handleClearButton();        // CLR (0x1D)
-        break;
-    case TCA8418Handler::MatrixKey::KEY_0x30:
-        if (!pressed) handleSplitButton();       // SPLIT (0x30) - triggers on release
-        break;
-    case TCA8418Handler::MatrixKey::KEY_0x31:
-        handleLockButton(button);            // ENT long-press used as LOCK (0x31)
-        break;
-    default:
-        break;
-    }
-}
-
-// TCA8418 Matrix button handler implementations
-void ButtonHandler::handleBandDownButton(MatrixButton &button)
-{
-    // Long press steps down through the band stacking register slots of the
-    // CURRENT band; short press changes band.
-    if (button.wasLongPressed())
-    {
-        cycleBandMemorySlot(false);
-        return;
-    }
-
-    if (!button.wasShortPressed())
-        return;
-
-    if (!m_radioManager.getState().keepAlive.load())
-        return;
-
-    // Check panel lock state - block button when locked
-    if (m_radioManager.getState().panelLock.load(std::memory_order_relaxed))
-    {
-        ESP_LOGD(TAG, "Band Down button blocked - panel is LOCKED");
-        return;
-    }
-
-    m_radioManager.recordButtonActivity();
-
-    // Non-blocking approach: Use cached frequency values instead of querying radio
-    const uint8_t rxVfo = m_radioManager.getState().currentRxVfo.load();
-    const uint64_t currentFreq = (rxVfo == 1) ? m_radioManager.getVfoBFrequency() : m_radioManager.getVfoAFrequency();
-
-    ESP_LOGI(TAG, "Matrix Band Down: Current RX VFO %s frequency: %llu Hz (cached)", rxVfo == 1 ? "B" : "A",
-             currentFreq);
-    m_radioManager.decodeBandFromFreq(currentFreq);
-
-    const int currentBandIndex = m_radioManager.getState().bandNumber.load(std::memory_order_relaxed);
-    int nextBandIndex;
-    if (currentBandIndex <= 0 || currentBandIndex > 9)
-    {
-        nextBandIndex = 9; // Wrap from 160m or invalid/GENE directly to 6m
-    }
-    else
-    {
-        nextBandIndex = currentBandIndex - 1;
-        if (nextBandIndex == 10)
-        {
-            nextBandIndex = 9; // Skip GENE band
-        }
-    }
-
-    char bdCommand[8];
-    snprintf(bdCommand, sizeof(bdCommand), "BD%02d;", nextBandIndex);
-    m_radioManager.dispatchMessage(m_radioManager.getPanelCATHandler(), bdCommand);
-
-    // Read the selected radio memory's mode; never override it with an MDx setting.
-    m_radioManager.dispatchMessage(m_radioManager.getPanelCATHandler(), "MD;");
-
-    const char *currentName =
-        (currentBandIndex >= 0 && currentBandIndex < 11) ? bandNames[currentBandIndex] : "Unknown";
-    ESP_LOGI(TAG, "Band Down button (0x03): %s -> %s (non-blocking)", currentName, bandNames[nextBandIndex]);
-
-    // Invalidate frequency cache and request fresh FA/FB from radio
-    // This ensures display updates quickly after band change
-    m_radioManager.requestFrequencyUpdate();
-}
-
-void ButtonHandler::handleBandUpButton(MatrixButton &button)
-{
-    // Long press steps up through the band stacking register slots of the
-    // CURRENT band; short press changes band.
-    if (button.wasLongPressed())
-    {
-        cycleBandMemorySlot(true);
-        return;
-    }
-
-    if (!button.wasShortPressed())
-        return;
-
-    if (!m_radioManager.getState().keepAlive.load())
-        return;
-
-    // Check panel lock state - block button when locked
-    if (m_radioManager.getState().panelLock.load(std::memory_order_relaxed))
-    {
-        ESP_LOGD(TAG, "Band Up button blocked - panel is LOCKED");
-        return;
-    }
-
-    m_radioManager.recordButtonActivity();
-
-    // Non-blocking approach: Use cached frequency values instead of querying radio
-    const uint8_t rxVfo = m_radioManager.getState().currentRxVfo.load();
-    const uint64_t currentFreq = (rxVfo == 1) ? m_radioManager.getVfoBFrequency() : m_radioManager.getVfoAFrequency();
-
-    // Update band number based on current cached frequency
-    ESP_LOGI(TAG, "Matrix Band Up: Current RX VFO %s frequency: %llu Hz (cached)", rxVfo == 1 ? "B" : "A", currentFreq);
-    m_radioManager.decodeBandFromFreq(currentFreq);
-
-    // Get the frequency-based band number (0-10) and increment
-    const int currentBandIndex = m_radioManager.getState().bandNumber.load(std::memory_order_relaxed);
-    // Skip band 10 (GENE) in progression - wrap from band 9 directly to band 0
-    int nextBandIndex;
-    if (currentBandIndex >= 9)
-    {
-        nextBandIndex = 0; // Wrap from 50MHz (band 9) to 160m (band 0)
-    }
-    else
-    {
-        nextBandIndex = currentBandIndex + 1;
-    }
-    ESP_LOGI(TAG, "Matrix Band Up: Mapped to band index: %d, next: %d", currentBandIndex, nextBandIndex);
-
-    // Send commands without blocking delays
-    char buCommand[8];
-    snprintf(buCommand, sizeof(buCommand), "BU%02d;", nextBandIndex);
-    m_radioManager.dispatchMessage(m_radioManager.getPanelCATHandler(), buCommand);
-
-    // Read the selected radio memory's mode; never override it with an MDx setting.
-    m_radioManager.dispatchMessage(m_radioManager.getPanelCATHandler(), "MD;");
-
-    ESP_LOGI(TAG, "Band Up button (0x02): %s -> %s (non-blocking)", bandNames[currentBandIndex],
-             bandNames[nextBandIndex]);
-
-    // Invalidate frequency cache and request fresh FA/FB from radio
-    // This ensures display updates quickly after band change
-    m_radioManager.requestFrequencyUpdate();
-}
-
-// Cycle the TS-590SG band stacking register slots (3 per band) without leaving the band.
-// Sending BU/BD with the band number the radio is ALREADY on steps to the next/previous
-// stacking register slot instead of changing band - same as repeatedly pressing a band key
-// on the front panel. Verified on hardware against a TS-590SG.
-//
-// Deliberately sends no MD: every slot carries its own mode, and forcing the remembered
-// per-band mode would clobber exactly the behaviour we want. bandNumber is likewise left
-// untouched - the band does not change, and decodeBandFromFreq() on the FA/FB readback
-// keeps it coherent.
-void ButtonHandler::cycleBandMemorySlot(const bool up)
-{
-    if (!m_radioManager.getState().keepAlive.load())
-        return;
-
-    // Check panel lock state - block button when locked
-    if (m_radioManager.getState().panelLock.load(std::memory_order_relaxed))
-    {
-        ESP_LOGD(TAG, "Band slot cycle blocked - panel is LOCKED");
-        return;
-    }
-
-    m_radioManager.recordButtonActivity();
-
-    // Resolve the current band from the cached RX VFO frequency (non-blocking)
-    const uint8_t  rxVfo = m_radioManager.getState().currentRxVfo.load();
-    const uint64_t currentFreq =
-        (rxVfo == 1) ? m_radioManager.getVfoBFrequency() : m_radioManager.getVfoAFrequency();
-    m_radioManager.decodeBandFromFreq(currentFreq);
-
-    const int bandIndex = m_radioManager.getState().bandNumber.load(std::memory_order_relaxed);
-    if (bandIndex < 0 || bandIndex > 10)
-    {
-        ESP_LOGW(TAG, "Band slot cycle aborted - band index %d out of range (freq %llu Hz)", bandIndex, currentFreq);
-        return;
-    }
-
-    char command[8];
-    std::snprintf(command, sizeof(command), "%s%02d;", up ? "BU" : "BD", bandIndex);
-    m_radioManager.dispatchMessage(m_radioManager.getPanelCATHandler(), command);
-
-    ESP_LOGI(TAG, "Band slot cycle %s on %s: %s", up ? "up" : "down", bandNames[bandIndex], command);
-
-    // Invalidate frequency cache and request fresh FA/FB so the display follows the new slot
-    m_radioManager.requestFrequencyUpdate();
-}
-
-void ButtonHandler::handleNotchButton(MatrixButton &button)
-{
-    if (!m_radioManager.getState().keepAlive.load())
-        return;
-
-    // Check panel lock state - block button when locked
-    if (m_radioManager.getState().panelLock.load(std::memory_order_relaxed))
-    {
-        ESP_LOGD(TAG, "Notch button blocked - panel is LOCKED");
-        return;
-    }
-
-    const auto &uiState = m_radioManager.getState().uiState;
-    const bool notchPopupOpen = uiState.isActive() && uiState.getActiveControl() == radio::UIControl::NotchFrequency;
-
-    // Handle long press - toggle notch frequency popup
-    if (button.wasLongPressed())
-    {
-        if (notchPopupOpen)
-        {
-            // Close popup without applying
-            ESP_LOGI(TAG, "Notch button long press - closing notch frequency popup");
-            m_radioManager.exitUIMode(false);
-            return;
-        }
-
-        // Open notch frequency popup
-        // Must be in Manual Notch mode - enable it if not already
-        int currentNotch = m_radioManager.getState().notchFilterMode;
-        if (currentNotch != 2)
-        {
-            // Enable Manual Notch (mode=2, keep current bandwidth)
-            int bandwidth = m_radioManager.getState().notchFilterBandwidth;
-            ESP_LOGI(TAG, "Notch button long press - enabling Manual Notch first (was mode %d)", currentNotch);
-            char ntCommand[8];
-            std::snprintf(ntCommand, sizeof(ntCommand), "NT2%d;", bandwidth);
-            m_radioManager.dispatchMessage(m_radioManager.getPanelCATHandler(), ntCommand);
-        }
-
-        // Get current notch frequency value (0-127)
-        int currentFreq = m_radioManager.getState().manualNotchFrequency;
-        if (currentFreq < 0) currentFreq = 0;
-        if (currentFreq > 127) currentFreq = 127;
-
-        ESP_LOGI(TAG, "Notch button long press - entering notch frequency UI mode (0-127)");
-        m_radioManager.enterUIMode(radio::UIControl::NotchFrequency, currentFreq, 0, 127, 1);
-        return;
-    }
-
-    // Handle short press
-    if (button.wasShortReleased())
-    {
-        if (notchPopupOpen)
-        {
-            // Toggle between Normal and Wide bandwidth while popup is open
-            int currentBandwidth = m_radioManager.getState().notchFilterBandwidth;
-            int newBandwidth = (currentBandwidth == 0) ? 1 : 0;
-
-            ESP_LOGI(TAG, "Notch button short press - toggling bandwidth: %s -> %s",
-                     currentBandwidth == 0 ? "Normal" : "Wide",
-                     newBandwidth == 0 ? "Normal" : "Wide");
-
-            // Send NT command to change bandwidth (mode stays at 2=Manual)
-            char ntCommand[8];
-            std::snprintf(ntCommand, sizeof(ntCommand), "NT2%d;", newBandwidth);
-            m_radioManager.dispatchMessage(m_radioManager.getPanelCATHandler(), ntCommand);
-
-            // Re-enter UI mode to refresh popup
-            int currentFreq = m_radioManager.getState().manualNotchFrequency;
-            if (currentFreq < 0) currentFreq = 0;
-            if (currentFreq > 127) currentFreq = 127;
-            m_radioManager.enterUIMode(radio::UIControl::NotchFrequency, currentFreq, 0, 127, 1);
-            return;
-        }
-
-        // Normal short press when popup closed - cycle notch modes
-        int currentMode = m_radioManager.getState().mode.load();
-        bool isCwMode = (currentMode == 3 || currentMode == 7); // CW or CW-R
-
-        int currentNotch = m_radioManager.getState().notchFilterMode;
-        int currentBandwidth = m_radioManager.getState().notchFilterBandwidth;
-
-        int newNotch, newBandwidth;
-        const char *modeDescription;
-
-        if (isCwMode)
-        {
-            // CW mode: cycle through OFF (NT00;) -> Manual Normal (NT20;) -> Manual Wide (NT21;) -> OFF
-            if (currentNotch == 0)
-            {
-                newNotch = 2;
-                newBandwidth = 0;
-                modeDescription = "Manual Normal";
-            }
-            else if (currentNotch == 2 && currentBandwidth == 0)
-            {
-                newNotch = 2;
-                newBandwidth = 1;
-                modeDescription = "Manual Wide";
-            }
-            else
-            {
-                newNotch = 0;
-                newBandwidth = 0;
-                modeDescription = "OFF";
-            }
-
-            const char *currentDesc = (currentNotch == 0)      ? "OFF"
-                : (currentNotch == 2 && currentBandwidth == 0) ? "Manual Normal"
-                                                               : "Manual Wide";
-            ESP_LOGI(TAG, "Notch button (CW mode): %s -> %s", currentDesc, modeDescription);
-        }
-        else
-        {
-            // Non-CW modes: cycle through OFF -> Auto -> Manual Normal -> Manual Wide -> OFF
-            if (currentNotch == 0)
-            {
-                // OFF -> Auto
-                newNotch = 1;
-                newBandwidth = 0;
-                modeDescription = "Auto";
-            }
-            else if (currentNotch == 1)
-            {
-                // Auto -> Manual Normal
-                newNotch = 2;
-                newBandwidth = 0;
-                modeDescription = "Manual Normal";
-            }
-            else if (currentNotch == 2 && currentBandwidth == 0)
-            {
-                // Manual Normal -> Manual Wide
-                newNotch = 2;
-                newBandwidth = 1;
-                modeDescription = "Manual Wide";
-            }
-            else
-            {
-                // Manual Wide -> OFF
-                newNotch = 0;
-                newBandwidth = 0;
-                modeDescription = "OFF";
-            }
-
-            const char *currentDesc = (currentNotch == 0)      ? "OFF"
-                : (currentNotch == 1)                          ? "Auto"
-                : (currentNotch == 2 && currentBandwidth == 0) ? "Manual Normal"
-                                                               : "Manual Wide";
-            ESP_LOGI(TAG, "Notch button: %s -> %s", currentDesc, modeDescription);
-        }
-
-        char notchCommand[8];
-        std::snprintf(notchCommand, sizeof(notchCommand), "NT%d%d;", newNotch, newBandwidth);
-        m_radioManager.dispatchMessage(m_radioManager.getPanelCATHandler(), notchCommand);
-
-        // Update local state immediately to ensure consistent cycling
-        m_radioManager.getState().notchFilterMode = newNotch;
-        m_radioManager.getState().notchFilterBandwidth = newBandwidth;
-    }
-}
-
-void ButtonHandler::handleLockButton(MatrixButton &button)
-{
-    if (!button.wasLongPressed())
-        return;
-
-    if (!m_radioManager.getState().keepAlive.load())
-        return;
-
-    // Local-only panel lock: blocks panel input without telling the radio
-    // (radio's own LK state is a separate, independent thing).
-    auto &state = m_radioManager.getState();
-    const bool newLock = !state.panelLock.load(std::memory_order_relaxed);
-    state.panelLock.store(newLock, std::memory_order_relaxed);
-
-    ESP_LOGI(TAG, "Panel Lock long press (ENT/0x31): %s", newLock ? "LOCKED" : "UNLOCKED");
-}
-
-void ButtonHandler::handleAEqualsBMatrixButton(MatrixButton &button)
-{
-    if (!m_radioManager.getState().keepAlive.load())
-        return;
-
-    // Check panel lock state - block button when locked
-    if (m_radioManager.getState().panelLock.load(std::memory_order_relaxed))
-    {
-        ESP_LOGD(TAG, "A=B button blocked - panel is LOCKED");
-        return;
-    }
-
-    if (button.wasLongPressed())
-    {
-        ESP_LOGI(TAG, "A=B button long press detected - copying RX to opposite VFO");
-        trigger_A_equals_B_button();
-    }
-
-    if (button.wasShortReleased())
-    {
-        ESP_LOGI(TAG, "A=B button short press detected - toggling VFO A/B");
-        m_radioManager.recordButtonActivity();
-        handleVfoToggleButton();
-    }
-}
-
-void ButtonHandler::handleVfoToggleButton()
-{
-    if (!m_radioManager.getState().keepAlive.load())
-        return;
-
-    // Check panel lock state - block button when locked
-    if (m_radioManager.getState().panelLock.load(std::memory_order_relaxed))
-    {
-        ESP_LOGD(TAG, "VFO Toggle button blocked - panel is LOCKED");
-        return;
-    }
-
-    bool rxVfo = m_radioManager.getRxVfo(); // false=VFO A, true=VFO B
-    bool splitEnabled = m_radioManager.isSplitEnabled();
-
-    ESP_LOGI(TAG, "VFO A/B: Button pressed - Current RX=%s, Split=%s", rxVfo ? "VFO B" : "VFO A",
-             splitEnabled ? "ON" : "OFF");
-
-    if (splitEnabled)
-    {
-        // In split mode: switch RX VFO while maintaining split (TX on opposite VFO)
-        // FT parameter meaning: 0=TX same as RX (simplex), 1=TX opposite from RX (split)
-        if (rxVfo)
-        {
-            // Currently RX=B, switch to RX=A, maintain split (TX=B)
-            m_radioManager.dispatchMessage(m_radioManager.getPanelCATHandler(), "FR0;FT1;"); // RX=A, TX=opposite(A)=B
-            ESP_LOGI(TAG, "VFO A/B button (split mode): RX=B -> RX=A, TX=B (split maintained)");
-        }
-        else
-        {
-            // Currently RX=A, switch to RX=B, maintain split (TX=A)
-            m_radioManager.dispatchMessage(m_radioManager.getPanelCATHandler(), "FR1;FT0;"); // RX=B, TX=opposite(B)=A
-            ESP_LOGI(TAG, "VFO A/B button (split mode): RX=A -> RX=B, TX=A (split maintained)");
-        }
-    }
-    else
-    {
-        // In simplex mode: toggle RX VFO only - TX will follow automatically
-        // Do NOT send FT commands as they activate split mode on TS-590SG
-        if (rxVfo)
-        {
-            // Currently on VFO B, switch to VFO A
-            m_radioManager.dispatchMessage(m_radioManager.getPanelCATHandler(), "FR0;");
-            ESP_LOGI(TAG, "VFO A/B button (simplex): VFO B -> VFO A");
-        }
-        else
-        {
-            // Currently on VFO A, switch to VFO B
-            m_radioManager.dispatchMessage(m_radioManager.getPanelCATHandler(), "FR1;");
-            ESP_LOGI(TAG, "VFO A/B button (simplex): VFO A -> VFO B");
-        }
-    }
-}
-
-void ButtonHandler::handleNoiseReductionButton(MatrixButton &button)
-{
-    if (!m_radioManager.getState().keepAlive.load())
-        return;
-
-    // Check panel lock state - block button when locked
-    if (m_radioManager.getState().panelLock.load(std::memory_order_relaxed))
-    {
-        ESP_LOGD(TAG, "Noise Reduction button blocked - panel is LOCKED");
-        return;
-    }
-
-    const auto &uiState = m_radioManager.getState().uiState;
-    const auto activeCtrl = uiState.getActiveControl();
-    const bool nrPopupOpen = uiState.isActive() &&
-        (activeCtrl == radio::UIControl::NrLevel || activeCtrl == radio::UIControl::Nr2Speed);
-
-    // Handle long press - toggle NR level/speed popup
-    if (button.wasLongPressed())
-    {
-        if (nrPopupOpen)
-        {
-            // Close popup without applying
-            ESP_LOGI(TAG, "NR button long press - closing NR popup");
-            m_radioManager.exitUIMode(false);
-            return;
-        }
-
-        // NR level can only be set when NR is ON (NR1 or NR2)
-        // If NR is OFF, first enable NR1 before entering level adjustment
-        int nrMode = m_radioManager.getState().noiseReductionMode;
-        if (nrMode == 0)
-        {
-            ESP_LOGI(TAG, "NR button long press - enabling NR1 first (was OFF)");
-            m_radioManager.dispatchMessage(m_radioManager.getPanelCATHandler(), "NR1;");
-            nrMode = 1; // Will be NR1 after command executes
-        }
-
-        // Use different UI control types for NR1 vs NR2:
-        // NR1: level 1-10, NR2: SPAC speed 0-9 (2-20ms)
-        const bool isNr2 = (nrMode == 2);
-        const radio::UIControl controlType = isNr2 ? radio::UIControl::Nr2Speed : radio::UIControl::NrLevel;
-        const int minVal = isNr2 ? 0 : 1;
-        const int maxVal = isNr2 ? 9 : 10;
-
-        // Use the appropriate stored value for each mode
-        int currentLevel = isNr2 ? m_radioManager.getState().nr2Speed
-                                 : m_radioManager.getState().nr1Level;
-        // Clamp to valid range for current mode
-        if (currentLevel < minVal) currentLevel = minVal;
-        if (currentLevel > maxVal) currentLevel = maxVal;
-
-        ESP_LOGI(TAG, "NR button long press - entering %s UI mode (range %d-%d)",
-                 isNr2 ? "NR2 SPAC speed" : "NR1 level", minVal, maxVal);
-        m_radioManager.enterUIMode(controlType, currentLevel, minVal, maxVal, 1);
-        return;
-    }
-
-    // Handle short press
-    if (button.wasShortReleased())
-    {
-        if (nrPopupOpen)
-        {
-            // Switch between NR1 level and NR2 speed while popup is open
-            if (activeCtrl == radio::UIControl::NrLevel)
-            {
-                // Switch to NR2 speed - change mode and show NR2 popup
-                ESP_LOGI(TAG, "NR button short press - switching to NR2 speed");
-                m_radioManager.dispatchMessage(m_radioManager.getPanelCATHandler(), "NR2;");
-
-                int currentSpeed = m_radioManager.getState().nr2Speed;
-                if (currentSpeed < 0) currentSpeed = 0;
-                if (currentSpeed > 9) currentSpeed = 9;
-
-                m_radioManager.enterUIMode(radio::UIControl::Nr2Speed, currentSpeed, 0, 9, 1);
-            }
-            else
-            {
-                // Switch to NR1 level - change mode and show NR1 popup
-                ESP_LOGI(TAG, "NR button short press - switching to NR1 level");
-                m_radioManager.dispatchMessage(m_radioManager.getPanelCATHandler(), "NR1;");
-
-                int currentLevel = m_radioManager.getState().nr1Level;
-                if (currentLevel < 1) currentLevel = 1;
-                if (currentLevel > 10) currentLevel = 10;
-
-                m_radioManager.enterUIMode(radio::UIControl::NrLevel, currentLevel, 1, 10, 1);
-            }
-            return;
-        }
-
-        // Normal short press when popup closed - cycle NR mode (OFF->NR1->NR2->OFF)
-        m_radioManager.dispatchCycleLocked(m_radioManager.getPanelCATHandler(),
-                                           radio::CycleTarget::NoiseReduction);
-        ESP_LOGI(TAG, "NR button short press: cycled NR mode");
-    }
-}
-
-void ButtonHandler::handleRitButton(MatrixButton &button)
-{
-    if (!m_radioManager.getState().keepAlive.load())
-        return;
-
-    // Check panel lock state - block button when locked
-    if (m_radioManager.getState().panelLock.load(std::memory_order_relaxed))
-    {
-        ESP_LOGD(TAG, "RIT button blocked - panel is LOCKED");
-        return;
-    }
-
-    const auto &uiState = m_radioManager.getState().uiState;
-    const bool ritXitPopupOpen = uiState.isActive() && uiState.getActiveControl() == radio::UIControl::RitXitOffset;
-
-    // Handle long press - toggle RIT/XIT offset popup
-    if (button.wasLongPressed())
-    {
-        if (ritXitPopupOpen)
-        {
-            // Close popup without applying
-            ESP_LOGI(TAG, "RIT button long press - closing RIT/XIT offset popup");
-            m_radioManager.exitUIMode(false);
-            return;
-        }
-
-        // Open RIT/XIT offset popup
-        // Enable RIT if not already on
-        bool currentRIT = m_radioManager.isRitEnabled();
-        if (!currentRIT)
-        {
-            ESP_LOGI(TAG, "RIT button long press - enabling RIT first (was OFF)");
-            m_radioManager.dispatchMessage(m_radioManager.getPanelCATHandler(), "RT1;");
-        }
-
-        // Query RT; to confirm RIT state from radio
-        ESP_LOGI(TAG, "RIT button long press - querying RT; for current state");
-        m_radioManager.dispatchMessage(m_radioManager.getPanelCATHandler(), "RT;");
-
-        // Get current RIT/XIT offset value (-9999 to +9999)
-        int currentOffset = m_radioManager.getState().ritXitOffset.load();
-        ESP_LOGI(TAG, "RIT button long press - ritXitOffset from state: %d Hz", currentOffset);
-        if (currentOffset < -9999) currentOffset = -9999;
-        if (currentOffset > 9999) currentOffset = 9999;
-
-        ESP_LOGI(TAG, "RIT button long press - entering RIT/XIT offset UI mode (value=%d, range=-9999 to +9999)", currentOffset);
-        m_radioManager.enterUIMode(radio::UIControl::RitXitOffset, currentOffset, -9999, 9999, 10);
-        return;
-    }
-
-    // Handle short press - always toggle RIT on/off
-    if (button.wasShortReleased())
-    {
-        m_radioManager.dispatchToggle(m_radioManager.getPanelCATHandler(),
-                                      radio::ToggleTarget::Rit);
-        // Query RT; to confirm RIT state from radio
-        ESP_LOGI(TAG, "RIT button short press - querying RT; for current state");
-        m_radioManager.dispatchMessage(m_radioManager.getPanelCATHandler(), "RT;");
-        ESP_LOGI(TAG, "RIT button short press: RT toggled");
-    }
-}
-
-
-void ButtonHandler::handleXitButton(MatrixButton &button)
-{
-    if (!m_radioManager.getState().keepAlive.load())
-        return;
-
-    // Check panel lock state - block button when locked
-    if (m_radioManager.getState().panelLock.load(std::memory_order_relaxed))
-    {
-        ESP_LOGD(TAG, "XIT button blocked - panel is LOCKED");
-        return;
-    }
-
-    const auto &uiState = m_radioManager.getState().uiState;
-    const bool ritXitPopupOpen = uiState.isActive() && uiState.getActiveControl() == radio::UIControl::RitXitOffset;
-
-    // Handle long press - toggle RIT/XIT offset popup
-    if (button.wasLongPressed())
-    {
-        if (ritXitPopupOpen)
-        {
-            // Close popup without applying
-            ESP_LOGI(TAG, "XIT button long press - closing RIT/XIT offset popup");
-            m_radioManager.exitUIMode(false);
-            return;
-        }
-
-        // Open RIT/XIT offset popup
-        // Enable XIT if not already on
-        bool currentXIT = m_radioManager.isXitEnabled();
-        if (!currentXIT)
-        {
-            ESP_LOGI(TAG, "XIT button long press - enabling XIT first (was OFF)");
-            m_radioManager.dispatchMessage(m_radioManager.getPanelCATHandler(), "XT1;");
-        }
-
-        // Query XT; to confirm XIT state from radio
-        ESP_LOGI(TAG, "XIT button long press - querying XT; for current state");
-        m_radioManager.dispatchMessage(m_radioManager.getPanelCATHandler(), "XT;");
-
-        // Get current RIT/XIT offset value (-9999 to +9999)
-        int currentOffset = m_radioManager.getState().ritXitOffset.load();
-        ESP_LOGI(TAG, "XIT button long press - ritXitOffset from state: %d Hz", currentOffset);
-        if (currentOffset < -9999) currentOffset = -9999;
-        if (currentOffset > 9999) currentOffset = 9999;
-
-        ESP_LOGI(TAG, "XIT button long press - entering RIT/XIT offset UI mode (value=%d, range=-9999 to +9999)", currentOffset);
-        m_radioManager.enterUIMode(radio::UIControl::RitXitOffset, currentOffset, -9999, 9999, 10);
-        return;
-    }
-
-    // Handle short press - always toggle XIT on/off
-    if (button.wasShortReleased())
-    {
-        m_radioManager.dispatchToggle(m_radioManager.getPanelCATHandler(),
-                                      radio::ToggleTarget::Xit);
-        ESP_LOGI(TAG, "XIT button short press - querying XT; for current state");
-        m_radioManager.dispatchMessage(m_radioManager.getPanelCATHandler(), "XT;");
-        ESP_LOGI(TAG, "XIT button short press: XT toggled");
-    }
-}
-
-void ButtonHandler::handleNoiseBlankerButton(MatrixButton &button)
-{
-    if (!m_radioManager.getState().keepAlive.load())
-        return;
-
-    // Check panel lock state - block button when locked
-    if (m_radioManager.getState().panelLock.load(std::memory_order_relaxed))
-    {
-        ESP_LOGD(TAG, "Noise Blanker button blocked - panel is LOCKED");
-        return;
-    }
-
-    const auto &uiState = m_radioManager.getState().uiState;
-    const bool nbPopupOpen = uiState.isActive() && uiState.getActiveControl() == radio::UIControl::NbLevel;
-
-    // Handle long press - toggle NB level popup
-    if (button.wasLongPressed())
-    {
-        if (nbPopupOpen)
-        {
-            // Close popup without applying
-            ESP_LOGI(TAG, "NB button long press - closing NB level popup");
-            m_radioManager.exitUIMode(false);
-            return;
-        }
-
-        // NB level can only be set when NB is ON (NB1, NB2, or NB3)
-        // If NB is OFF, first enable NB1 before entering level adjustment
-        const int currentNBMode = m_radioManager.getState().noiseBlanker;
-        if (currentNBMode == 0)
-        {
-            ESP_LOGI(TAG, "NB button long press - enabling NB1 first (was OFF)");
-            m_radioManager.dispatchMessage(m_radioManager.getPanelCATHandler(), "NB1;");
-        }
-
-        // NL command: range 001-010 (1-10) per spec
-        int currentLevel = m_radioManager.getState().noiseBlankerLevel;
-        if (currentLevel < 1) currentLevel = 1;
-        if (currentLevel > 10) currentLevel = 10;
-
-        ESP_LOGI(TAG, "NB button long press - entering NB level UI mode (range 1-10)");
-        m_radioManager.enterUIMode(radio::UIControl::NbLevel, currentLevel, 1, 10, 1);
-        return;
-    }
-
-    // Handle short press
-    if (button.wasShortReleased())
-    {
-        if (nbPopupOpen)
-        {
-            // Cycle NB modes (NB1->NB2->NB3->NB1) while popup is open (never OFF)
-            m_radioManager.dispatchCycleLocked(m_radioManager.getPanelCATHandler(),
-                                               radio::CycleTarget::NoiseBlankerActive);
-            ESP_LOGI(TAG, "NB button short press - cycled active mode (popup stays open)");
-
-            // Re-enter UI mode to refresh popup (level stays the same)
-            int currentLevel = m_radioManager.getState().noiseBlankerLevel;
-            if (currentLevel < 1) currentLevel = 1;
-            if (currentLevel > 10) currentLevel = 10;
-            m_radioManager.enterUIMode(radio::UIControl::NbLevel, currentLevel, 1, 10, 1);
-            return;
-        }
-
-        // Normal short press when popup closed - cycle NB mode (OFF->NB1->NB2->NB3->OFF)
-        m_radioManager.dispatchCycleLocked(m_radioManager.getPanelCATHandler(),
-                                           radio::CycleTarget::NoiseBlanker);
-        ESP_LOGI(TAG, "NB button short press: cycled NB mode");
-    }
-}
-
-
-void ButtonHandler::handleSpeechProcessorButton(MatrixButton &button)
-{
-    if (!m_radioManager.getState().keepAlive.load())
-        return;
-
-    // Check panel lock state - block button when locked
-    if (m_radioManager.getState().panelLock.load(std::memory_order_relaxed))
-    {
-        ESP_LOGD(TAG, "Speech Processor button blocked - panel is LOCKED");
-        return;
-    }
-
-    // CW/CW-R: repurpose PROC as CW carrier-level (CG) adjustment. The speech processor is
-    // meaningless in CW, so mirror the PROC level-popup idiom for carrier instead: long-press
-    // opens/closes the popup and the value is adjusted with the MULTI knob. A short press has
-    // no action (carrier has no on/off to toggle).
-    const int mode = m_radioManager.getState().mode.load(std::memory_order_relaxed);
-    if (mode == 3 || mode == 7)
-    {
-        const auto &cwUiState = m_radioManager.getState().uiState;
-        const bool cwPopupOpen = cwUiState.isActive() &&
-            cwUiState.getActiveControl() == radio::UIControl::CwCarrierLevel;
-
-        if (button.wasLongPressed())
-        {
-            if (cwPopupOpen)
-            {
-                ESP_LOGI(TAG, "PROC button long press (CW) - closing carrier level popup");
-                m_radioManager.exitUIMode(false);
-            }
-            else
-            {
-                // Query current CG for a fresh value, then open the carrier level popup
-                ESP_LOGD(TAG, "PROC button long press (CW) - querying current CG level");
-                m_radioManager.dispatchMessage(m_radioManager.getPanelCATHandler(), "CG;");
-                const int currentLevel = m_radioManager.getState().carrierLevel;
-                ESP_LOGI(TAG, "PROC button long press (CW) - entering CW carrier level UI mode (level=%d)",
-                         currentLevel);
-                m_radioManager.enterUIMode(radio::UIControl::CwCarrierLevel, currentLevel, 0, 100, 1);
-            }
-        }
-        // Short press: no action in CW. Never toggle PR here.
-        return;
-    }
-
-    const auto &uiState = m_radioManager.getState().uiState;
-    const auto activeCtrl = uiState.getActiveControl();
-    const bool procPopupOpen = uiState.isActive() &&
-        (activeCtrl == radio::UIControl::ProcInputLevel || activeCtrl == radio::UIControl::ProcOutputLevel);
-
-    // Handle long press - open processor level popup
-    if (button.wasLongPressed())
-    {
-        if (procPopupOpen)
-        {
-            // Close popup without applying
-            ESP_LOGI(TAG, "PROC button long press - closing processor level popup");
-            m_radioManager.exitUIMode(false);
-            return;
-        }
-
-        // Query current PROC levels from radio to ensure fresh values
-        ESP_LOGD(TAG, "PROC button long press - querying current PL levels");
-        m_radioManager.dispatchMessage(m_radioManager.getPanelCATHandler(), "PL;");
-
-        // Auto-enable processor if it's OFF
-        bool currentPR = m_radioManager.getState().processor;
-        if (!currentPR)
-        {
-            ESP_LOGI(TAG, "PROC button long press - enabling processor first (was OFF)");
-            m_radioManager.dispatchMessage(m_radioManager.getPanelCATHandler(), "PR1;");
-        }
-
-        // Open processor input level popup (use cached value, will update when PL response arrives)
-        int currentLevel = m_radioManager.getState().speechProcessorInLevel;
-        // Use default of 50 if value appears uninitialized (will be updated when PL response arrives)
-        if (currentLevel == 0) currentLevel = 50;
-        if (currentLevel < 0) currentLevel = 0;
-        if (currentLevel > 100) currentLevel = 100;
-
-        ESP_LOGI(TAG, "PROC button long press - entering processor input level UI mode (level=%d)", currentLevel);
-        m_radioManager.enterUIMode(radio::UIControl::ProcInputLevel, currentLevel, 0, 100, 1);
-        return;
-    }
-
-    // Handle short press
-    if (button.wasShortReleased())
-    {
-        if (procPopupOpen)
-        {
-            // Cycle through the processor level controls.  DATA is selected directly
-            // by the normal three-state PROC button cycle, not through this popup.
-            if (activeCtrl == radio::UIControl::ProcInputLevel)
-            {
-                // Switch to output level
-                int currentLevel = m_radioManager.getState().speechProcessorOutLevel;
-                // Use default of 50 if value appears uninitialized
-                if (currentLevel == 0) currentLevel = 50;
-                if (currentLevel < 0) currentLevel = 0;
-                if (currentLevel > 100) currentLevel = 100;
-
-                ESP_LOGI(TAG, "PROC button short press - switching to output level (level=%d)", currentLevel);
-                m_radioManager.enterUIMode(radio::UIControl::ProcOutputLevel, currentLevel, 0, 100, 1);
-            }
-            else
-            {
-                // Cycle output level back to input level
-                int currentLevel = m_radioManager.getState().speechProcessorInLevel;
-                // Use default of 50 if value appears uninitialized
-                if (currentLevel == 0) currentLevel = 50;
-                if (currentLevel < 0) currentLevel = 0;
-                if (currentLevel > 100) currentLevel = 100;
-
-                ESP_LOGI(TAG, "PROC button short press - cycling back to input level (level=%d)", currentLevel);
-                m_radioManager.enterUIMode(radio::UIControl::ProcInputLevel, currentLevel, 0, 100, 1);
-            }
-            return;
-        }
-
-        // Normal short press cycles the mutually-exclusive transmit processing mode.
-        ESP_LOGV(TAG, "PROC button short press - cycling OFF -> PROC -> DATA");
-        (void)m_radioManager.cycleProcessorDataMode(m_radioManager.getPanelCATHandler());
-    }
-}
-
-void ButtonHandler::handleRfAttenuatorButton()
-{
-    if (!m_radioManager.getState().keepAlive.load())
-        return;
-
-    // Check panel lock state - block button when locked
-    if (m_radioManager.getState().panelLock.load(std::memory_order_relaxed))
-    {
-        ESP_LOGD(TAG, "RF Attenuator button blocked - panel is LOCKED");
-        return;
-    }
-
-    m_radioManager.dispatchToggle(m_radioManager.getPanelCATHandler(),
-                                  radio::ToggleTarget::Attenuator);
-    ESP_LOGI(TAG, "RF Attenuator button pressed (0x27): RA toggled");
-}
-
-
-void ButtonHandler::handlePreampButton()
-{
-    if (!m_radioManager.getState().keepAlive.load())
-        return;
-
-    // Check panel lock state - block button when locked
-    if (m_radioManager.getState().panelLock.load(std::memory_order_relaxed))
-    {
-        ESP_LOGD(TAG, "Preamp button blocked - panel is LOCKED");
-        return;
-    }
-
-    m_radioManager.dispatchToggle(m_radioManager.getPanelCATHandler(),
-                                  radio::ToggleTarget::Preamp);
-    ESP_LOGI(TAG, "Preamp button (0x04): PA toggled");
-}
-
-void ButtonHandler::handleClearButton()
-{
-    // CLR button - Clears RIT/XIT offset
-    // Note: keepAlive and panelLock checks already done in handleMatrixButtonEvent()
-
-    int prevOffset = m_radioManager.getState().ritXitOffset.load();
-    ESP_LOGI(TAG, "CLR button pressed (0x1D) - clearing RIT/XIT offset (was %d Hz)", prevOffset);
-    m_radioManager.dispatchMessage(m_radioManager.getPanelCATHandler(), "RC;");
-
-    m_radioManager.getState().ritXitOffset.store(0);
-    ESP_LOGI(TAG, "CLR: ritXitOffset set to 0");
-
-    const auto &uiState = m_radioManager.getState().uiState;
-    if (uiState.isActive() && uiState.getActiveControl() == radio::UIControl::RitXitOffset)
-    {
-        ESP_LOGI(TAG, "CLR: Popup open, re-entering UI mode with value 0");
-        m_radioManager.enterUIMode(radio::UIControl::RitXitOffset, 0, -9999, 9999, 10);
-    }
-}
-
-void ButtonHandler::handleSplitButton()
-{
-    // SPLIT button - Toggle split mode
-    // Note: keepAlive and panelLock checks already done in handleMatrixButtonEvent()
-
-    ESP_LOGI(TAG, "SPLIT button pressed (0x30)");
-    m_radioManager.toggleSplit(/*copyVfoBeforeEnable*/ false);
-}
-
-template <size_t N>
-int8_t ButtonHandler::getNextModeInCycle(const int8_t currentMode, const std::array<int8_t, N> &validModes) const
-{
-    // Find current mode in valid modes array
-    int currentIndex = -1;
-    for (size_t i = 0; i < N; i++)
-    {
-        if (validModes[i] == currentMode)
-        {
-            currentIndex = i;
-            break;
-        }
-    }
-
-    // If current mode is invalid, start from first mode
-    if (currentIndex == -1)
-    {
-        return validModes[0];
-    }
-
-    // Get next mode with wraparound
-    const size_t nextIndex = (static_cast<size_t>(currentIndex) + 1) % N;
-    return validModes[nextIndex];
-}
-
-int8_t ButtonHandler::getDefaultModeForFrequency(const uint64_t frequency) const
-{
-    // LSB for ≤10MHz, USB for >10MHz (standard amateur practice)
-    return (frequency <= 10000000) ? 1 : 2;
-}
-
-// New MatrixButton-based handlers that use Button class logic
-void ButtonHandler::handleModeMatrixButton(MatrixButton &button)
-{
-    if (!m_radioManager.getState().keepAlive.load())
-        return;
-
-    // Check panel lock state - block button when locked
-    if (m_radioManager.getState().panelLock.load(std::memory_order_relaxed))
-    {
-        ESP_LOGD(TAG, "Mode button blocked - panel is LOCKED");
-        return;
-    }
-
-    const int8_t currentMode = m_radioManager.getMode();
-
-    // Handle long press using Button class logic
-    if (button.wasLongPressed())
-    {
-        // Long press action - toggle between alternate modes.
-        ESP_LOGI(TAG, "Mode button long press detected");
-
-        int8_t nextMode = currentMode;
-
-        switch (currentMode)
-        {
-        case 1:
-            nextMode = 2;
-            break; // LSB -> USB
-        case 2:
-            nextMode = 1;
-            break; // USB -> LSB
-        case 3:
-            nextMode = 7;
-            break; // CW -> CW-R
-        case 7:
-            nextMode = 3;
-            break; // CW-R -> CW
-        case 4:
-            nextMode = 5;
-            break; // FM -> AM
-        case 5:
-            nextMode = 4;
-            break; // AM -> FM
-        case 6:
-            nextMode = 9;
-            break; // FSK -> FSK-R
-        case 9:
-            nextMode = 6;
-            break; // FSK-R -> FSK
-        default:
-            nextMode = getDefaultModeForFrequency(m_radioManager.getVfoAFrequency());
-            break;
-        }
-
-        if (nextMode != currentMode)
-        {
-            char mdCommand[8];
-            std::snprintf(mdCommand, sizeof(mdCommand), "MD%d;", nextMode);
-            m_radioManager.dispatchMessage(m_radioManager.getPanelCATHandler(), mdCommand);
-
-        }
-
-        ESP_LOGI(TAG, "Mode button long press: %s -> %s (alternate)", modeName(currentMode), modeName(nextMode));
-    }
-
-    // Handle short press using Button class logic
-    if (button.wasShortPressed())
-    {
-        // Short press action - band-dependent cycle
-        ESP_LOGI(TAG, "Mode button short press detected");
-
-        // Determine current RX frequency to pick cycle set
-        const uint8_t rxVfo = m_radioManager.getState().currentRxVfo.load();
-        const uint64_t freq = (rxVfo == 1) ? m_radioManager.getVfoBFrequency() : m_radioManager.getVfoAFrequency();
-
-        // Build preferred cycle for this band/frequency
-        // Low bands (160/80/40): LSB, CW, AM, FSK
-        // 60m: USB, CW, AM, FSK
-        // High bands (30m/20m/17m/15m/12m/10m/6m/up): USB, CW, AM, FSK
-        std::array<int8_t, 4> cycle{};
-        if ((freq >= 1800000 && freq <= 2000000) || (freq >= 3500000 && freq <= 4000000) ||
-            (freq >= 7000000 && freq <= 7300000))
-        {
-            cycle = {1, 3, 5, 6};
-        }
-        else if (freq >= 5000000 && freq <= 5600000)
-        { // 60m region (approx)
-            cycle = {2, 3, 5, 6};
-        }
-        else
-        {
-            cycle = {2, 3, 5, 6};
-        }
-
-        // Normalize disallowed/alternate modes before cycling
-        int8_t normalized = currentMode;
-        if (normalized == 7)
-            normalized = 3; // CW-R -> CW
-        if (normalized == 9)
-            normalized = 6; // FSK-R -> FSK
-        if (normalized == 4)
-            normalized = 5; // FM not in cycle; treat as AM
-
-        // Cycle to next preferred mode
-        const int8_t nextMode = getNextModeInCycle(normalized, cycle);
-
-        if (nextMode != currentMode)
-        {
-            char mdCommand[8];
-            std::snprintf(mdCommand, sizeof(mdCommand), "MD%d;", nextMode);
-            m_radioManager.dispatchMessage(m_radioManager.getPanelCATHandler(), mdCommand);
-        }
-
-        ESP_LOGI(TAG, "Mode button short press: %s -> %s (cycle)", modeName(currentMode), modeName(nextMode));
+        m_displayBacklightOn = !m_displayBacklightOn;
+        displaySerial->sendMessage(m_displayBacklightOn ? "UIBL255;" : "UIBL000;");
+        ESP_LOGI(TAG, "Power button short press - display backlight %s", m_displayBacklightOn ? "ON" : "OFF");
     }
 }
 
@@ -2116,7 +628,7 @@ void ButtonHandler::handleModeMatrixButton(MatrixButton &button)
 //   short press             -> RX; when transmitting, else TX0;
 void ButtonHandler::handleMoxButton(MatrixButton &button)
 {
-    const bool allowed = isPanelInputAllowed(TCA8418Handler::MatrixKey::KEY_0x01);
+    const bool allowed = isPanelInputAllowed(MatrixKey::KEY_0x01);
     auto &state = m_radioManager.getState();
 
     // isPressed(): a long press first seen at release (buttonTask was busy for the
@@ -2124,14 +636,14 @@ void ButtonHandler::handleMoxButton(MatrixButton &button)
     if (button.wasLongPressed() && button.isPressed() && allowed)
     {
         ESP_LOGI(TAG, "MOX long press - starting tune (TX2)");
-        m_radioManager.dispatchMessage(m_radioManager.getPanelCATHandler(), "TX2;");
+        sendPanelCommand("TX2;");
         m_moxTuneActive = true;
     }
 
     if (button.wasLongReleased() && m_moxTuneActive)
     {
         ESP_LOGI(TAG, "MOX released after tune - returning to RX");
-        m_radioManager.dispatchMessage(m_radioManager.getPanelCATHandler(), "RX;");
+        sendPanelCommand("RX;");
         m_moxTuneActive = false;
     }
 
@@ -2145,12 +657,12 @@ void ButtonHandler::handleMoxButton(MatrixButton &button)
         if (transmitting && (allowed || panelOwnsTx))
         {
             ESP_LOGI(TAG, "MOX short press - transmitting, sending RX;");
-            m_radioManager.dispatchMessage(m_radioManager.getPanelCATHandler(), "RX;");
+            sendPanelCommand("RX;");
         }
         else if (!transmitting && allowed)
         {
             ESP_LOGI(TAG, "MOX short press - sending TX0;");
-            m_radioManager.dispatchMessage(m_radioManager.getPanelCATHandler(), "TX0;");
+            sendPanelCommand("TX0;");
         }
     }
 
@@ -2162,152 +674,572 @@ void ButtonHandler::handleMoxButton(MatrixButton &button)
 
 void ButtonHandler::handleVoxButton(MatrixButton &button)
 {
-    if (!m_radioManager.getState().keepAlive.load())
-        return;
-
-    // Check panel lock state - block button when locked
-    if (m_radioManager.getState().panelLock.load(std::memory_order_relaxed))
-    {
-        ESP_LOGD(TAG, "VOX button blocked - panel is LOCKED");
-        return;
-    }
-
-    // Handle long press using Button class logic
     if (button.wasLongPressed())
     {
-        // Long press - Set VOX delay (VD command)
-        ESP_LOGI(TAG, "VOX button long press detected - adjusting VOX delay");
-
-        // Query current VOX delay and increment it (cycling through reasonable values)
-        // For simplicity, we'll cycle through common delay values: 150ms, 300ms, 500ms, 1000ms
-        static int voxDelayIndex = 0;
-        constexpr int numDelays = sizeof(voxDelays) / sizeof(voxDelays[0]);
-
-        voxDelayIndex = (voxDelayIndex + 1) % numDelays;
-        int newDelay = voxDelays[voxDelayIndex];
-
-        // Send VD command to set VOX delay
-        char vdCommand[12];
-        std::snprintf(vdCommand, sizeof(vdCommand), "VD%d;", newDelay);
-        m_radioManager.dispatchMessage(m_radioManager.getPanelCATHandler(), vdCommand);
-
-        ESP_LOGI(TAG, "VOX button long press: Set VOX delay to %d ms", newDelay);
+        // Step the VOX delay through kVoxDelaysMs. VD takes four digits (VDP1P1P1P1;).
+        m_voxDelayIndex = (m_voxDelayIndex + 1) % kVoxDelaysMs.size();
+        const int delayMs = kVoxDelaysMs[m_voxDelayIndex];
+        char command[8];
+        std::snprintf(command, sizeof(command), "VD%04d;", delayMs);
+        sendPanelCommand(command);
+        ESP_LOGI(TAG, "VOX long press: VOX delay %d ms", delayMs);
     }
 
-    // Handle short press using Button class logic
     if (button.wasShortPressed())
     {
-        // Short press - toggle VOX on/off
-        ESP_LOGI(TAG, "VOX button short press detected - toggling VOX");
-
-        m_radioManager.dispatchToggle(m_radioManager.getPanelCATHandler(),
-                                      radio::ToggleTarget::Vox);
-        ESP_LOGI(TAG, "VOX button short press: VX toggled");
+        m_radioManager.dispatchToggle(m_radioManager.getPanelCATHandler(), radio::ToggleTarget::Vox);
+        ESP_LOGI(TAG, "VOX short press: VX toggled");
     }
 }
 
 void ButtonHandler::handleAntennaTunerButton(MatrixButton &button)
 {
-    if (!m_radioManager.getState().keepAlive.load())
-        return;
-
-    // Check panel lock state - block button when locked
-    if (m_radioManager.getState().panelLock.load(std::memory_order_relaxed))
-    {
-        ESP_LOGD(TAG, "Antenna Tuner button blocked - panel is LOCKED");
-        return;
-    }
-
-    // Handle long press using Button class logic
     if (button.wasLongPressed())
     {
-        // Long press - start antenna tuning cycle
-        ESP_LOGI(TAG, "Antenna Tuner button long press detected");
-
         // AC111; enables TX-AT and starts tuning. P1 is required as 1 to start
         // the tune action, although RX-AT itself is read-only.
-        m_radioManager.dispatchMessage(m_radioManager.getPanelCATHandler(), "AC111;");
-
-        ESP_LOGI(TAG, "Antenna Tuner button long press: Starting tuning cycle");
+        sendPanelCommand("AC111;");
+        ESP_LOGI(TAG, "TUNE long press: starting tuning cycle");
     }
 
-    // Handle short press using Button class logic
     if (button.wasShortPressed())
     {
-        // Short press - toggle antenna tuner on/off
-        ESP_LOGI(TAG, "Antenna Tuner button short press detected");
-
-        m_radioManager.dispatchToggle(m_radioManager.getPanelCATHandler(),
-                                      radio::ToggleTarget::TxAtu);
-        ESP_LOGI(TAG, "Antenna Tuner button short press: AC (TX-AT) toggled");
+        m_radioManager.dispatchToggle(m_radioManager.getPanelCATHandler(), radio::ToggleTarget::TxAtu);
+        ESP_LOGI(TAG, "TUNE short press: AC (TX-AT) toggled");
     }
 }
 
-void ButtonHandler::handleLeftPcbButton8(MatrixButton &button)
+void ButtonHandler::handlePreampButton(MatrixButton &)
 {
-    // PWR button (0x31): Controls RF output power and carrier level via UI mode
-    // - Short press: Enter power (PC) adjustment UI mode
-    // - Long press: Enter carrier/monitor level (ML) adjustment UI mode
+    m_radioManager.dispatchToggle(m_radioManager.getPanelCATHandler(), radio::ToggleTarget::Preamp);
+    ESP_LOGI(TAG, "PRE: PA toggled");
+}
 
-    if (!m_radioManager.getState().keepAlive.load())
-        return;
-
-    // Check panel lock state - block button when locked
-    if (m_radioManager.getState().panelLock.load(std::memory_order_relaxed))
-    {
-        ESP_LOGD(TAG, "PWR button blocked - panel is LOCKED");
-        return;
-    }
-
+// PWR: short press opens (or closes) the output power (PC) popup. Long press opens
+// the keying speed (KS) popup in CW, else the carrier/monitor level (ML) popup.
+void ButtonHandler::handlePowerOutputButton(MatrixButton &button)
+{
     m_radioManager.recordButtonActivity();
     auto &state = m_radioManager.getState();
 
-    // Handle long press: CW mode → keying speed, other modes → carrier/monitor level
-    if (button.wasLongPressed())
+    if (button.wasLongPressed() && !m_radioManager.isUIModeActive())
     {
-        // Only enter UI mode if not already active
-        if (!m_radioManager.isUIModeActive())
+        if (isCwMode(state.mode.load(std::memory_order_relaxed)))
         {
-            const int mode = state.mode.load(std::memory_order_relaxed);
-            if (mode == 3 || mode == 7) // CW or CW-R
-            {
-                const int currentSpeed = state.keyingSpeed;
-                // KS command range: 004-060 WPM for TS-590SG
-                m_radioManager.enterUIMode(radio::UIControl::KeyingSpeed, currentSpeed, 4, 60, 1);
-                ESP_LOGI(TAG, "PWR button long press (CW) - entering keying speed (KS) UI mode, current=%d WPM", currentSpeed);
-            }
-            else
-            {
-                const int currentLevel = state.txMonitorLevel;
-                // ML command range: 000-020 for TS-590SG (000=OFF, 001-020 level)
-                m_radioManager.enterUIMode(radio::UIControl::CarrierLevel, currentLevel, 0, 20, 1);
-                ESP_LOGI(TAG, "PWR button long press - entering carrier level (ML) UI mode, current=%d", currentLevel);
-            }
+            const int currentSpeed = state.keyingSpeed;
+            m_radioManager.enterUIMode(radio::UIControl::KeyingSpeed, currentSpeed, 4, 60, 1);  // KS 004-060 WPM
+            ESP_LOGI(TAG, "PWR long press (CW) - keying speed (KS) UI mode, current=%d WPM", currentSpeed);
+        }
+        else
+        {
+            const int currentLevel = state.txMonitorLevel;
+            m_radioManager.enterUIMode(radio::UIControl::CarrierLevel, currentLevel, 0, 20, 1);  // ML 000-020
+            ESP_LOGI(TAG, "PWR long press - carrier level (ML) UI mode, current=%d", currentLevel);
         }
     }
 
-    // Handle long press release (nothing special needed, UI mode continues)
-    if (button.wasLongReleased())
-    {
-        ESP_LOGD(TAG, "PWR button hold ended");
-    }
-
-    // Handle short press: Enter power (PC) adjustment mode
     if (button.wasShortPressed())
     {
-        // If UI mode is already active, exit it (toggle behavior)
         if (m_radioManager.isUIModeActive())
         {
-            ESP_LOGI(TAG, "PWR button short press - exiting UI mode (apply=false)");
+            ESP_LOGI(TAG, "PWR short press - exiting UI mode (apply=false)");
             m_radioManager.exitUIMode(false);
         }
         else
         {
             const int currentPower = state.transmitPower;
-            // PC command range: 005-100W for TS-590SG (5W min, 100W max)
-            // Use step size of 5 for faster adjustment
-            m_radioManager.enterUIMode(radio::UIControl::Power, currentPower, 5, 100, 5);
-            ESP_LOGI(TAG, "PWR button short press - entering power (PC) UI mode, current=%dW", currentPower);
+            m_radioManager.enterUIMode(radio::UIControl::Power, currentPower, 5, 100, 5);  // PC 005-100 W, 5 W steps
+            ESP_LOGI(TAG, "PWR short press - power (PC) UI mode, current=%dW", currentPower);
         }
     }
+}
+
+void ButtonHandler::handleTransverterButton(MatrixButton &)
+{
+    const bool enable = !m_radioManager.getState().transverter.load();
+    if (m_macroManager.executeTransverterMacro(enable))
+    {
+        ESP_LOGI(TAG, "XVTR: transverter %s", enable ? "ENABLED" : "DISABLED");
+    }
+    else
+    {
+        ESP_LOGE(TAG, "XVTR: transverter macro failed: %s", m_macroManager.getLastError().c_str());
+    }
+
+    const auto &state = m_radioManager.getState();
+    ESP_LOGI(TAG, "XVTR: transverter=%d, DRV out=%d, RX ANT=%d", state.transverter.load(std::memory_order_relaxed),
+             state.drvOut.load(std::memory_order_relaxed), state.rxAnt.load(std::memory_order_relaxed));
+}
+
+void ButtonHandler::handleSpeechProcessorButton(MatrixButton &button)
+{
+    const auto &uiState = m_radioManager.getState().uiState;
+    const auto activeCtrl = uiState.getActiveControl();
+
+    // CW/CW-R: repurpose PROC as CW carrier-level (CG) adjustment. The speech processor is
+    // meaningless in CW, so mirror the PROC level-popup idiom for carrier instead: long-press
+    // opens/closes the popup and the value is adjusted with the MULTI knob. A short press has
+    // no action (carrier has no on/off to toggle).
+    if (isCwMode(m_radioManager.getState().mode.load(std::memory_order_relaxed)))
+    {
+        if (!button.wasLongPressed())
+        {
+            return;  // Short press: no action in CW. Never toggle PR here.
+        }
+        if (uiState.isActive() && activeCtrl == radio::UIControl::CwCarrierLevel)
+        {
+            ESP_LOGI(TAG, "PROC long press (CW) - closing carrier level popup");
+            m_radioManager.exitUIMode(false);
+            return;
+        }
+        // Query current CG for a fresh value, then open the carrier level popup
+        sendPanelCommand("CG;");
+        const int currentLevel = m_radioManager.getState().carrierLevel;
+        ESP_LOGI(TAG, "PROC long press (CW) - carrier level UI mode (level=%d)", currentLevel);
+        m_radioManager.enterUIMode(radio::UIControl::CwCarrierLevel, currentLevel, 0, 100, 1);
+        return;
+    }
+
+    const bool procPopupOpen = uiState.isActive() && (activeCtrl == radio::UIControl::ProcInputLevel ||
+                                                      activeCtrl == radio::UIControl::ProcOutputLevel);
+
+    if (button.wasLongPressed())
+    {
+        if (procPopupOpen)
+        {
+            ESP_LOGI(TAG, "PROC long press - closing processor level popup");
+            m_radioManager.exitUIMode(false);
+            return;
+        }
+
+        // Query fresh PL levels, switch the processor on, then open the input level
+        // popup with the cached value (updated when the PL answer arrives).
+        sendPanelCommand("PL;");
+        if (!m_radioManager.getState().processor)
+        {
+            ESP_LOGI(TAG, "PROC long press - enabling processor first (was OFF)");
+            sendPanelCommand("PR1;");
+        }
+        const int level = procLevelOrDefault(m_radioManager.getState().speechProcessorInLevel);
+        ESP_LOGI(TAG, "PROC long press - processor input level UI mode (level=%d)", level);
+        m_radioManager.enterUIMode(radio::UIControl::ProcInputLevel, level, 0, 100, 1);
+        return;
+    }
+
+    if (!button.wasShortReleased())
+    {
+        return;
+    }
+
+    if (procPopupOpen)
+    {
+        // Alternate between the input and output level controls. DATA is selected
+        // by the normal three-state PROC cycle, not through this popup.
+        const bool toOutput = activeCtrl == radio::UIControl::ProcInputLevel;
+        const int level = procLevelOrDefault(toOutput ? m_radioManager.getState().speechProcessorOutLevel
+                                                      : m_radioManager.getState().speechProcessorInLevel);
+        ESP_LOGI(TAG, "PROC short press - %s level (level=%d)", toOutput ? "output" : "input", level);
+        m_radioManager.enterUIMode(toOutput ? radio::UIControl::ProcOutputLevel : radio::UIControl::ProcInputLevel,
+                                   level, 0, 100, 1);
+        return;
+    }
+
+    // Normal short press cycles the mutually-exclusive transmit processing mode.
+    ESP_LOGV(TAG, "PROC short press - cycling OFF -> PROC -> DATA");
+    (void)m_radioManager.cycleProcessorDataMode(m_radioManager.getPanelCATHandler());
+}
+
+void ButtonHandler::handleRfAttenuatorButton(MatrixButton &)
+{
+    m_radioManager.dispatchToggle(m_radioManager.getPanelCATHandler(), radio::ToggleTarget::Attenuator);
+    ESP_LOGI(TAG, "ATT: RA toggled");
+}
+
+void ButtonHandler::handleNotchButton(MatrixButton &button)
+{
+    auto &state = m_radioManager.getState();
+    const auto &uiState = state.uiState;
+    const bool notchPopupOpen = uiState.isActive() && uiState.getActiveControl() == radio::UIControl::NotchFrequency;
+    const auto openNotchPopup = [this, &state]
+    {
+        const int frequency = std::clamp(static_cast<int>(state.manualNotchFrequency), 0, 127);
+        m_radioManager.enterUIMode(radio::UIControl::NotchFrequency, frequency, 0, 127, 1);
+    };
+
+    // Long press toggles the notch frequency popup, which needs Manual Notch.
+    if (button.wasLongPressed())
+    {
+        if (notchPopupOpen)
+        {
+            ESP_LOGI(TAG, "NTCH long press - closing notch frequency popup");
+            m_radioManager.exitUIMode(false);
+            return;
+        }
+
+        const int currentNotch = state.notchFilterMode;
+        if (currentNotch != 2)
+        {
+            ESP_LOGI(TAG, "NTCH long press - enabling Manual Notch first (was mode %d)", currentNotch);
+            char command[8];
+            std::snprintf(command, sizeof(command), "NT2%d;", static_cast<int>(state.notchFilterBandwidth));
+            sendPanelCommand(command);
+        }
+        ESP_LOGI(TAG, "NTCH long press - notch frequency UI mode (0-127)");
+        openNotchPopup();
+        return;
+    }
+
+    if (!button.wasShortReleased())
+    {
+        return;
+    }
+
+    const int currentNotch = state.notchFilterMode;
+    const int currentBandwidth = state.notchFilterBandwidth;
+
+    if (notchPopupOpen)
+    {
+        // Popup open: toggle Normal/Wide bandwidth (mode stays 2 = Manual)
+        const int newBandwidth = currentBandwidth == 0 ? 1 : 0;
+        ESP_LOGI(TAG, "NTCH short press - bandwidth %s", newBandwidth == 0 ? "Normal" : "Wide");
+        char command[8];
+        std::snprintf(command, sizeof(command), "NT2%d;", newBandwidth);
+        sendPanelCommand(command);
+        openNotchPopup();
+        return;
+    }
+
+    // Popup closed: OFF -> Auto -> Manual Normal -> Manual Wide -> OFF. CW skips Auto.
+    const bool cw = isCwMode(state.mode.load());
+    int newNotch = 0;
+    int newBandwidth = 0;
+    if (currentNotch == 0)
+    {
+        newNotch = cw ? 2 : 1;
+    }
+    else if (currentNotch == 1 && !cw)
+    {
+        newNotch = 2;
+    }
+    else if (currentNotch == 2 && currentBandwidth == 0)
+    {
+        newNotch = 2;
+        newBandwidth = 1;
+    }
+
+    char command[8];
+    std::snprintf(command, sizeof(command), "NT%d%d;", newNotch, newBandwidth);
+    sendPanelCommand(command);
+    ESP_LOGI(TAG, "NTCH short press%s: %s -> %s", cw ? " (CW)" : "", notchName(currentNotch, currentBandwidth),
+             notchName(newNotch, newBandwidth));
+
+    // Update local state immediately to ensure consistent cycling
+    state.notchFilterMode = newNotch;
+    state.notchFilterBandwidth = newBandwidth;
+}
+
+void ButtonHandler::handleBandUpButton(MatrixButton &button)
+{
+    handleBandButton(button, panel::Step::Up);
+}
+
+void ButtonHandler::handleBandDownButton(MatrixButton &button)
+{
+    handleBandButton(button, panel::Step::Down);
+}
+
+void ButtonHandler::handleBandButton(MatrixButton &button, const panel::Step step)
+{
+    if (button.wasLongPressed())
+    {
+        cycleBandMemorySlot(step);
+        return;
+    }
+    if (button.wasShortPressed())
+    {
+        changeBand(step);
+    }
+}
+
+void ButtonHandler::changeBand(const panel::Step step)
+{
+    m_radioManager.recordButtonActivity();
+
+    // Resolve the current band from the cached RX VFO frequency (non-blocking)
+    const uint8_t rxVfo = m_radioManager.getState().currentRxVfo.load();
+    const uint64_t currentFreq = (rxVfo == 1) ? m_radioManager.getVfoBFrequency() : m_radioManager.getVfoAFrequency();
+    m_radioManager.decodeBandFromFreq(currentFreq);
+
+    const int currentBand = m_radioManager.getState().bandNumber.load(std::memory_order_relaxed);
+    const int nextBand = panel::nextBand(currentBand, step);
+
+    char command[8];
+    std::snprintf(command, sizeof(command), "%s%02d;", step == panel::Step::Up ? "BU" : "BD", nextBand);
+    sendPanelCommand(command);
+
+    // Read the selected radio memory's mode; never override it with an MDx setting.
+    sendPanelCommand("MD;");
+
+    ESP_LOGI(TAG, "BND%s: %s -> %s (RX VFO %s, %llu Hz)", step == panel::Step::Up ? "+" : "-",
+             panel::bandName(currentBand), panel::bandName(nextBand), rxVfo == 1 ? "B" : "A", currentFreq);
+
+    // Invalidate the frequency cache so the display follows the band change
+    m_radioManager.requestFrequencyUpdate();
+}
+
+// Sending BU/BD with the band number the radio is ALREADY on steps to the next/previous
+// stacking register slot instead of changing band - same as repeatedly pressing a band key
+// on the front panel. Verified on hardware against a TS-590SG.
+//
+// Deliberately sends no MD: every slot carries its own mode, and forcing the remembered
+// per-band mode would clobber exactly the behaviour we want. bandNumber is likewise left
+// untouched - the band does not change, and decodeBandFromFreq() on the FA/FB readback
+// keeps it coherent.
+void ButtonHandler::cycleBandMemorySlot(const panel::Step step)
+{
+    m_radioManager.recordButtonActivity();
+
+    // Resolve the current band from the cached RX VFO frequency (non-blocking)
+    const uint8_t rxVfo = m_radioManager.getState().currentRxVfo.load();
+    const uint64_t currentFreq = (rxVfo == 1) ? m_radioManager.getVfoBFrequency() : m_radioManager.getVfoAFrequency();
+    m_radioManager.decodeBandFromFreq(currentFreq);
+
+    const int band = m_radioManager.getState().bandNumber.load(std::memory_order_relaxed);
+    if (!panel::hasBandSlots(band))
+    {
+        ESP_LOGW(TAG, "Band slot cycle aborted - band index %d out of range (freq %llu Hz)", band, currentFreq);
+        return;
+    }
+
+    char command[8];
+    std::snprintf(command, sizeof(command), "%s%02d;", step == panel::Step::Up ? "BU" : "BD", band);
+    sendPanelCommand(command);
+    ESP_LOGI(TAG, "Band slot cycle %s on %s: %s", step == panel::Step::Up ? "up" : "down", panel::bandName(band),
+             command);
+
+    // Invalidate frequency cache and request fresh FA/FB so the display follows the new slot
+    m_radioManager.requestFrequencyUpdate();
+}
+
+void ButtonHandler::handleClearButton(MatrixButton &)
+{
+    // Clear the RIT/XIT offset, and show 0 if the offset popup is open.
+    ESP_LOGI(TAG, "CLR: clearing RIT/XIT offset (was %d Hz)",
+             static_cast<int>(m_radioManager.getState().ritXitOffset.load()));
+    sendPanelCommand("RC;");
+    m_radioManager.getState().ritXitOffset.store(0);
+
+    const auto &uiState = m_radioManager.getState().uiState;
+    if (uiState.isActive() && uiState.getActiveControl() == radio::UIControl::RitXitOffset)
+    {
+        m_radioManager.enterUIMode(radio::UIControl::RitXitOffset, 0, -kOffsetLimitHz, kOffsetLimitHz, 10);
+    }
+}
+
+void ButtonHandler::handleNoiseReductionButton(MatrixButton &button)
+{
+    const auto &uiState = m_radioManager.getState().uiState;
+    const auto activeCtrl = uiState.getActiveControl();
+    const bool nrPopupOpen =
+        uiState.isActive() && (activeCtrl == radio::UIControl::NrLevel || activeCtrl == radio::UIControl::Nr2Speed);
+
+    // NR1: level 1-10. NR2: SPAC speed 0-9 (2-20 ms).
+    const auto openNrPopup = [this](const bool nr2)
+    {
+        const auto &state = m_radioManager.getState();
+        if (nr2)
+        {
+            m_radioManager.enterUIMode(radio::UIControl::Nr2Speed, std::clamp(static_cast<int>(state.nr2Speed), 0, 9),
+                                       0, 9, 1);
+        }
+        else
+        {
+            m_radioManager.enterUIMode(radio::UIControl::NrLevel, std::clamp(static_cast<int>(state.nr1Level), 1, 10),
+                                       1, 10, 1);
+        }
+    };
+
+    // Long press toggles the NR level/speed popup (NR must be on to set a level)
+    if (button.wasLongPressed())
+    {
+        if (nrPopupOpen)
+        {
+            ESP_LOGI(TAG, "NR long press - closing NR popup");
+            m_radioManager.exitUIMode(false);
+            return;
+        }
+
+        int nrMode = m_radioManager.getState().noiseReductionMode;
+        if (nrMode == 0)
+        {
+            ESP_LOGI(TAG, "NR long press - enabling NR1 first (was OFF)");
+            sendPanelCommand("NR1;");
+            nrMode = 1;
+        }
+        ESP_LOGI(TAG, "NR long press - %s UI mode", nrMode == 2 ? "NR2 SPAC speed" : "NR1 level");
+        openNrPopup(nrMode == 2);
+        return;
+    }
+
+    if (!button.wasShortReleased())
+    {
+        return;
+    }
+
+    if (nrPopupOpen)
+    {
+        // Popup open: switch between NR1 level and NR2 speed (changes the NR mode)
+        const bool toNr2 = activeCtrl == radio::UIControl::NrLevel;
+        ESP_LOGI(TAG, "NR short press - switching to %s", toNr2 ? "NR2 speed" : "NR1 level");
+        sendPanelCommand(toNr2 ? "NR2;" : "NR1;");
+        openNrPopup(toNr2);
+        return;
+    }
+
+    // Popup closed: cycle NR mode (OFF -> NR1 -> NR2 -> OFF)
+    m_radioManager.dispatchCycleLocked(m_radioManager.getPanelCATHandler(), radio::CycleTarget::NoiseReduction);
+    ESP_LOGI(TAG, "NR short press: cycled NR mode");
+}
+
+void ButtonHandler::handleRitButton(MatrixButton &button)
+{
+    runOffsetKey(m_radioManager, button, kRitKey);
+}
+
+void ButtonHandler::handleXitButton(MatrixButton &button)
+{
+    runOffsetKey(m_radioManager, button, kXitKey);
+}
+
+// A/B: short press swaps the RX VFO; long press copies the RX VFO to the other (VV, A=B).
+void ButtonHandler::handleVfoButton(MatrixButton &button)
+{
+    if (button.wasLongPressed())
+    {
+        ESP_LOGI(TAG, "A/B long press - copying RX VFO to the other VFO (VV)");
+        m_radioManager.recordButtonActivity();
+        sendPanelCommand("VV;");
+    }
+
+    if (button.wasShortReleased())
+    {
+        m_radioManager.recordButtonActivity();
+        toggleRxVfo();
+    }
+}
+
+void ButtonHandler::toggleRxVfo()
+{
+    const bool rxOnB = m_radioManager.getRxVfo();  // non-zero: VFO B (or memory)
+
+    // Split: swap RX and keep TX on the opposite VFO (FT1 = TX opposite to RX).
+    // Simplex: switch RX only; TX follows. Never send FT in simplex: FT forces split.
+    if (m_radioManager.isSplitEnabled())
+    {
+        sendPanelCommand(rxOnB ? "FR0;FT1;" : "FR1;FT0;");
+        ESP_LOGI(TAG, "A/B (split): RX=%s, TX=%s", rxOnB ? "A" : "B", rxOnB ? "B" : "A");
+    }
+    else
+    {
+        sendPanelCommand(rxOnB ? "FR0;" : "FR1;");
+        ESP_LOGI(TAG, "A/B (simplex): VFO %s", rxOnB ? "A" : "B");
+    }
+}
+
+void ButtonHandler::handleModeButton(MatrixButton &button)
+{
+    const int8_t currentMode = static_cast<int8_t>(m_radioManager.getMode());
+    const auto sendMode = [this, currentMode](const int8_t nextMode, const char *kind)
+    {
+        if (nextMode != currentMode)
+        {
+            char command[8];
+            std::snprintf(command, sizeof(command), "MD%d;", nextMode);
+            sendPanelCommand(command);
+        }
+        ESP_LOGI(TAG, "MODE %s: %s -> %s", kind, panel::modeName(currentMode), panel::modeName(nextMode));
+    };
+
+    if (button.wasLongPressed())
+    {
+        sendMode(panel::alternateMode(currentMode, m_radioManager.getVfoAFrequency()), "long press (alternate)");
+    }
+
+    if (button.wasShortPressed())
+    {
+        const uint8_t rxVfo = m_radioManager.getState().currentRxVfo.load();
+        const uint64_t freq = (rxVfo == 1) ? m_radioManager.getVfoBFrequency() : m_radioManager.getVfoAFrequency();
+        sendMode(panel::nextCycleMode(currentMode, freq), "short press (cycle)");
+    }
+}
+
+void ButtonHandler::handleNoiseBlankerButton(MatrixButton &button)
+{
+    const auto &uiState = m_radioManager.getState().uiState;
+    const bool nbPopupOpen = uiState.isActive() && uiState.getActiveControl() == radio::UIControl::NbLevel;
+    const auto openNbPopup = [this]
+    {
+        // NL range 001-010
+        const int level = std::clamp(static_cast<int>(m_radioManager.getState().noiseBlankerLevel), 1, 10);
+        m_radioManager.enterUIMode(radio::UIControl::NbLevel, level, 1, 10, 1);
+    };
+
+    // Long press toggles the NB level popup (NB must be on to set a level)
+    if (button.wasLongPressed())
+    {
+        if (nbPopupOpen)
+        {
+            ESP_LOGI(TAG, "NB long press - closing NB level popup");
+            m_radioManager.exitUIMode(false);
+            return;
+        }
+        if (m_radioManager.getState().noiseBlanker == 0)
+        {
+            ESP_LOGI(TAG, "NB long press - enabling NB1 first (was OFF)");
+            sendPanelCommand("NB1;");
+        }
+        ESP_LOGI(TAG, "NB long press - NB level UI mode (1-10)");
+        openNbPopup();
+        return;
+    }
+
+    if (!button.wasShortReleased())
+    {
+        return;
+    }
+
+    if (nbPopupOpen)
+    {
+        // Popup open: cycle NB1 -> NB2 -> NB3 -> NB1 (never OFF) and refresh the popup
+        m_radioManager.dispatchCycleLocked(m_radioManager.getPanelCATHandler(),
+                                           radio::CycleTarget::NoiseBlankerActive);
+        ESP_LOGI(TAG, "NB short press - cycled active mode (popup stays open)");
+        openNbPopup();
+        return;
+    }
+
+    // Popup closed: cycle NB mode (OFF -> NB1 -> NB2 -> NB3 -> OFF)
+    m_radioManager.dispatchCycleLocked(m_radioManager.getPanelCATHandler(), radio::CycleTarget::NoiseBlanker);
+    ESP_LOGI(TAG, "NB short press: cycled NB mode");
+}
+
+void ButtonHandler::handleSplitButton(MatrixButton &)
+{
+    ESP_LOGI(TAG, "SPLIT: toggling split");
+    m_radioManager.toggleSplit(/*copyVfoBeforeEnable*/ false);
+}
+
+// ENT long press: local-only panel lock. It blocks panel input without telling the
+// radio (the radio's own LK state is separate).
+void ButtonHandler::handleLockButton(MatrixButton &button)
+{
+    if (!button.wasLongPressed())
+    {
+        return;
+    }
+
+    auto &panelLock = m_radioManager.getState().panelLock;
+    const bool newLock = !panelLock.load(std::memory_order_relaxed);
+    panelLock.store(newLock, std::memory_order_relaxed);
+    ESP_LOGI(TAG, "ENT long press: panel %s", newLock ? "LOCKED" : "UNLOCKED");
 }

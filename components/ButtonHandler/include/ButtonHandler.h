@@ -2,8 +2,10 @@
 
 #include <array>
 #include <atomic>
-#include <map>
+#include <cstddef>
+#include <cstdint>
 #include "MatrixButton.h"
+#include "PanelCycling.h"
 #include "RadioManager.h"
 #include "TCA8418Handler.h"
 #include "freertos/FreeRTOS.h"
@@ -11,25 +13,17 @@
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 
-// Forward declarations
-class TCA8418Handler;
-
 namespace radio {
-    class RadioManager;
     class RadioMacroManager;
 }
 
 /**
- * @brief Button handler for TCA8418 I2C key matrix controller
- * 
- * This class manages button input via the TCA8418 I2C key matrix controller.
- * GPIO-based buttons have been removed in favor of the matrix approach.
- * 
- * Features:
- * - TCA8418 matrix button support with long/short press detection
- * - Integration with RadioManager for CAT command generation
- * - Support for complex button sequences via RadioMacroManager
- * - Power state control via the matrix POWER key
+ * @brief Front-panel keys on two TCA8418 key matrices
+ *
+ * TCA #1 carries the left and right panel keys, TCA #2 carries F1-F6. Each key
+ * is one row of a constexpr table in ButtonHandler.cpp: kPanelKeys (handler,
+ * trigger, gate) or kFunctionKeys (macro slots). The keypad callbacks only
+ * enqueue events; buttonTask applies them and runs the actions.
  */
 class ButtonHandler {
 #ifdef CONFIG_RUN_UNIT_TESTS
@@ -38,64 +32,79 @@ class ButtonHandler {
 
 public:
     explicit ButtonHandler(radio::RadioManager *radioManager, radio::RadioMacroManager *macroManager);
-
     ~ButtonHandler();
 
     void start();
     void stop();
 
-    // Trigger methods used by TCA8418 key mappings
-    void trigger_A_equals_B_button();
-    void triggerTransverterMacroButton();
-    // PROC OFF -> PROC -> DATA cycle without the matrix-button state (used by tests)
-    void triggerSpeechProcessorButton();
-
-    // Setup TCA8418 key matrix mappings
+    // Register the key callbacks; call before the TCA8418 starts its key task.
     void setupTCA8418KeyMappings(TCA8418Handler *tca8418);
     void setupF1F6KeyMappings(TCA8418Handler *tca8418Handler2);
 
 private:
+    using MatrixKey = TCA8418Handler::MatrixKey;
+    using KeyHandler = void (ButtonHandler::*)(MatrixButton &);
+
+    // When a panel key's handler runs.
+    enum class Trigger : uint8_t {
+        LongWhileHeld, // every edge and every poll while held: a long press acts once the hold reaches 500 ms
+        LongAtRelease, // every edge, never polled: short and long both act at release
+        KeyUp,         // the key-up edge only; no short/long distinction
+        KeyDown,       // the key-down edge only; no short/long distinction
+    };
+
+    // Which panel state blocks a panel key. A blocked edge still updates the
+    // button, and its pending events are discarded so they cannot fire later.
+    enum class Gate : uint8_t {
+        Panel, // isPanelInputAllowed(): interface on, and panel unlocked unless the key is ENT
+        Mox,   // handleMoxButton() gates itself: it may always end a TX the panel started
+        None,  // POWER works with the interface off and the panel locked (it turns them on)
+    };
+
+    struct KeyBinding {
+        MatrixKey key;
+        KeyHandler handler;
+        Trigger trigger;
+        Gate gate;
+    };
+
+    enum class KeyMatrix : uint8_t {
+        Panel,    // TCA #1
+        Function, // TCA #2 (F1-F6)
+    };
+    struct KeyEvent;  // queued keypad edge, defined in ButtonHandler.cpp
+
+    static constexpr size_t kPanelKeyCount = 25;
+    static constexpr size_t kFunctionKeyCount = 6;
+    static const std::array<KeyBinding, kPanelKeyCount> kPanelKeys;
+
     radio::RadioManager &m_radioManager;
     radio::RadioMacroManager &m_macroManager;
-    TaskHandle_t m_taskHandle;
+    TaskHandle_t m_taskHandle{nullptr};
     SemaphoreHandle_t m_stopSemaphore{nullptr};
     std::atomic<bool> m_running{false};
 
-    static void buttonTask(void *arg);
-
-    // Display backlight state tracking
-    bool m_displayBacklightOn = true;
-
-    // True from the MOX long-press TX2; until its release sent RX;. Owned by buttonTask.
-    bool m_moxTuneActive = false;
-
-    // TCA8418 Matrix button management
-    //
-    // OWNERSHIP: every MatrixButton/Button object in these two maps is mutated
-    // EXCLUSIVELY by buttonTask. The TCA8418 keypad callbacks run on the keypad
-    // task and only enqueue events onto m_matrixEventQueue; buttonTask drains the
-    // queue and performs all state mutation and action dispatch. Because there is
-    // a single owning task, the plain (non-atomic) Button fields — including the
-    // 64-bit m_pressedTime — are never read or written concurrently.
-    std::map<TCA8418Handler::MatrixKey, MatrixButton> m_matrixButtons;      // TCA #1 (left/right PCB)
-    std::map<TCA8418Handler::MatrixKey, MatrixButton> m_matrixButtons2;     // TCA #2 (F-buttons)
-
-    // Internal event queue: keypad callbacks (keypad task) -> buttonTask.
+    // Keypad callbacks (keypad task) -> buttonTask.
     QueueHandle_t m_matrixEventQueue{nullptr};
 
-    void initializeMatrixButtons();
-    void initializeMatrixButtons2();  // F1-F6 buttons with long press support
+    // OWNERSHIP: every button below, and the state after them, is read and written
+    // only by buttonTask. The keypad callbacks only enqueue onto m_matrixEventQueue.
+    std::array<MatrixButton, kPanelKeyCount> m_panelButtons;       // index = row in kPanelKeys
+    std::array<MatrixButton, kFunctionKeyCount> m_functionButtons; // index = row in kFunctionKeys
 
-    // Keypad-task entry points (registered from main.cpp). These now ONLY enqueue
-    // an event; they must not touch any MatrixButton/Button state.
-    void handleMatrixButtonEvent(TCA8418Handler::MatrixKey key, bool pressed);
-    void handleMatrixButton2Event(TCA8418Handler::MatrixKey key, bool pressed);  // F-button handler
+    bool m_displayBacklightOn = true;
+    // True from the MOX long-press TX2; until its release sent RX;.
+    bool m_moxTuneActive = false;
+    size_t m_voxDelayIndex = 0;
 
-    // buttonTask-side event processing: buttonTask drains m_matrixEventQueue and
-    // calls these to apply the mutations + action dispatch that previously ran
-    // inline in the keypad callbacks.
-    void applyMatrixButtonEvent(TCA8418Handler::MatrixKey key, bool pressed, int64_t eventTimeUs);
-    void applyMatrixButton2Event(TCA8418Handler::MatrixKey key, bool pressed, int64_t pressTimeUs);
+    static void buttonTask(void *arg);
+
+    // Keypad-task entry point: enqueue only, never touch button state.
+    void enqueueKeyEvent(KeyMatrix matrix, MatrixKey key, bool keyUp);
+
+    // buttonTask side: apply one queued edge and run the bound action.
+    void applyPanelKeyEvent(MatrixKey key, bool keyUp, int64_t eventTimeUs);
+    void applyFunctionKeyEvent(MatrixKey key, bool keyUp, int64_t eventTimeUs);
 
     // Periodic long-press pass over held TCA #1 keys. nowMs must be taken after the
     // event queue was drained, so every key still marked held was held at nowMs.
@@ -103,37 +112,37 @@ private:
 
     // Panel input gate: interface on, and panel unlocked (LOCK key always passes).
     // Gates actions only; button state is always updated.
-    [[nodiscard]] bool isPanelInputAllowed(TCA8418Handler::MatrixKey key) const;
+    [[nodiscard]] bool isPanelInputAllowed(MatrixKey key) const;
 
-    // TCA8418 Matrix button handlers
-    void handleBandUpButton(MatrixButton &button);
-    void handleBandDownButton(MatrixButton &button);
+    void sendPanelCommand(const char *frames) const;
 
-    // Long-press companion to the BND+/BND- band change: steps through the
-    // TS-590SG band stacking register slots (3 per band) without leaving the band.
-    void cycleBandMemorySlot(bool up);
-    void handleNotchButton(MatrixButton &button);
-    void handleLockButton(MatrixButton &button);
-    void handleVfoToggleButton();
-    void handleNoiseReductionButton(MatrixButton &button);
-    void handleRitButton(MatrixButton &button);
-    void handleXitButton(MatrixButton &button);
-    void handleNoiseBlankerButton(MatrixButton &button);
-    void handleRfAttenuatorButton();
-    void handlePreampButton();
-    void handleModeMatrixButton(MatrixButton &button);
+    // Key handlers, bound to keys in kPanelKeys.
     void handleMoxButton(MatrixButton &button);
     void handleVoxButton(MatrixButton &button);
     void handleAntennaTunerButton(MatrixButton &button);
+    void handlePreampButton(MatrixButton &button);
+    void handlePowerOutputButton(MatrixButton &button);
+    void handleTransverterButton(MatrixButton &button);
     void handleSpeechProcessorButton(MatrixButton &button);
-    void handleLeftPcbButton8(MatrixButton &button);
-    void handleAEqualsBMatrixButton(MatrixButton &button);
+    void handleRfAttenuatorButton(MatrixButton &button);
     void handlePowerButton(MatrixButton &button);
-    void handleClearButton();
-    void handleSplitButton();
+    void handleNotchButton(MatrixButton &button);
+    void handleBandUpButton(MatrixButton &button);
+    void handleBandDownButton(MatrixButton &button);
+    void handleClearButton(MatrixButton &button);
+    void handleNoiseReductionButton(MatrixButton &button);
+    void handleRitButton(MatrixButton &button);
+    void handleVfoButton(MatrixButton &button);
+    void handleModeButton(MatrixButton &button);
+    void handleNoiseBlankerButton(MatrixButton &button);
+    void handleXitButton(MatrixButton &button);
+    void handleSplitButton(MatrixButton &button);
+    void handleLockButton(MatrixButton &button);
 
-    // Mode cycling helper methods
-    template <size_t N>
-    int8_t getNextModeInCycle(int8_t currentMode, const std::array<int8_t, N>& validModes) const;
-    int8_t getDefaultModeForFrequency(uint64_t frequency) const;
+    // BND+/BND-: short press changes band; long press steps the TS-590SG band
+    // stacking register slots (3 per band) without leaving the band.
+    void handleBandButton(MatrixButton &button, panel::Step step);
+    void changeBand(panel::Step step);
+    void cycleBandMemorySlot(panel::Step step);
+    void toggleRxVfo();
 };

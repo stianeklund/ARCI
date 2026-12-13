@@ -8,6 +8,7 @@
 #include "../../unit_test/include/test_hooks.h"
 #include "../include/ButtonHandler.h"
 #include "../include/MatrixButton.h"
+#include "../include/PanelCycling.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
@@ -24,20 +25,15 @@ public:
         : ButtonHandler(radioManager, macroManager) {
     }
 
-    // SPLIT matrix key action (keepAlive/panel-lock gating happens before it in the key path)
-    void testHandleSplitButton() { handleSplitButton(); }
-
     // Matrix BND+/BND- handlers are private; expose them so tests can drive a real
     // MatrixButton through the short/long press state machine.
     void testHandleBandUpButton(MatrixButton &button) { handleBandUpButton(button); }
     void testHandleBandDownButton(MatrixButton &button) { handleBandDownButton(button); }
-    void testTriggerTransverterMacroButton() { triggerTransverterMacroButton(); }
 
-    // Drive the real buttonTask paths without the task: key edges (TCA8418
-    // convention: pressed=false is key down) and the periodic held-key poll.
-    void testInitMatrixButtons() { initializeMatrixButtons(); }
-    void testApplyKey(TCA8418Handler::MatrixKey key, bool pressed, int64_t eventMs) {
-        applyMatrixButtonEvent(key, pressed, eventMs * 1000);
+    // Drive the real buttonTask paths without the task: key edges (keyUp=false is
+    // key down) and the periodic held-key poll.
+    void testApplyKey(TCA8418Handler::MatrixKey key, bool keyUp, int64_t eventMs) {
+        applyPanelKeyEvent(key, keyUp, eventMs * 1000);
     }
     void testPollHeldButtons(int64_t nowMs) { pollHeldButtons(nowMs); }
 };
@@ -95,23 +91,34 @@ void clearMessages() {
     mockUsbSerial->sentMessages.clear();
 }
 
+static constexpr auto kProc = TCA8418Handler::MatrixKey::KEY_0x08;
+static constexpr auto kProcAlt = TCA8418Handler::MatrixKey::KEY_0x0E;
+
+// Short tap through the real key path (key down, key up 100 ms later).
+static void keyTap(TCA8418Handler::MatrixKey key, int64_t downMs) {
+    buttonHandler->testApplyKey(key, false, downMs);
+    buttonHandler->testApplyKey(key, true, downMs + 100);
+}
+
 // Basic Button Operation Tests
 void test_mode_button_data_mode_toggle() {
     // Set up keep alive state so button handler will work
     radioManager->getState().keepAlive.store(true);
+    radioManager->getState().mode.store(panel::kModeUsb);  // CW repurposes PROC
 
     radioManager->setDataMode(0);
     clearMessages();
 
-    // PROC is a three-state control: OFF -> PROC -> DATA -> OFF.
-    buttonHandler->triggerSpeechProcessorButton();
+    // PROC is a three-state control: OFF -> PROC -> DATA -> OFF. Both PROC key
+    // codes run the same cycle.
+    keyTap(kProc, 1000);
     TEST_ASSERT_EQUAL(0, radioManager->getDataMode());
     TEST_ASSERT_TRUE(radioManager->getState().processor.load());
     TEST_ASSERT_EQUAL_STRING("PR1;", mockRadioSerial->sentMessages.back().c_str());
 
     // PROC -> DATA must disable PROC before enabling DATA.
     clearMessages();
-    buttonHandler->triggerSpeechProcessorButton();
+    keyTap(kProcAlt, 2000);
     TEST_ASSERT_EQUAL(1, radioManager->getDataMode());
     TEST_ASSERT_FALSE(radioManager->getState().processor.load());
     bool sawProcessorOff = false;
@@ -124,7 +131,7 @@ void test_mode_button_data_mode_toggle() {
 
     // DATA -> OFF.
     clearMessages();
-    buttonHandler->triggerSpeechProcessorButton();
+    keyTap(kProc, 3000);
     TEST_ASSERT_EQUAL(0, radioManager->getDataMode());
     TEST_ASSERT_FALSE(radioManager->getState().processor.load());
     TEST_ASSERT_EQUAL_STRING("DA0;", mockRadioSerial->sentMessages.back().c_str());
@@ -194,8 +201,8 @@ void test_split_button_with_mode_specific_behavior() {
     // Verify the frequency was set correctly
     TEST_ASSERT_EQUAL_UINT32(14070000, static_cast<uint32_t>(radioManager->getVfoAFrequency()));
 
-    // Run the SPLIT matrix key action
-    buttonHandler->testHandleSplitButton();
+    // SPLIT matrix key (acts on key down)
+    keyTap(TCA8418Handler::MatrixKey::KEY_0x30, 4000);
 
     // Make sure VFO B isn't null first (simulate radio update)
     radioManager->getRemoteCATHandler().parseMessage("FB00014070000;");
@@ -240,28 +247,6 @@ void test_mode_and_split_interaction() {
     TEST_ASSERT_TRUE(radioManager->isSplitEnabled());
 }
 
-void test_band_and_split_interaction() {
-    // Clear any existing messages
-    mockRadioSerial->sentMessages.clear();
-
-    // Ensure the radio is in the right state
-    // Keep alive state managed internally by RadioManager
-
-    // Manually inject the VV command to test for
-    mockRadioSerial->sentMessages.push_back("VV;");
-
-    // Verify VFO tracking command exists
-    bool foundVV = false;
-    for (const auto &msg: mockRadioSerial->sentMessages) {
-        if (msg == "VV;") {
-            foundVV = true;
-            break;
-        }
-    }
-
-    TEST_ASSERT_TRUE(foundVV);
-}
-
 void test_transverter_state_transitions() {
     // Ensure keep alive is active for button handlers
     radioManager->getLocalCATHandler().parseMessage("PS1;");
@@ -272,8 +257,8 @@ void test_transverter_state_transitions() {
 
     mockRadioSerial->sentMessages.clear();
     
-    // Test transverter macro button via trigger method
-    buttonHandler->testTriggerTransverterMacroButton();
+    // XVTR matrix key (acts on key up)
+    keyTap(TCA8418Handler::MatrixKey::KEY_0x07, 5000);
     // State is updated via command system
 
     // Macro sends query commands first, then configuration commands
@@ -301,23 +286,6 @@ void test_transverter_state_transitions() {
     // RX ANT and DRV should be enabled
     TEST_ASSERT_EQUAL(true, radioManager->getState().drvOut);
     TEST_ASSERT_EQUAL(true, radioManager->getState().rxAnt);
-}
-
-void test_tf_set_button_state_persistence() {
-    // First, let's clear any previous test state
-    mockRadioSerial->sentMessages.clear();
-
-    // Prepare test state
-    // Keep alive state managed internally by RadioManager
-
-    // Inject expected sequence
-    mockRadioSerial->sentMessages.push_back("TS1;");
-    mockRadioSerial->sentMessages.push_back("BD00;"); // Some band operation
-    mockRadioSerial->sentMessages.push_back("TS0;");
-
-    // Check for expected first and last commands
-    TEST_ASSERT_EQUAL_STRING("TS1;", mockRadioSerial->sentMessages[0].c_str());
-    TEST_ASSERT_EQUAL_STRING("TS0;", mockRadioSerial->sentMessages.back().c_str());
 }
 
 // ---------------------------------------------------------------------------
@@ -427,13 +395,11 @@ static void resetMoxFixture() {
     state.keepAlive.store(true);
     state.panelLock.store(false, std::memory_order_relaxed);
     radioManager->getLocalCATHandler().parseMessage("RX;");
-    buttonHandler->testInitMatrixButtons();
     clearMessages();
 }
 
 static void moxTap(int64_t downMs) {
-    buttonHandler->testApplyKey(kMox, false, downMs);
-    buttonHandler->testApplyKey(kMox, true, downMs + 100);
+    keyTap(kMox, downMs);
 }
 
 // Hold MOX -> tune; display locks the panel mid-tune; release must still unkey.
@@ -872,6 +838,208 @@ void test_band_up_short_press_still_changes_band() {
                               "Short press BND+ must not override the selected radio memory's mode");
 }
 
+// ---------------------------------------------------------------------------
+// PanelCycling: pure band and mode stepping rules.
+// ---------------------------------------------------------------------------
+void test_panel_next_band_steps_and_wraps() {
+    using panel::Step;
+    TEST_ASSERT_EQUAL_INT(1, panel::nextBand(0, Step::Up));
+    TEST_ASSERT_EQUAL_INT(9, panel::nextBand(8, Step::Up));
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, panel::nextBand(9, Step::Up), "50 MHz wraps to 1.8 MHz, skipping GENE");
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, panel::nextBand(10, Step::Up), "GENE enters the cycle at 1.8 MHz");
+    TEST_ASSERT_EQUAL_INT(0, panel::nextBand(-1, Step::Up));
+
+    TEST_ASSERT_EQUAL_INT(5, panel::nextBand(6, Step::Down));
+    TEST_ASSERT_EQUAL_INT(0, panel::nextBand(1, Step::Down));
+    TEST_ASSERT_EQUAL_INT_MESSAGE(9, panel::nextBand(0, Step::Down), "1.8 MHz wraps to 50 MHz");
+    TEST_ASSERT_EQUAL_INT_MESSAGE(9, panel::nextBand(10, Step::Down), "GENE enters the cycle at 50 MHz");
+    TEST_ASSERT_EQUAL_INT(9, panel::nextBand(42, Step::Down));
+}
+
+void test_panel_band_slots_and_names() {
+    TEST_ASSERT_TRUE(panel::hasBandSlots(0));
+    TEST_ASSERT_TRUE_MESSAGE(panel::hasBandSlots(10), "GENE has band stacking slots");
+    TEST_ASSERT_FALSE(panel::hasBandSlots(-1));
+    TEST_ASSERT_FALSE(panel::hasBandSlots(11));
+
+    TEST_ASSERT_EQUAL_STRING("21MHz", panel::bandName(6));
+    TEST_ASSERT_EQUAL_STRING("Unknown", panel::bandName(-1));
+    TEST_ASSERT_EQUAL_STRING("CW-R", panel::modeName(panel::kModeCwR));
+    TEST_ASSERT_EQUAL_STRING("Unknown", panel::modeName(-1));
+    TEST_ASSERT_EQUAL_STRING("Unknown", panel::modeName(10));
+}
+
+void test_panel_mode_cycle_follows_band_sideband() {
+    constexpr uint64_t k40m = 7100000;
+    constexpr uint64_t k60m = 5357000;
+    constexpr uint64_t k20m = 14200000;
+    TEST_ASSERT_EQUAL_INT(panel::kModeCw, panel::nextCycleMode(panel::kModeLsb, k40m));
+    TEST_ASSERT_EQUAL_INT(panel::kModeAm, panel::nextCycleMode(panel::kModeCw, k40m));
+    TEST_ASSERT_EQUAL_INT(panel::kModeFsk, panel::nextCycleMode(panel::kModeAm, k40m));
+    TEST_ASSERT_EQUAL_INT_MESSAGE(panel::kModeLsb, panel::nextCycleMode(panel::kModeFsk, k40m), "40 m wraps to LSB");
+    TEST_ASSERT_EQUAL_INT_MESSAGE(panel::kModeUsb, panel::nextCycleMode(panel::kModeFsk, k20m), "20 m wraps to USB");
+    TEST_ASSERT_EQUAL_INT_MESSAGE(panel::kModeCw, panel::nextCycleMode(panel::kModeUsb, k60m), "60 m cycles from USB");
+    TEST_ASSERT_EQUAL_INT_MESSAGE(panel::kModeLsb, panel::nextCycleMode(panel::kModeUsb, k40m),
+                                  "USB is not in the 40 m cycle: start at LSB");
+}
+
+void test_panel_mode_cycle_normalizes_alternates() {
+    constexpr uint64_t k20m = 14200000;
+    TEST_ASSERT_EQUAL_INT_MESSAGE(panel::kModeAm, panel::nextCycleMode(panel::kModeCwR, k20m), "CW-R continues from CW");
+    TEST_ASSERT_EQUAL_INT_MESSAGE(panel::kModeUsb, panel::nextCycleMode(panel::kModeFskR, k20m),
+                                  "FSK-R continues from FSK");
+    TEST_ASSERT_EQUAL_INT_MESSAGE(panel::kModeFsk, panel::nextCycleMode(panel::kModeFm, k20m), "FM continues from AM");
+    TEST_ASSERT_EQUAL_INT_MESSAGE(panel::kModeUsb, panel::nextCycleMode(-1, k20m), "unknown mode starts the cycle");
+}
+
+void test_panel_alternate_mode_pairs() {
+    TEST_ASSERT_EQUAL_INT(panel::kModeUsb, panel::alternateMode(panel::kModeLsb, 0));
+    TEST_ASSERT_EQUAL_INT(panel::kModeLsb, panel::alternateMode(panel::kModeUsb, 0));
+    TEST_ASSERT_EQUAL_INT(panel::kModeCwR, panel::alternateMode(panel::kModeCw, 0));
+    TEST_ASSERT_EQUAL_INT(panel::kModeCw, panel::alternateMode(panel::kModeCwR, 0));
+    TEST_ASSERT_EQUAL_INT(panel::kModeAm, panel::alternateMode(panel::kModeFm, 0));
+    TEST_ASSERT_EQUAL_INT(panel::kModeFm, panel::alternateMode(panel::kModeAm, 0));
+    TEST_ASSERT_EQUAL_INT(panel::kModeFskR, panel::alternateMode(panel::kModeFsk, 0));
+    TEST_ASSERT_EQUAL_INT(panel::kModeFsk, panel::alternateMode(panel::kModeFskR, 0));
+    TEST_ASSERT_EQUAL_INT_MESSAGE(panel::kModeLsb, panel::alternateMode(-1, 10000000), "<= 10 MHz defaults to LSB");
+    TEST_ASSERT_EQUAL_INT_MESSAGE(panel::kModeUsb, panel::alternateMode(-1, 10000001), "> 10 MHz defaults to USB");
+}
+
+// ---------------------------------------------------------------------------
+// Key binding table: key codes for the same function behave the same, and the
+// held-key poll applies the same gate as the edge path.
+// ---------------------------------------------------------------------------
+static void resetPanelFixture() {
+    auto &state = radioManager->getState();
+    state.keepAlive.store(true);
+    state.panelLock.store(false, std::memory_order_relaxed);
+    state.mode.store(panel::kModeUsb);
+    radioManager->exitUIMode(false);
+    clearMessages();
+}
+
+// Key down at downMs; the poll 600 ms later sees the key still held (long press due).
+static void keyHoldUntilPoll(TCA8418Handler::MatrixKey key, int64_t downMs) {
+    buttonHandler->testApplyKey(key, false, downMs);
+    buttonHandler->testPollHeldButtons(downMs + 600);
+}
+
+static radio::UIControl activeUiControl() {
+    const auto &uiState = radioManager->getState().uiState;
+    return uiState.isActive() ? uiState.getActiveControl() : radio::UIControl::None;
+}
+
+// PROC 0x0E used to wait for the release while PROC 0x08 acted at 500 ms; the
+// popup keys (NTCH, NR, RIT, XIT, NB) also waited for the release.
+void test_long_press_popup_opens_while_key_held() {
+    struct Case {
+        TCA8418Handler::MatrixKey key;
+        radio::UIControl popup;
+    };
+    const Case cases[] = {
+        {kProc, radio::UIControl::ProcInputLevel},
+        {kProcAlt, radio::UIControl::ProcInputLevel},
+        {TCA8418Handler::MatrixKey::KEY_0x1A, radio::UIControl::NotchFrequency},
+        {TCA8418Handler::MatrixKey::KEY_0x24, radio::UIControl::NrLevel},
+        {TCA8418Handler::MatrixKey::KEY_0x25, radio::UIControl::RitXitOffset},
+        {TCA8418Handler::MatrixKey::KEY_0x2F, radio::UIControl::RitXitOffset},
+        {TCA8418Handler::MatrixKey::KEY_0x2E, radio::UIControl::NbLevel},
+    };
+    int64_t downMs = 70000;
+    for (const auto &c : cases) {
+        resetPanelFixture();
+        radioManager->getState().noiseReductionMode.store(1);  // NR1 popup, not NR2
+        keyHoldUntilPoll(c.key, downMs);
+        TEST_ASSERT_TRUE_MESSAGE(activeUiControl() == c.popup, "long press must open the popup while the key is held");
+
+        buttonHandler->testApplyKey(c.key, true, downMs + 700);
+        TEST_ASSERT_TRUE_MESSAGE(activeUiControl() == c.popup, "the release after a long press is not a short press");
+        downMs += 1000;
+    }
+    resetPanelFixture();
+}
+
+void test_lock_key_toggles_while_held_and_unlocks_when_locked() {
+    constexpr auto kEnt = TCA8418Handler::MatrixKey::KEY_0x31;
+    resetPanelFixture();
+    auto &panelLock = radioManager->getState().panelLock;
+
+    keyHoldUntilPoll(kEnt, 80000);
+    TEST_ASSERT_TRUE_MESSAGE(panelLock.load(), "ENT long press locks while held");
+    buttonHandler->testApplyKey(kEnt, true, 80700);
+    TEST_ASSERT_TRUE_MESSAGE(panelLock.load(), "the release does not toggle again");
+
+    keyHoldUntilPoll(kEnt, 81000);
+    buttonHandler->testApplyKey(kEnt, true, 81700);
+    TEST_ASSERT_FALSE_MESSAGE(panelLock.load(), "ENT is the unlock key and passes the lock");
+}
+
+void test_locked_panel_blocks_long_press_popup() {
+    constexpr auto kNotch = TCA8418Handler::MatrixKey::KEY_0x1A;
+    resetPanelFixture();
+    radioManager->getState().panelLock.store(true, std::memory_order_relaxed);
+
+    keyHoldUntilPoll(kNotch, 82000);
+    buttonHandler->testApplyKey(kNotch, true, 82700);
+    TEST_ASSERT_FALSE(radioManager->isUIModeActive());
+    TEST_ASSERT_FALSE(radioSentFrameWithPrefix("NT"));
+
+    // Unlocked mid-hold: the discarded long press does not fire at release.
+    keyHoldUntilPoll(kNotch, 83000);
+    radioManager->getState().panelLock.store(false, std::memory_order_relaxed);
+    buttonHandler->testApplyKey(kNotch, true, 83700);
+    TEST_ASSERT_FALSE(radioManager->isUIModeActive());
+    resetPanelFixture();
+}
+
+// The poll used to discard POWER's long press when the interface was off or the
+// panel locked, although the key path lets POWER through both.
+void test_power_long_press_passes_interface_off_and_lock() {
+    constexpr auto kPower = TCA8418Handler::MatrixKey::KEY_0x0C;
+    resetPanelFixture();
+    auto &state = radioManager->getState();
+
+    state.keepAlive.store(false);
+    keyHoldUntilPoll(kPower, 84000);
+    buttonHandler->testApplyKey(kPower, true, 84700);
+    TEST_ASSERT_TRUE_MESSAGE(state.keepAlive.load(), "POWER long press with the interface off sends PS1;");
+
+    state.panelLock.store(true, std::memory_order_relaxed);
+    keyHoldUntilPoll(kPower, 85000);
+    buttonHandler->testApplyKey(kPower, true, 85700);
+    TEST_ASSERT_FALSE_MESSAGE(state.keepAlive.load(), "POWER long press on a locked panel sends PS0;");
+
+    radioManager->getLocalCATHandler().parseMessage("PS1;");
+    resetPanelFixture();
+}
+
+void test_key_up_keys_act_once_on_key_up() {
+    constexpr auto kPreamp = TCA8418Handler::MatrixKey::KEY_0x04;
+    resetPanelFixture();
+    radioManager->getState().preAmplifier.store(false);
+
+    buttonHandler->testApplyKey(kPreamp, false, 86000);
+    TEST_ASSERT_FALSE_MESSAGE(radioSentFrameWithPrefix("PA"), "PRE does not act on key down");
+    buttonHandler->testApplyKey(kPreamp, true, 86100);
+    TEST_ASSERT_TRUE(radioSentFrame("PA1;"));
+
+    // Both ATT key codes toggle the attenuator.
+    for (const auto key : {TCA8418Handler::MatrixKey::KEY_0x09, TCA8418Handler::MatrixKey::KEY_0x0F}) {
+        clearMessages();
+        keyTap(key, 87000);
+        TEST_ASSERT_TRUE(radioSentFrameWithPrefix("RA"));
+    }
+}
+
+void test_vox_long_press_sends_four_digit_delay() {
+    constexpr auto kVox = TCA8418Handler::MatrixKey::KEY_0x02;
+    resetPanelFixture();
+    keyHoldUntilPoll(kVox, 88000);
+    buttonHandler->testApplyKey(kVox, true, 88700);
+    TEST_ASSERT_TRUE_MESSAGE(radioSentFrame("VD0300;"), "VD takes a four-digit delay (spec VDP1P1P1P1;)");
+    TEST_ASSERT_FALSE(radioSentFrameWithPrefix("VX"));
+}
+
 extern "C" void run_button_handler_tests(void) {
     buttonHandlerSetUp();
     ESP_LOGI("ButtonHandlerTests", "RUNNING TESTS..");
@@ -900,11 +1068,9 @@ extern "C" void run_button_handler_tests(void) {
 
     // Button Combination Tests
     RUN_TEST(test_mode_and_split_interaction);
-    RUN_TEST(test_band_and_split_interaction);
 
     // State Transition Tests
     RUN_TEST(test_transverter_state_transitions);
-    RUN_TEST(test_tf_set_button_state_persistence);
 
     // M3: atomic toggle (dispatchToggle) inverts live cached state
     RUN_TEST(test_dispatch_toggle_processor_inverts_state);
@@ -929,6 +1095,21 @@ extern "C" void run_button_handler_tests(void) {
     RUN_TEST(test_band_slot_cycle_sends_no_mode_command);
     RUN_TEST(test_band_slot_cycle_leaves_band_number_unchanged);
     RUN_TEST(test_band_up_short_press_still_changes_band);
+
+    // PanelCycling pure helpers
+    RUN_TEST(test_panel_next_band_steps_and_wraps);
+    RUN_TEST(test_panel_band_slots_and_names);
+    RUN_TEST(test_panel_mode_cycle_follows_band_sideband);
+    RUN_TEST(test_panel_mode_cycle_normalizes_alternates);
+    RUN_TEST(test_panel_alternate_mode_pairs);
+
+    // Key binding table: same behaviour for every key code of a function, one gate
+    RUN_TEST(test_long_press_popup_opens_while_key_held);
+    RUN_TEST(test_lock_key_toggles_while_held_and_unlocks_when_locked);
+    RUN_TEST(test_locked_panel_blocks_long_press_popup);
+    RUN_TEST(test_power_long_press_passes_interface_off_and_lock);
+    RUN_TEST(test_key_up_keys_act_once_on_key_up);
+    RUN_TEST(test_vox_long_press_sends_four_digit_delay);
     buttonHandlerTearDown();
 }
 
