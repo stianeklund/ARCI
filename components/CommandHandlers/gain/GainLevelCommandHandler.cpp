@@ -513,7 +513,10 @@ int GainLevelCommandHandler::parseAfGain(const RadioCommand& command) {
     if (params.size() != 4 || params.front() != '0') {
         return -1;
     }
-    return cat::ParserUtils::parseNumber<int>(params.substr(1)).value_or(-1);
+    // Unsigned parse: from_chars<int> would accept a sign ("AG0-00;"). Three digits
+    // cannot exceed int range.
+    const auto level = cat::ParserUtils::parseNumber<unsigned>(params.substr(1));
+    return level ? static_cast<int>(*level) : -1;
 }
 
 
