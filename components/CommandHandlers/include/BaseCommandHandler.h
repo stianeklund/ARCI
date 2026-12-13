@@ -3,6 +3,7 @@
 #include "ICommandHandler.h"
 #include "ISerialChannel.h"
 #include "ParserUtils.h"
+#include <algorithm>
 #include <string>
 #include <string_view>
 #include <initializer_list>
@@ -155,22 +156,36 @@ protected:
                                               const RadioManager& radioManager);
 
     /**
+     * @brief Append @p value as a zero-padded field of @p width digits
+     *
+     * Fixed-width CAT fields must never carry a sign or extra digits, so the value
+     * is clamped to [0, 10^width - 1] first (e.g. -1 -> "000", 1234 -> "999").
+     */
+    static void appendClampedDigits(std::string &out, const int value, const size_t width) {
+        int maxValue = 1;
+        for (size_t i = 0; i < width; ++i) {
+            maxValue *= 10;
+        }
+        int remaining = std::clamp(value, 0, maxValue - 1);
+        const size_t start = out.size();
+        out.append(width, '0');
+        for (size_t i = width; i > 0 && remaining > 0; --i) {
+            out[start + i - 1] = static_cast<char>('0' + remaining % 10);
+            remaining /= 10;
+        }
+    }
+
+    /**
      * @brief Format a CAT response with prefix and 2-digit zero-padded value
      * @param prefix Command prefix (e.g., "TN", "CN")
-     * @param value Integer value to format (0-99)
+     * @param value Integer value to format (clamped to 0-99)
      * @return Formatted response string with semicolon
      */
     static std::string formatResponse2D(std::string_view prefix, int value) {
         std::string result;
         result.reserve(prefix.size() + 3); // 2 digits + semicolon
         result.append(prefix);
-        if (value >= 0 && value <= 99) {
-            result.push_back('0' + (value / 10));
-            result.push_back('0' + (value % 10));
-        } else {
-            // Fallback for out-of-range
-            result.append(std::to_string(value));
-        }
+        appendClampedDigits(result, value, 2);
         result.push_back(';');
         return result;
     }
@@ -178,41 +193,14 @@ protected:
     /**
      * @brief Format a CAT response with prefix and 3-digit zero-padded value
      * @param prefix Command prefix (e.g., "AG", "RG")
-     * @param value Integer value to format (0-999)
+     * @param value Integer value to format (clamped to 0-999)
      * @return Formatted response string with semicolon
      */
     static std::string formatResponse3D(const std::string_view prefix, const int value) {
-        // Performance: Use constexpr lookup table for faster digit formatting
-        static constexpr char digits[] = "000001002003004005006007008009"
-                                        "010011012013014015016017018019"
-                                        "020021022023024025026027028029"
-                                        "030031032033034035036037038039"
-                                        "040041042043044045046047048049"
-                                        "050051052053054055056057058059"
-                                        "060061062063064065066067068069"
-                                        "070071072073074075076077078079"
-                                        "080081082083084085086087088089"
-                                        "090091092093094095096097098099";
-        
         std::string result;
         result.reserve(prefix.size() + 4); // 3 digits + semicolon
         result.append(prefix);
-        
-        if (value >= 0 && value <= 999) {
-            // Fast path: use lookup table for values 0-99, manual for 100-999
-            if (value < 100) {
-                result.append(&digits[value * 3], 3);
-            } else {
-                result.push_back('0' + (value / 100));
-                const int remainder = value % 100;
-                result.push_back('0' + (remainder / 10));
-                result.push_back('0' + (remainder % 10));
-            }
-        } else {
-            // Fallback for out-of-range values
-            result.append(std::to_string(value));
-        }
-        
+        appendClampedDigits(result, value, 3);
         result.push_back(';');
         return result;
     }
@@ -220,38 +208,16 @@ protected:
     /**
      * @brief Format a CAT response with prefix, subcode, and 3-digit value (e.g., AG0255;)
      * @param prefix Command prefix
-     * @param subcode Single character/digit subcode (0-9)
-     * @param value Integer value to format (0-999)
+     * @param subcode Single digit subcode (clamped to 0-9)
+     * @param value Integer value to format (clamped to 0-999)
      * @return Formatted response string with semicolon
      */
     static std::string formatResponseSub3D(const std::string_view prefix, const int subcode, const int value) {
         std::string result;
         result.reserve(prefix.size() + 5); // 1 subcode + 3 digits + semicolon
         result.append(prefix);
-        result.push_back('0' + subcode); // Faster than std::to_string for single digits
-        
-        // Reuse the optimized 3-digit formatting from formatResponse3D
-        if (value >= 0 && value <= 999) {
-            if (value < 100) {
-                result.push_back('0');
-                if (value < 10) {
-                    result.push_back('0');
-                    result.push_back('0' + value);
-                } else {
-                    result.push_back('0' + (value / 10));
-                    result.push_back('0' + (value % 10));
-                }
-            } else {
-                result.push_back('0' + (value / 100));
-                const int remainder = value % 100;
-                result.push_back('0' + (remainder / 10));
-                result.push_back('0' + (remainder % 10));
-            }
-        } else {
-            // Fallback for out-of-range values
-            result.append(std::to_string(value));
-        }
-        
+        appendClampedDigits(result, subcode, 1);
+        appendClampedDigits(result, value, 3);
         result.push_back(';');
         return result;
     }
@@ -259,7 +225,7 @@ protected:
     /**
      * @brief Format a CAT response with prefix and signed 4-digit zero-padded value
      * @param prefix Command prefix
-     * @param value Signed integer value
+     * @param value Signed integer value (magnitude clamped to 9999)
      * @return Formatted response string with sign and semicolon
      */
     static std::string formatResponseSigned4D(const std::string_view prefix, const int value) {
@@ -267,12 +233,7 @@ protected:
         result.reserve(prefix.size() + 6); // sign + 4 digits + semicolon
         result.append(prefix);
         result.push_back(value >= 0 ? '+' : '-');
-        const int abs_value = std::abs(value);
-        // Fast digit extraction without std::to_string
-        result.push_back('0' + (abs_value / 1000) % 10);
-        result.push_back('0' + (abs_value / 100) % 10);
-        result.push_back('0' + (abs_value / 10) % 10);
-        result.push_back('0' + abs_value % 10);
+        appendClampedDigits(result, value >= 0 ? value : -std::max(value, -9999), 4);
         result.push_back(';');
         return result;
     }
@@ -280,21 +241,16 @@ protected:
     /**
      * @brief Format a CAT response with prefix and two 3-digit zero-padded values
      * @param prefix Command prefix
-     * @param value1 First integer value
-     * @param value2 Second integer value
+     * @param value1 First integer value (clamped to 0-999)
+     * @param value2 Second integer value (clamped to 0-999)
      * @return Formatted response string with semicolon
      */
     static std::string formatResponseDual3D(const std::string_view prefix, const int value1, const int value2) {
         std::string result;
         result.reserve(prefix.size() + 7); // 3 + 3 digits + semicolon
         result.append(prefix);
-        // Fast 3-digit formatting without std::to_string
-        result.push_back('0' + (value1 / 100) % 10);
-        result.push_back('0' + (value1 / 10) % 10);
-        result.push_back('0' + value1 % 10);
-        result.push_back('0' + (value2 / 100) % 10);
-        result.push_back('0' + (value2 / 10) % 10);
-        result.push_back('0' + value2 % 10);
+        appendClampedDigits(result, value1, 3);
+        appendClampedDigits(result, value2, 3);
         result.push_back(';');
         return result;
     }
@@ -302,18 +258,14 @@ protected:
     /**
      * @brief Format a CAT response with prefix and 4-digit zero-padded value
      * @param prefix Command prefix
-     * @param value Integer value to format
+     * @param value Integer value to format (clamped to 0-9999)
      * @return Formatted response string with semicolon
      */
     static std::string formatResponse4D(const std::string_view prefix, const int value) {
         std::string result;
         result.reserve(prefix.size() + 5); // 4 digits + semicolon
         result.append(prefix);
-        // Fast 4-digit formatting without std::to_string
-        result.push_back('0' + (value / 1000) % 10);
-        result.push_back('0' + (value / 100) % 10);
-        result.push_back('0' + (value / 10) % 10);
-        result.push_back('0' + value % 10);
+        appendClampedDigits(result, value, 4);
         result.push_back(';');
         return result;
     }

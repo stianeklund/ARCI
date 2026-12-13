@@ -4,10 +4,9 @@
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "esp_err.h"
+#include <algorithm>
 #include <array>
 #include <charconv>
-#include <iomanip>
-#include <sstream>
 #include <string>
 #include <string_view>
 #include "sdkconfig.h"
@@ -37,14 +36,9 @@ void appendZeroPadded(std::string &out, uint64_t value, size_t width) {
     out.append(buffer.data(), width);
 }
 
-void appendNumber(std::string &out, int value) {
-    std::array<char, 16> buffer{};
-    auto [ptr, ec] = std::to_chars(buffer.data(), buffer.data() + buffer.size(), value);
-    if (ec == std::errc()) {
-        out.append(buffer.data(), ptr);
-    } else {
-        out.push_back('0');
-    }
+// One-digit IF/XI field: the value when it is in [0, maxValue], else '0'.
+char singleDigitField(const int value, const int maxValue) {
+    return (value >= 0 && value <= maxValue) ? static_cast<char>('0' + value) : '0';
 }
 
 } // namespace
@@ -102,7 +96,7 @@ bool StatusInfoCommandHandler::handleCommand(const RadioCommand& command,
         // XI: Transmit frequency/mode read
         if (isQuery(command)) {
             if (command.isCatClient()) {
-                const auto& state = radioManager.getState();
+                auto& state = radioManager.getState();
 
                 const auto selectVfoFrequency = [&state](const int vfo) -> uint64_t {
                     switch (vfo) {
@@ -129,6 +123,17 @@ bool StatusInfoCommandHandler::handleCommand(const RadioCommand& command,
                     }
                 }
 
+                const int8_t mode = state.mode.load();
+                if (txFrequency == 0 || !RadioState::isValidMode(mode)) {
+                    // Frequency or mode not known yet: a local XI would carry made-up
+                    // fields, so ask the radio and route its answer back to this client.
+                    const uint64_t nowUs = esp_timer_get_time();
+                    state.queryTracker.recordQuery("XI", nowUs);
+                    radioManager.noteQueryOrigin("XI", command.source, nowUs);
+                    sendToRadio(radioSerial, buildCommand("XI"));
+                    return true;
+                }
+
                 // Apply transverter offset for display if enabled (controlled by UIXD1/UIXD0)
                 const bool offsetEnabled = state.transverterOffsetEnabled.load(std::memory_order_relaxed);
                 const bool transverterOn = state.transverter.load(std::memory_order_relaxed);
@@ -150,8 +155,8 @@ bool StatusInfoCommandHandler::handleCommand(const RadioCommand& command,
                 response.append("XI");
                 // P1: 11-digit TX frequency derived from current TX VFO
                 appendZeroPadded(response, txFrequency, 11);
-                // P2: mode (1 digit)
-                response += static_cast<char>('0' + static_cast<int>(state.mode.load()));
+                // P2: mode (1 digit, validated above)
+                response += static_cast<char>('0' + mode);
                 // P3: data mode (0/1)
                 response += static_cast<char>('0' + (state.dataMode.load() ? 1 : 0));
                 // P4P4: always 00
@@ -905,29 +910,15 @@ std::string StatusInfoCommandHandler::formatIFResponse(const RadioState& state) 
     response.push_back(state.ritOn.load() ? '1' : '0');
     response.push_back(state.xitOn.load() ? '1' : '0');
 
-    int memChannel = state.memoryChannel.load();
-    if (memChannel == 0) {
-        memChannel = 22;
-    }
-    int memHundreds = memChannel / 100;
-    if (memHundreds < 0) {
-        memHundreds = 0;
-    } else if (memHundreds > 9) {
-        memHundreds = 9;
-    }
-    response.push_back(static_cast<char>('0' + memHundreds));
-
-    int memTensOnes = memChannel % 100;
-    if (memTensOnes < 0) {
-        memTensOnes = 0;
-    } else if (memTensOnes > 99) {
-        memTensOnes = 99;
-    }
-    appendZeroPadded(response, static_cast<uint64_t>(memTensOnes), 2);
+    // P6+P7: memory channel as 3 digits (P6 hundreds 0-9, P7 tens+ones)
+    constexpr uint16_t MAX_IF_MEMORY_CHANNEL = 999;
+    const uint16_t memChannel = std::min(state.memoryChannel.load(), MAX_IF_MEMORY_CHANNEL);
+    appendZeroPadded(response, memChannel, 3);
 
     response.push_back(isTx ? '1' : '0');
 
-    appendNumber(response, static_cast<int>(state.mode.load()));
+    // P9: mode (MD table 0-9)
+    response.push_back(singleDigitField(state.mode.load(), 9));
 
     if (activeVfo < 0 || activeVfo > 2) {
         activeVfo = 0;
@@ -938,7 +929,8 @@ std::string StatusInfoCommandHandler::formatIFResponse(const RadioState& state) 
 
     response.push_back(state.split.load() ? '1' : '0');
 
-    appendNumber(response, state.toneState);
+    // P13: tone state 0-3
+    response.push_back(singleDigitField(state.toneState.load(), 3));
 
     int toneIdx = state.toneFrequency;
     if (toneIdx < 0) {

@@ -85,11 +85,14 @@ private:
     bool isValidIFShift(int shift) const;
     bool isValidFilterBandwidth(int bandwidth) const;
     bool isValidNotchFrequency(int frequency) const;
+    static std::string formatNotchFrame(int mode, int bandwidth);
 
     // Constants
     static constexpr int MIN_IF_SHIFT = 0;      // Hz (per TS-590SG spec: 0-9999)
     static constexpr int MAX_IF_SHIFT = 9999;   // Hz (per TS-590SG spec)
 
+    static constexpr int FW_FM_NORMAL = 0;
+    static constexpr int FW_FM_NARROW = 1;
     static constexpr int MIN_FILTER_BANDWIDTH = 50;   // Hz
     static constexpr int MAX_FILTER_BANDWIDTH = 5000; // Hz
     
@@ -104,6 +107,10 @@ private:
     static constexpr int AGC_SLOW = 1;
     static constexpr int AGC_FAST = 2;
     static constexpr int AGC_RESTORE = 3;  // Restore to previous Slow/Fast state
+
+    // GT: AGC time constant, spec P1 01-20
+    static constexpr int MIN_AGC_TIME_CONSTANT = 1;
+    static constexpr int MAX_AGC_TIME_CONSTANT = 20;
 
     // Noise blanker types
     static constexpr int NB_OFF = 0;
