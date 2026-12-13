@@ -91,7 +91,7 @@ void test_cache_hit_returns_cached_value_without_radio_traffic()
     mockUsbSerial->sentMessages.clear();
 
     // 3. Immediately query the same command.
-    testRadioManager->getLocalCATHandler().parseMessage("AG;");
+    testRadioManager->getLocalCATHandler().parseMessage("AG0;");
 
     // 4. Assert that the response came from the cache (sent to USB)
     TEST_ASSERT_FALSE(mockUsbSerial->sentMessages.empty());
@@ -320,7 +320,7 @@ void test_command_cache_clear_forces_radio_query()
     mockUsbSerial->sentMessages.clear();
 
     // 3. Query should use cache (no radio traffic, response to USB)
-    testRadioManager->getLocalCATHandler().parseMessage("AG;");
+    testRadioManager->getLocalCATHandler().parseMessage("AG0;");
     TEST_ASSERT_TRUE(mockRadioSerial->sentMessages.empty()); // No radio traffic
     TEST_ASSERT_FALSE(mockUsbSerial->sentMessages.empty());  // Response sent to USB
     TEST_ASSERT_EQUAL_STRING("AG0050;", mockUsbSerial->sentMessages.back().c_str());
@@ -333,7 +333,7 @@ void test_command_cache_clear_forces_radio_query()
     mockUsbSerial->sentMessages.clear();
 
     // 6. Query should now forward to radio (cache is cleared)
-    testRadioManager->getLocalCATHandler().parseMessage("AG;");
+    testRadioManager->getLocalCATHandler().parseMessage("AG0;");
     // Note: With cache cleared, the behavior depends on the handler
     // For AG command with cleared cache, it should still return the stored value
     // but the timestamp is cleared, so it may trigger a background refresh

@@ -487,17 +487,14 @@ bool InterfaceSystemCommandHandler::handleSR(const RadioCommand &cmd, ISerialCha
 bool InterfaceSystemCommandHandler::handleLK(const RadioCommand &cmd, ISerialChannel &radioSerial,
                                              ISerialChannel &usbSerial, RadioManager &rm) const
 {
-    // LK: Panel lock
+    // LK: the radio's lock (LKP1P2;, P2 always 0). ARCI's own ENT-long-press panel lock is
+    // separate, so reads are answered by the radio, never from local state.
     auto &state = rm.getState();
 
     if (isQuery(cmd)) {
-        if (cmd.isCatClient()) {
-            // Return current panel lock state (default to unlocked)
-            const std::string response = formatLKResponse(LK_OFF);
-            respondToSource(cmd, response, usbSerial, rm);
-        } else if (shouldSendToRadio(cmd)) {
+        if (shouldSendToRadio(cmd)) {
             const uint64_t timestamp = esp_timer_get_time();
-            rm.getState().queryTracker.recordQuery("LK", timestamp);
+            state.queryTracker.recordQuery("LK", timestamp);
             rm.noteQueryOrigin("LK", cmd.source, timestamp);
             sendToRadio(radioSerial, cmd.originalMessage);
         }
@@ -505,39 +502,28 @@ bool InterfaceSystemCommandHandler::handleLK(const RadioCommand &cmd, ISerialCha
     }
 
     if (isSet(cmd)) {
-        // Parse LKP1P2; format where P1=lock state (0/1), P2=reserved (always 0)
-        std::string param = getStringParam(cmd, 0, "");
-        int lockState = -1;
-
-        if (param.length() >= 1 && std::isdigit(param[0])) {
-            lockState = param[0] - '0'; // Extract P1 (lock state)
-            // P2 is ignored as per spec (always 0)
-        } else {
-            // Fallback to single parameter format for backward compatibility
-            lockState = getIntParam(cmd, 0, -1);
-        }
-
-        if (!isValidLockState(lockState)) {
-            ESP_LOGW(TAG, "Invalid lock state: %d", lockState);
+        // Exactly LKP1P2;: the one-digit LK1; is rejected like the radio does
+        if (!cat::spec::validate(cmd.originalMessage, cat::spec::FrameKind::Set)) {
+            ESP_LOGW(TAG, "LK set rejected by spec: %s", cmd.originalMessage.c_str());
             return false;
         }
+        const int lockState = cmd.originalMessage[2] - '0';
 
         ESP_LOGD(TAG, "Panel lock: %s", lockState == LK_ON ? "LOCKED" : "UNLOCKED");
-        // Update state
         state.panelLock.store(lockState == LK_ON, std::memory_order_relaxed);
 
         if (shouldSendToRadio(cmd)) {
-            const std::string cmdStr = formatLKResponse(lockState);
-            sendToRadio(radioSerial, cmdStr);
+            sendToRadio(radioSerial, formatLKResponse(lockState));
         }
         return true;
     }
 
     if (cmd.type == CommandType::Answer) {
-        // Use unified routing for LK answers
-        const int lockState = getIntParam(cmd, 0, LK_OFF);
-        const std::string response = formatLKResponse(lockState);
-        routeAnswerResponse(cmd, response, usbSerial, rm);
+        if (!cat::spec::validate(cmd.originalMessage, cat::spec::FrameKind::Answer)) {
+            ESP_LOGW(TAG, "LK answer rejected by spec: %s", cmd.originalMessage.c_str());
+            return true;
+        }
+        routeAnswerResponse(cmd, cmd.originalMessage, usbSerial, rm);
         return true;
     }
 
@@ -598,11 +584,6 @@ bool InterfaceSystemCommandHandler::isValidAIMode(const int mode)
 bool InterfaceSystemCommandHandler::isValidPowerState(const int state)
 {
     return state == PS_OFF || state == PS_ON;
-}
-
-bool InterfaceSystemCommandHandler::isValidLockState(const int state)
-{
-    return state == LK_OFF || state == LK_ON;
 }
 
 bool InterfaceSystemCommandHandler::isValidTerminalControlState(const int state)

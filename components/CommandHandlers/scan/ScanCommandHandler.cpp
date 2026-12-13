@@ -25,17 +25,14 @@ bool ScanCommandHandler::handleCommand(const RadioCommand &command, ISerialChann
 bool ScanCommandHandler::handleSC(const RadioCommand &command, ISerialChannel &radioSerial, ISerialChannel &usbSerial,
                                   RadioManager &radioManager)
 {
-    // SC - Scan start/stop
+    // SC - Scan start/stop. ARCI holds no SC state: reads always go to the radio,
+    // whose SCP2P3; answer is routed back below.
     if (isQuery(command)) {
         if (shouldSendToRadio(command)) {
             if (command.isCatClient()) {
                 radioManager.getState().queryTracker.recordQuery("SC", esp_timer_get_time());
             }
             sendToRadio(radioSerial, buildCommand("SC"));
-        } else {
-            // Return current scan state (0 = off, 1 = on)
-            std::string response = "SC0;"; // Default to off
-            respondToSource(command, response, usbSerial, radioManager);
         }
         return true;
     }
