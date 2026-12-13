@@ -5,7 +5,6 @@
 #include "driver/gpio.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
-#include <atomic>
 #include <cstdint>
 
 /**
@@ -40,11 +39,16 @@ public:
     
     /**
      * @brief Write data to USB CDC interface
-     * 
+     *
+     * All or nothing: the bytes are queued whole (TinyUSB FIFO plus the TX
+     * ring) or not at all, so a CAT frame is never truncated. Non-blocking.
+     *
      * @param data Data to write
      * @param length Length of data to write
      * @param instance CDC instance (0 or 1, default 0)
-     * @return ESP_OK on success, otherwise an error code
+     * @return ESP_OK when queued, or dropped because USB is not mounted / DTR is
+     *         required but not asserted; ESP_ERR_NO_MEM when there is no room
+     *         for all of it (nothing queued); otherwise an error code
      */
     static esp_err_t writeData(const uint8_t* data, size_t length, uint8_t instance = 0);
     
@@ -57,13 +61,6 @@ public:
      */
     static esp_err_t writeString(const char* str, uint8_t instance = 0);
 
-    /**
-     * @brief Explicitly flush pending TX data for a CDC instance
-     *
-     * Non-blocking (timeout 0). Safe to call frequently.
-     */
-    static void flush(uint8_t instance = 0);
-    
     /**
      * @brief Initialize DTR, RTS, CTS GPIO pins
      * 
@@ -112,8 +109,9 @@ public:
      * @brief Control whether CDC writes require DTR (host-open) state
      *
      * Many CAT apps for TS-590SG do not assert DTR. When disabled, data will be
-     * accepted and buffered even if DTR is not asserted; it will be flushed when
-     * the host opens the port or as the USB stack allows.
+     * accepted and buffered even if DTR is not asserted, and sent as the USB
+     * stack allows. When a host app opens or closes the port (DTR edge),
+     * anything still buffered is discarded so no app receives stale frames.
      */
     static void setRequireDtr(bool require) { m_require_dtr = require; }
     static bool getRequireDtr() { return m_require_dtr; }
@@ -125,21 +123,6 @@ public:
      */
     static bool isConnected();
     static bool isConnected(uint8_t instance);
-
-    /**
-     * @brief Attempt to wake up or reconnect to the host
-     * 
-     * @return ESP_OK if wakeup was attempted or not needed
-     */
-    static esp_err_t attemptReconnect();
-
-    /**
-     * @brief Get total immediate write headroom for a CDC endpoint.
-     *
-     * Adds the TinyUSB device FIFO space and our pending ring-buffer space so
-     * callers can decide whether to enqueue without risking a drop.
-     */
-    static size_t availableForWrite(uint8_t instance = 0);
 
     // Register a callback invoked when TinyUSB signals RX data is available.
     // The callback should be lightweight and typically signal a semaphore/queue.
@@ -154,21 +137,20 @@ public:
     static TxCallback setTxCallback(TxCallback cb);
     static void notifyTxMirrored(uint8_t instance, const uint8_t* data, size_t length);
 
-    // Backpressure helpers
-    static bool shouldThrottleWrite(uint8_t instance);
-    static void notifyWriteSuccess(uint8_t instance);
-    static void notifyWriteBackpressure(uint8_t instance);
-    static void resetBackpressure(uint8_t instance);
-    
+    // TinyUSB-task hooks. A DTR edge (host app opened or closed the port)
+    // discards buffered TX; a mount/unmount forgets the host's DTR state.
+    static void onLineStateChanged(uint8_t instance, bool dtr);
+    static void onBusStateChanged();
+
 private:
     // Lightweight TX ring buffer per CDC instance to absorb short writes.
-    // Residue left in the ring is drained by three independent triggers so it
+    // Residue left in the ring is drained by two independent triggers so it
     // never sits queued indefinitely:
     //   1. The next writeData() call (drains before writing new data).
-    //   2. A DTR line-state assert (cdc_line_state_callback -> flush()).
-    //   3. A per-instance one-shot esp_timer (m_tx_drain_timer) that re-arms
+    //   2. A per-instance one-shot esp_timer (m_tx_drain_timer) that re-arms
     //      itself while the ring is non-empty, so the tail of a burst gets
-    //      pushed out even with no further writes or DTR changes.
+    //      pushed out even with no further writes.
+    //   A DTR edge (port open/close) discards the ring instead (onLineStateChanged).
     //   The re-arm interval backs off exponentially (2 ms, 4 ms, ... capped at
     //   64 ms) each time a drain attempt moves zero bytes, e.g. a lenient-mode
     //   connection left open with the host not reading: without backoff that
@@ -185,19 +167,18 @@ private:
     // Created once in init() and lives for the process lifetime (there is no
     // USB CDC deinit path today).
     static esp_timer_handle_t m_tx_drain_timer[2];
-    // Current re-arm interval for m_tx_drain_timer[instance] (microseconds).
-    // uint32_t (not uint64_t): values stay within [kTxDrainRetryUs,
-    // kTxDrainRetryMaxUs] (2000..64000), and a single word is read/written
-    // atomically on 32-bit Xtensa, so flush()'s reset outside m_tx_mutex can't
-    // tear the way a 64-bit field could (see m_writeBlockUntilUs above).
+    // Current re-arm interval for m_tx_drain_timer[instance] (microseconds),
+    // within [kTxDrainRetryUs, kTxDrainRetryMaxUs]. Written only under
+    // m_tx_mutex[instance] after init().
     static uint32_t m_tx_drain_interval_us[2];
 
     static size_t txFreeSpace(uint8_t instance);
     static size_t txBuffered(uint8_t instance);
     static size_t txContigAvailable(uint8_t instance);
-    static void   txEnqueue(uint8_t instance, const uint8_t* data, size_t len);
-    // Public wrapper: acquires m_tx_mutex, drains, releases.
-    static size_t txDequeueToUsb(uint8_t instance);
+    // Ring space a write may use: all of it with DTR, 3/4 of the ring without.
+    static size_t txRingRoom(uint8_t instance, bool connected);
+    // Copies all len bytes into the ring, or nothing (returns false).
+    static bool   txEnqueue(uint8_t instance, const uint8_t* data, size_t len);
     // Core drain; caller MUST already hold m_tx_mutex[instance]. Non-blocking.
     // Returns the number of bytes moved into the TinyUSB FIFO.
     static size_t txDequeueToUsbLocked(uint8_t instance);
@@ -213,15 +194,9 @@ private:
     static bool m_control_pins_initialized;
     static bool m_dtr_state;
     static bool m_rts_state;
-    // Backpressure gates shared across radio_task, dispatch contexts and the TX
-    // timeout task. Atomic to avoid torn 64-bit reads/writes on the 32-bit Xtensa
-    // core; relaxed ordering suffices as each is an independent scalar gate (a
-    // cooldown deadline and a level counter) that establishes no happens-before
-    // relationship with other memory.
-    static std::atomic<uint64_t> m_writeBlockUntilUs[2];
-    static std::atomic<uint8_t> m_backpressureLevel[2];
-    static bool m_last_cdc_connected[2];
-    static bool m_last_usb_mounted[2];
+    // Host DTR as last reported per instance, for edge detection. Read and
+    // written only on the TinyUSB task.
+    static bool m_host_dtr[2];
     static RxCallback m_rx_callback;
     static TxCallback m_tx_callback;
     static bool m_require_dtr;  // if false, don't drop writes when DTR is not asserted

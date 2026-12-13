@@ -5,12 +5,29 @@
 #include <cstring>
 #include <string_view>
 #include "esp_heap_caps.h"
+#include "esp_intr_alloc.h"
 #include "esp_log.h"
+#include "sdkconfig.h"
 #include "esp_timer.h"
 #include "../../include/pin_definitions.h"
 #include "driver/gpio.h"
 
 static const char *TAG = "SerialHandler";
+
+namespace {
+// The UART driver requires ESP_INTR_FLAG_IRAM exactly when its ISR is linked
+// into IRAM (CONFIG_UART_ISR_IN_IRAM); otherwise it patches the flag and logs.
+#if CONFIG_UART_ISR_IN_IRAM
+constexpr int kUartIntrAllocFlags = ESP_INTR_FLAG_IRAM;
+#else
+constexpr int kUartIntrAllocFlags = 0;
+#endif
+
+// Stands in for the last RX byte after the driver dropped input. It is not a
+// CAT frame boundary, so the error scan never treats the first bytes after the
+// gap (the tail of an unknown frame) as the start of a bare "E;"/"O;"/"?;".
+constexpr uint8_t kRxGapByte = 0;
+} // namespace
 
 SerialHandler::SerialHandler(const uart_port_t uart_num)
     : m_uart_num(uart_num), m_uartTaskHandle(nullptr), m_uartQueue(nullptr) {
@@ -27,43 +44,6 @@ SerialHandler::~SerialHandler() {
     uart_driver_delete(m_uart_num);
 }
 
-esp_err_t SerialHandler::setupUart(const int baud_rate) {
-    uart_config_t uart_config = {};
-    uart_config.baud_rate = baud_rate;
-    uart_config.data_bits = UART_DATA_8_BITS;
-    uart_config.parity = UART_PARITY_DISABLE;
-    uart_config.stop_bits = UART_STOP_BITS_1;
-    uart_config.flow_ctrl = UART_HW_FLOWCTRL_DISABLE;
-    uart_config.source_clk = UART_SCLK_DEFAULT;
-
-
-    esp_err_t ret = uart_driver_install(m_uart_num, RX_BUF_SIZE, TX_BUF_SIZE, 20, &m_uartQueue, 0);
-    if (ret != ESP_OK) {
-        ESP_LOGE(TAG, "uart_driver_install failed");
-        return ret;
-    }
-
-    ret = uart_param_config(m_uart_num, &uart_config);
-    if (ret != ESP_OK) {
-        ESP_LOGE(TAG, "uart_param_config failed");
-        return ret;
-    }
-
-    ret = uart_set_pin(m_uart_num, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE);
-    if (ret != ESP_OK) {
-        ESP_LOGE(TAG, "uart_set_pin failed");
-        return ret;
-    }
-
-    xTaskCreate(uartEventTask, "uart_event_task", 4096, this, 12, &m_uartTaskHandle);
-    if (m_uartTaskHandle == nullptr) {
-        ESP_LOGE(TAG, "Failed to create UART event task");
-        return ESP_FAIL;
-    }
-
-    return ESP_OK;
-}
-
 esp_err_t SerialHandler::setupUart(const int baud_rate, const int tx_pin, const int rx_pin) {
     uart_config_t uart_config = {};
     uart_config.baud_rate = baud_rate;
@@ -73,8 +53,7 @@ esp_err_t SerialHandler::setupUart(const int baud_rate, const int tx_pin, const 
     uart_config.flow_ctrl = UART_HW_FLOWCTRL_DISABLE;
     uart_config.source_clk = UART_SCLK_DEFAULT;
 
-
-    esp_err_t ret = uart_driver_install(m_uart_num, RX_BUF_SIZE, TX_BUF_SIZE, 20, &m_uartQueue, 0);
+    esp_err_t ret = uart_driver_install(m_uart_num, RX_BUF_SIZE, TX_BUF_SIZE, 20, &m_uartQueue, kUartIntrAllocFlags);
     if (ret != ESP_OK) {
         ESP_LOGE(TAG, "uart_driver_install failed");
         return ret;
@@ -87,44 +66,6 @@ esp_err_t SerialHandler::setupUart(const int baud_rate, const int tx_pin, const 
     }
 
     ESP_LOGI(TAG, "Setting UART %d pins: TX=%d, RX=%d", m_uart_num, tx_pin, rx_pin);
-    ret = uart_set_pin(m_uart_num, tx_pin, rx_pin, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE);
-    if (ret != ESP_OK) {
-        ESP_LOGE(TAG, "uart_set_pin failed");
-        return ret;
-    }
-
-    xTaskCreate(uartEventTask, "uart_event_task", 4096, this, 12, &m_uartTaskHandle);
-    if (m_uartTaskHandle == nullptr) {
-        ESP_LOGE(TAG, "Failed to create UART event task");
-        return ESP_FAIL;
-    }
-
-    return ESP_OK;
-}
-
-esp_err_t SerialHandler::setupUart(const int baud_rate, const int tx_pin, const int rx_pin, int rts_pin, int cts_pin) {
-    uart_config_t uart_config = {};
-    uart_config.baud_rate = baud_rate;
-    uart_config.data_bits = UART_DATA_8_BITS;
-    uart_config.parity = UART_PARITY_DISABLE;
-    uart_config.stop_bits = UART_STOP_BITS_1;
-    uart_config.flow_ctrl = UART_HW_FLOWCTRL_DISABLE;
-    uart_config.source_clk = UART_SCLK_DEFAULT;
-
-
-    esp_err_t ret = uart_driver_install(m_uart_num, RX_BUF_SIZE, TX_BUF_SIZE, 20, &m_uartQueue, 0);
-    if (ret != ESP_OK) {
-        ESP_LOGE(TAG, "uart_driver_install failed");
-        return ret;
-    }
-
-    ret = uart_param_config(m_uart_num, &uart_config);
-    if (ret != ESP_OK) {
-        ESP_LOGE(TAG, "uart_param_config failed");
-        return ret;
-    }
-
-    ESP_LOGI(TAG, "Setting UART %d pins: TX=%d, RX=%d (flow control disabled)", m_uart_num, tx_pin, rx_pin);
     ret = uart_set_pin(m_uart_num, tx_pin, rx_pin, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE);
     if (ret != ESP_OK) {
         ESP_LOGE(TAG, "uart_set_pin failed");
@@ -652,6 +593,16 @@ void SerialHandler::processReceivedData(const uint8_t *data, const size_t len) {
     }
 }
 
+void SerialHandler::resyncAfterRxLoss() {
+    // Bytes before the gap must never splice onto bytes after it ("FA000140" +
+    // "71000;" would read as a frequency the radio never sent). The next byte
+    // is mid-frame as far as we know, even if the gap fell on a boundary, so
+    // drop everything through the next ';'.
+    m_accum_len = 0;
+    m_discardUntilTerminator = true;
+    m_lastRxByte = kRxGapByte;
+}
+
 void SerialHandler::clearExpiredMessages() {
     portENTER_CRITICAL(&m_queueSpinlock);
     if (m_count == 0) {
@@ -705,7 +656,16 @@ void SerialHandler::uartEventTask(void *pvParameters) {
             ESP_LOGV(TAG, "UART %d event received: type=%d, size=%d", handler->m_uart_num, event.type, event.size);
             switch (event.type) {
                 case UART_DATA: {
-                    const int bytesRead = uart_read_bytes(handler->m_uart_num, dtmp, event.size, portMAX_DELAY);
+                    // Drain what is buffered now instead of event.size bytes: after an
+                    // overflow flush/queue reset the ring buffer and the event sizes no
+                    // longer match, and a blocking read of event.size would lag behind
+                    // or stall. Later events find the buffer empty and read nothing.
+                    size_t buffered = 0;
+                    if (uart_get_buffered_data_len(handler->m_uart_num, &buffered) != ESP_OK || buffered == 0) {
+                        break;
+                    }
+                    const size_t toRead = std::min(buffered, RX_BUF_SIZE);
+                    const int bytesRead = uart_read_bytes(handler->m_uart_num, dtmp, toRead, 0);
                     if (bytesRead > 0) {
 #ifdef SERIAL_HANDLER_HEXDUMP_DEBUG
                         ESP_LOG_BUFFER_HEXDUMP(TAG, dtmp, bytesRead, ESP_LOG_VERBOSE);
@@ -720,11 +680,13 @@ void SerialHandler::uartEventTask(void *pvParameters) {
                     ESP_LOGW(TAG, "UART %d hw fifo overflow", handler->m_uart_num);
                     uart_flush_input(handler->m_uart_num);
                     xQueueReset(handler->m_uartQueue);
+                    handler->resyncAfterRxLoss();
                     break;
                 case UART_BUFFER_FULL:
                     ESP_LOGW(TAG, "UART %d ring buffer full", handler->m_uart_num);
                     uart_flush_input(handler->m_uart_num);
                     xQueueReset(handler->m_uartQueue);
+                    handler->resyncAfterRxLoss();
                     break;
                 case UART_BREAK: {
                     const char* device_name = (handler->m_uart_num == UART_NUM_1) ? "Radio" : "Display";

@@ -66,41 +66,32 @@ esp_err_t CdcSerialHandler::sendMessage(const std::string_view message) {
 
     ESP_LOGV(TAG, "%s send: %.*s", instanceTag(m_instance), static_cast<int>(message.length()), message.data());
 
-    const size_t required = message.length();
-    if (UsbCdc::shouldThrottleWrite(m_instance)) {
-        ESP_LOGV(TAG, "%s write throttled due to prior backpressure", instanceTag(m_instance));
-        sendFailures_.fetch_add(1, std::memory_order_relaxed);
-        return ESP_ERR_NO_MEM;
-    }
-    size_t available = UsbCdc::availableForWrite(m_instance);
-    if (available < required) {
-        UsbCdc::flush(m_instance);
-        available = UsbCdc::availableForWrite(m_instance);
-    }
-    if (available < required) {
-        ESP_LOGW(TAG, "%s backpressure: dropping %zu-byte frame (avail=%zu)",
-                 instanceTag(m_instance), required, available);
-        UsbCdc::notifyWriteBackpressure(m_instance);
-        sendFailures_.fetch_add(1, std::memory_order_relaxed);
-        return ESP_ERR_NO_MEM;
+    // Every frame gets its own attempt. writeData queues it whole (and flushes)
+    // or not at all, so a failure drops exactly this frame.
+    const auto* const bytes = reinterpret_cast<const uint8_t*>(message.data());
+    const esp_err_t result = UsbCdc::writeData(bytes, message.length(), m_instance);
+    if (result != ESP_OK) {
+        recordDrop(result, message.length());
+        return result;
     }
 
-    const esp_err_t result = UsbCdc::writeData(reinterpret_cast<const uint8_t*>(message.data()), message.length(), m_instance);
-    // Flush on CAT frame boundary or non-CAT payloads to minimize latency
-    if (!message.empty() && (message.back() == ';' || message.back() == '\n' || message.back() == '\r')) {
-        UsbCdc::flush(m_instance);
+    if (const uint32_t dropped = m_dropStreak.exchange(0, std::memory_order_relaxed); dropped > 0) {
+        ESP_LOGI(TAG, "%s TX resumed after %lu dropped frame(s)", instanceTag(m_instance),
+                 static_cast<unsigned long>(dropped));
     }
-    ESP_LOGV(TAG, "%s write result: %s", instanceTag(m_instance), esp_err_to_name(result));
-    if (result == ESP_OK) {
-        UsbCdc::notifyWriteSuccess(m_instance);
-        if (!message.empty()) {
-            UsbCdc::notifyTxMirrored(m_instance, reinterpret_cast<const uint8_t*>(message.data()), message.length());
-        }
-    } else {
-        UsbCdc::notifyWriteBackpressure(m_instance);
-        sendFailures_.fetch_add(1, std::memory_order_relaxed);
+    UsbCdc::notifyTxMirrored(m_instance, bytes, message.length());
+    return ESP_OK;
+}
+
+void CdcSerialHandler::recordDrop(const esp_err_t error, const size_t length) {
+    sendFailures_.fetch_add(1, std::memory_order_relaxed);
+    // Log only the first drop of a run: a host that stopped reading (or a
+    // port nobody opened, in lenient no-DTR mode) would otherwise log every
+    // AI frame. The run's length is logged when a send succeeds again.
+    if (m_dropStreak.fetch_add(1, std::memory_order_relaxed) == 0) {
+        ESP_LOGW(TAG, "%s TX dropping frames (first: %zu bytes, %s)", instanceTag(m_instance), length,
+                 esp_err_to_name(error));
     }
-    return result;
 }
 
 std::pair<esp_err_t, std::string> CdcSerialHandler::getMessage() {
