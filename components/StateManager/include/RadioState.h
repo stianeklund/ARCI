@@ -452,7 +452,7 @@ struct alignas(64) RadioState // Align to cache line boundary (64 bytes on ESP32
     std::atomic<int> transmitPower{5};        // Transmit power (default 5W, minimum legal value)
     uint64_t autoModeFrequency{0};            // Auto mode frequency (dispatch-only scratch, not shared)
     std::atomic<int> meterFunction{1};        // Meter function (1=SWR, 2=COMP, 3=ALC)
-    std::atomic<int> meterSmRaw{0};           // S-meter reading from SM command (0-30, or 0000-9999 raw format)
+    std::atomic<int> meterSmRaw{0};           // S-meter dots from the SM answer, 0-30
     std::atomic<int> meterSwr{0};             // SWR meter value
     std::atomic<int> meterComp{0};            // COMP meter value
     std::atomic<int> meterAlc{0};             // ALC meter value

@@ -655,6 +655,28 @@ void test_status_info_xi_answer_updates_tx_vfo_a_frequency()
     TEST_ASSERT_TRUE_MESSAGE(it != messages.end(), "Expected XI answer forwarded to USB");
 }
 
+void test_status_info_xi_answer_with_wrong_width_is_dropped()
+{
+    initializeTestObjects();
+
+    testRadioManager->updateTxVfo(0);
+    testRadioManager->updateVfoAFrequency(7'050'000ULL);
+
+    const uint64_t nowUs = esp_timer_get_time();
+    testRadioManager->getState().queryTracker.recordQuery("XI", nowUs);
+    testRadioManager->noteQueryOrigin("XI", CommandSource::UsbCdc0, nowUs);
+    mockUsbSerial->clearSentMessages();
+
+    // One P4 digit short: not XIP1(11)P2P3P4P4;, so nothing is updated or routed
+    testRadioManager->getRemoteCATHandler().parseMessage("XI00010133000110;");
+
+    TEST_ASSERT_EQUAL_UINT32(static_cast<uint32_t>(7'050'000ULL),
+                             static_cast<uint32_t>(testRadioManager->getVfoAFrequency()));
+    const auto &messages = mockUsbSerial->sentMessages;
+    TEST_ASSERT_TRUE(
+        std::none_of(messages.begin(), messages.end(), [](const std::string &m) { return m.starts_with("XI"); }));
+}
+
 
 void test_status_info_if_answer_updates_split_vfo_targets()
 {
@@ -1672,6 +1694,7 @@ extern "C" void run_consolidated_command_handlers_tests()
     RUN_TEST(test_status_info_xi_returns_rx_frequency_in_simplex_mode);
     RUN_TEST(test_status_info_xi_answer_updates_tx_vfo_b_frequency);
     RUN_TEST(test_status_info_xi_answer_updates_tx_vfo_a_frequency);
+    RUN_TEST(test_status_info_xi_answer_with_wrong_width_is_dropped);
     RUN_TEST(test_status_info_if_answer_updates_split_vfo_targets);
     RUN_TEST(test_status_info_if_resend_guard_prevents_spam);
 
@@ -1876,11 +1899,12 @@ void test_c2_ru_rd_apply_step_change()
     TEST_ASSERT_EQUAL_INT(-50, testRadioManager->getRitOffset());
     TEST_ASSERT_TRUE(c2Sent(*mockRadioSerial, "RD00200;"));
 
-    // Shorter P1 is accepted and re-formatted to the spec's 5-digit width
-    TEST_ASSERT_TRUE(handler.handleCommand(c2Command("RU0010;", CommandType::Set, CommandSource::UsbCdc0),
-                                           *mockRadioSerial, *mockUsbSerial, *testRadioManager));
-    TEST_ASSERT_EQUAL_INT(-40, testRadioManager->getRitOffset());
-    TEST_ASSERT_TRUE(c2Sent(*mockRadioSerial, "RU00010;"));
+    // P1 is exactly 5 digits: a shorter field is rejected, offset and radio untouched
+    mockRadioSerial->clearSentMessages();
+    TEST_ASSERT_FALSE(handler.handleCommand(c2Command("RU0010;", CommandType::Set, CommandSource::UsbCdc0),
+                                            *mockRadioSerial, *mockUsbSerial, *testRadioManager));
+    TEST_ASSERT_EQUAL_INT(-50, testRadioManager->getRitOffset());
+    TEST_ASSERT_FALSE(c2SentPrefix(*mockRadioSerial, "RU"));
 
     // Offset saturates at the spec's +-9999 Hz
     TEST_ASSERT_TRUE(handler.handleCommand(c2Command("RD99999;", CommandType::Set, CommandSource::UsbCdc0),
@@ -2074,9 +2098,14 @@ void test_c2_gt_set_uses_two_digit_field()
     ReceiverProcessingCommandHandler handler;
     mockRadioSerial->clearSentMessages();
 
-    TEST_ASSERT_TRUE(handler.handleCommand(c2Command("GT3;", CommandType::Set, CommandSource::UsbCdc0),
+    TEST_ASSERT_TRUE(handler.handleCommand(c2Command("GT03;", CommandType::Set, CommandSource::UsbCdc0),
                                            *mockRadioSerial, *mockUsbSerial, *testRadioManager));
     TEST_ASSERT_TRUE(c2Sent(*mockRadioSerial, "GT03;"));
+    mockRadioSerial->clearSentMessages();
+    // P1 is exactly two digits: GT3; is rejected, not padded
+    TEST_ASSERT_FALSE(handler.handleCommand(c2Command("GT3;", CommandType::Set, CommandSource::UsbCdc0),
+                                            *mockRadioSerial, *mockUsbSerial, *testRadioManager));
+    TEST_ASSERT_FALSE(c2SentPrefix(*mockRadioSerial, "GT"));
     TEST_ASSERT_FALSE(handler.handleCommand(c2Command("GT21;", CommandType::Set, CommandSource::UsbCdc0),
                                             *mockRadioSerial, *mockUsbSerial, *testRadioManager));
 }
@@ -2552,8 +2581,10 @@ void test_p2_up_dn_set()
 {
     p2ExpectForwarded("UP15;", "UP15;");
     p2ExpectForwarded("DN05;", "DN05;");
-    p2ExpectForwarded("UP;", "UP01;"); // bare UP;/DN; stay one step
-    p2ExpectForwarded("DN;", "DN01;");
+    // Bare UP;/DN; is forwarded unchanged: in Memory mode it steps the channel, so it is
+    // not UP01;/DN01;
+    p2ExpectForwarded("UP;", "UP;");
+    p2ExpectForwarded("DN;", "DN;");
     p2ExpectRejected("UP5;");  // P1 is two digits
     p2ExpectRejected("DNab;"); // was forwarded as typed
 }

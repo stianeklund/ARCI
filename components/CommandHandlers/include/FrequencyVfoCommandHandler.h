@@ -91,12 +91,11 @@ private:
     static void markFrequencyPending(RadioState &state, Vfo vfo, uint64_t radioFrequency);
     [[nodiscard]] static bool isAwaitingRadioConfirmation(const RadioState &state, Vfo vfo);
     [[nodiscard]] static std::optional<int> parseRitXitStepHz(std::string_view params);
-    [[nodiscard]] static std::string formatRitXitStepCommand(std::string_view prefix, int stepHz);
     [[nodiscard]] int parseVfoValue(const RadioCommand &cmd) const;
     [[nodiscard]] int parseOffsetValue(const RadioCommand &cmd) const;
     [[nodiscard]] static std::string formatOffsetResponse(int offset);
     [[nodiscard]] static uint32_t getStepSizeForMode(int mode);
-    // UP/DN set step count 0-99 (bare "UP;"/"DN;" = 1), -1 when the spec rejects the frame
+    // UP/DN P1P1 step count 0-99, -1 for any other frame (including the bare UP;/DN; form)
     [[nodiscard]] static int parseMicStepCount(const RadioCommand &cmd);
     // NOTE: Transverter offset helpers moved to RadioManager (baseToDisplayFrequency/displayToBaseFrequency)
 
@@ -111,7 +110,6 @@ private:
     // RIT/XIT limits (Hz)
     static constexpr int MIN_RIT_XIT_OFFSET = -9999;
     static constexpr int MAX_RIT_XIT_OFFSET = 9999;
-    static constexpr int RIT_XIT_STEP = 10;          // 10 Hz per step
     static constexpr size_t RIT_XIT_PARAM_WIDTH = 5; // RU/RD P1 width per spec
 
     static constexpr const char *TAG = "FrequencyVfoCommandHandler";

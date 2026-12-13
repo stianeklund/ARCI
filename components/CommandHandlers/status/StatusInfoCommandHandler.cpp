@@ -1,4 +1,5 @@
 #include "StatusInfoCommandHandler.h"
+#include "CatSpec.h"
 #include "RadioManager.h"
 #include "RadioState.h"
 #include "esp_log.h"
@@ -152,7 +153,7 @@ bool StatusInfoCommandHandler::handleCommand(const RadioCommand &command, ISeria
 
                 // Build XI response directly to avoid stack-heavy std::ostringstream
                 std::string response;
-                response.reserve(17); // "XI" + 11 freq + mode + datamode + "00" + ";"
+                response.reserve(18); // "XI" + 11 freq + mode + datamode + "00" + ";"
                 response.append("XI");
                 // P1: 11-digit TX frequency derived from current TX VFO
                 appendZeroPadded(response, txFrequency, 11);
@@ -170,49 +171,52 @@ bool StatusInfoCommandHandler::handleCommand(const RadioCommand &command, ISeria
             return true;
         }
         if (command.type == CommandType::Answer) {
+            // XIP1(11)P2P3P4P4; exactly. A malformed answer updates nothing and is not routed.
+            if (!cat::spec::validate(command.originalMessage, cat::spec::FrameKind::Answer)) {
+                ESP_LOGW(TAG, "XI answer rejected by spec: %s", command.originalMessage.c_str());
+                return true;
+            }
+
             // Synchronize TX-side VFO information from the radio's response
             const auto &state = radioManager.getState();
             const int txVfo = state.currentTxVfo.load();
 
-            if (command.originalMessage.length() >= 13 && command.originalMessage.rfind("XI", 0) == 0) {
-                const std::string_view payload(command.originalMessage);
-                const std::string_view freqView = payload.substr(2, 11);
-                uint64_t txFrequency = 0;
+            const std::string_view payload(command.originalMessage);
+            const std::string_view freqView = payload.substr(2, 11);
+            uint64_t txFrequency = 0;
 
-                if (!freqView.empty()) {
-                    const auto result =
-                        std::from_chars(freqView.data(), freqView.data() + freqView.size(), txFrequency);
-                    if (result.ec == std::errc{} && txFrequency > 0) {
-                        if (txVfo == 0) {
-                            radioManager.updateVfoAFrequency(txFrequency);
-                        } else if (txVfo == 1) {
-                            radioManager.updateVfoBFrequency(txFrequency);
-                        } else {
-                            ESP_LOGW(TAG, "XI answer received but TX VFO %d is unsupported", txVfo);
-                        }
+            if (!freqView.empty()) {
+                const auto result = std::from_chars(freqView.data(), freqView.data() + freqView.size(), txFrequency);
+                if (result.ec == std::errc{} && txFrequency > 0) {
+                    if (txVfo == 0) {
+                        radioManager.updateVfoAFrequency(txFrequency);
+                    } else if (txVfo == 1) {
+                        radioManager.updateVfoBFrequency(txFrequency);
+                    } else {
+                        ESP_LOGW(TAG, "XI answer received but TX VFO %d is unsupported", txVfo);
                     }
                 }
+            }
 
-                // Update TX mode (P2) and data mode (P3) for completeness
-                const size_t modeIndex = 2 + 11;
-                if (payload.length() > modeIndex) {
-                    const char modeChar = payload[modeIndex];
-                    if (modeChar >= '0' && modeChar <= '9') {
-                        radioManager.updateMode(modeChar - '0');
-                    }
+            // Update TX mode (P2) and data mode (P3) for completeness
+            const size_t modeIndex = 2 + 11;
+            if (payload.length() > modeIndex) {
+                const char modeChar = payload[modeIndex];
+                if (modeChar >= '0' && modeChar <= '9') {
+                    radioManager.updateMode(modeChar - '0');
                 }
+            }
 
-                const size_t dataIndex = modeIndex + 1;
-                if (payload.length() > dataIndex) {
-                    const char dataChar = payload[dataIndex];
-                    if (dataChar == '0' || dataChar == '1') {
-                        // XI reports DATA state outside the normal DA handler.
-                        // Preserve the PROC/DATA exclusion here as well.
-                        if (dataChar == '1' && radioManager.getState().processor.load()) {
-                            (void)radioManager.dispatchMessage(radioManager.getPanelCATHandler(), "PR0;");
-                        }
-                        radioManager.updateDataMode(dataChar - '0');
+            const size_t dataIndex = modeIndex + 1;
+            if (payload.length() > dataIndex) {
+                const char dataChar = payload[dataIndex];
+                if (dataChar == '0' || dataChar == '1') {
+                    // XI reports DATA state outside the normal DA handler.
+                    // Preserve the PROC/DATA exclusion here as well.
+                    if (dataChar == '1' && radioManager.getState().processor.load()) {
+                        (void)radioManager.dispatchMessage(radioManager.getPanelCATHandler(), "PR0;");
                     }
+                    radioManager.updateDataMode(dataChar - '0');
                 }
             }
 
@@ -301,17 +305,16 @@ bool StatusInfoCommandHandler::handleSM(const RadioCommand &command, ISerialChan
         ESP_LOGV(TAG, "SM ANSWER HANDLER called: originalMsg='%s', source=%d", command.originalMessage.c_str(),
                  (int)command.source);
 
-        // Parse and store real S-meter value from radio (P2: 4-digit value 0000-9999)
-        if (command.paramSize() >= 2) {
-            std::string valueStr = getStringParam(command, 1, "");
-            if (!valueStr.empty() && valueStr.length() <= 4) {
-                if (const auto smValue = cat::ParserUtils::parseNumber<int>(valueStr)) {
-                    radioManager.getState().meterSmRaw = *smValue;
-                    ESP_LOGV(TAG, "SM value stored: %d", *smValue);
-                } else {
-                    ESP_LOGW(TAG, "SM answer: invalid meter value '%s'", valueStr.c_str());
-                }
-            }
+        // SMP1P2P2P2P2;: P2 is the number of meter dots, 0-30, zero-padded to four digits.
+        // A frame outside the spec stores nothing and is not routed.
+        if (!cat::spec::validate(command.originalMessage, cat::spec::FrameKind::Answer)) {
+            ESP_LOGW(TAG, "SM answer rejected by spec: %s", command.originalMessage.c_str());
+            return true;
+        }
+        if (const auto smValue =
+                cat::ParserUtils::parseNumber<int>(std::string_view(command.originalMessage).substr(3, 4))) {
+            radioManager.getState().meterSmRaw = *smValue;
+            ESP_LOGV(TAG, "SM value stored: %d", *smValue);
         }
 
         // Always update cache timestamp when we receive answer from radio
@@ -398,7 +401,7 @@ bool StatusInfoCommandHandler::handleRM(const RadioCommand &command, ISerialChan
     if (command.type == CommandType::Answer) {
         auto &state = radioManager.getState();
 
-        // Parse meter function (P1) and meter value (P2: 4-digit value 0000-9999)
+        // Parse meter function (P1) and meter value (P2: meter dots 0-30, zero-padded to 4 digits)
         if (command.paramSize() >= 2) {
             int func = getIntParam(command, 0, -1);
             std::string valueStr = getStringParam(command, 1, "");
