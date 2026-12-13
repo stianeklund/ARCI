@@ -1,21 +1,19 @@
 #include "Button.h"
 
 Button::Button(const uint32_t longPressTime)
-    : m_longPressTime(longPressTime),
-      m_state(false),
-      m_pressedTime(0),
-      m_longPressed(false),
-      m_longPressReported(false),
-      m_releasePending(false) {
-}
+    : m_longPressTime(longPressTime), m_state(false), m_pressedTime(0), m_longPressed(false),
+      m_longPressReported(false), m_releasePending(false)
+{}
 
-void Button::update(const int64_t nowMs) {
+void Button::update(const int64_t nowMs)
+{
     if (m_state && !m_longPressed && (nowMs - m_pressedTime >= m_longPressTime)) {
         m_longPressed = true;
     }
 }
 
-void Button::handlePress(const int64_t pressMs) {
+void Button::handlePress(const int64_t pressMs)
+{
     // Debouncing is done by the TCA8418; a repeated press edge is ignored.
     if (!m_state) {
         m_state = true;
@@ -26,7 +24,8 @@ void Button::handlePress(const int64_t pressMs) {
     }
 }
 
-void Button::handleRelease(const int64_t releaseMs) {
+void Button::handleRelease(const int64_t releaseMs)
+{
     if (m_state) {
         m_state = false;
         m_releasePending = true;
@@ -39,11 +38,13 @@ void Button::handleRelease(const int64_t releaseMs) {
     }
 }
 
-bool Button::isPressed() const {
+bool Button::isPressed() const
+{
     return m_state;
 }
 
-bool Button::wasLongPressed() {
+bool Button::wasLongPressed()
+{
     if (m_longPressed && !m_longPressReported) {
         m_longPressReported = true;
         return true;
@@ -51,7 +52,8 @@ bool Button::wasLongPressed() {
     return false;
 }
 
-bool Button::wasShortPressed() {
+bool Button::wasShortPressed()
+{
     if (m_releasePending && !m_longPressed) {
         m_releasePending = false;
         return true;
@@ -59,11 +61,13 @@ bool Button::wasShortPressed() {
     return false;
 }
 
-bool Button::wasShortReleased() {
+bool Button::wasShortReleased()
+{
     return wasShortPressed();
 }
 
-bool Button::wasLongReleased() {
+bool Button::wasLongReleased()
+{
     if (m_releasePending && m_longPressed) {
         m_releasePending = false;
         return true;
@@ -71,7 +75,8 @@ bool Button::wasLongReleased() {
     return false;
 }
 
-void Button::discardEvents() {
+void Button::discardEvents()
+{
     m_longPressReported = m_longPressed;
     m_releasePending = false;
 }

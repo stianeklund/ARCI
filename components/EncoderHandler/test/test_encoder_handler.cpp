@@ -23,15 +23,17 @@ static char uart_output_buffer[UART_OUTPUT_BUFFER_SIZE];
 static size_t uart_output_index = 0;
 
 extern "C" {
-    // Helper functions for test output - these don't conflict with ESP-IDF
-    void reset_uart_buffer(void) {
-        uart_output_index = 0;
-        uart_output_buffer[0] = '\0';
-    }
+// Helper functions for test output - these don't conflict with ESP-IDF
+void reset_uart_buffer(void)
+{
+    uart_output_index = 0;
+    uart_output_buffer[0] = '\0';
+}
 
-    const char *get_uart_output(void) {
-        return uart_output_buffer;
-    }
+const char *get_uart_output(void)
+{
+    return uart_output_buffer;
+}
 }
 
 // **************************************************************
@@ -45,13 +47,11 @@ public:
     static std::unique_ptr<radio::RadioManager> mockRadioManager;
 
     TestEncoderHandler(const gpio_num_t pinA, const gpio_num_t pinB)
-        : EncoderHandler(pinA, pinB, mockRadioManager.get()) {
-    }
+        : EncoderHandler(pinA, pinB, mockRadioManager.get())
+    {}
 
     // Test the public interface only - no private access needed
-    bool testIsTuning() const {
-        return isTuning();
-    }
+    bool testIsTuning() const { return isTuning(); }
 };
 
 // **************************************************************
@@ -68,7 +68,8 @@ std::unique_ptr<radio::RadioManager> TestEncoderHandler::mockRadioManager;
 static std::unique_ptr<TestEncoderHandler> encoderHandler;
 static bool gpio_isr_service_installed = false;
 
-void encoderHandlerSetUp(void) {
+void encoderHandlerSetUp(void)
+{
     // Install GPIO ISR service only once for all tests
     if (!gpio_isr_service_installed) {
         esp_err_t install_err = gpio_install_isr_service(0);
@@ -84,10 +85,8 @@ void encoderHandlerSetUp(void) {
     TestEncoderHandler::mockUsbSerial = std::make_unique<MockSerialHandler>();
 
     // Initialize mock RadioManager object
-    TestEncoderHandler::mockRadioManager = std::make_unique<radio::RadioManager>(
-        *TestEncoderHandler::mockRadioSerial,
-        *TestEncoderHandler::mockUsbSerial
-    );
+    TestEncoderHandler::mockRadioManager =
+        std::make_unique<radio::RadioManager>(*TestEncoderHandler::mockRadioSerial, *TestEncoderHandler::mockUsbSerial);
 
     // Create an instance of TestEncoderHandler
     encoderHandler = std::make_unique<TestEncoderHandler>(GPIO_NUM_0, GPIO_NUM_1);
@@ -95,7 +94,8 @@ void encoderHandlerSetUp(void) {
     TEST_ASSERT_EQUAL(ESP_OK, encoderHandler->setup());
 }
 
-void encoderHandlerTearDown(void) {
+void encoderHandlerTearDown(void)
+{
     encoderHandler.reset();
     TestEncoderHandler::mockRadioManager.reset();
     // Give FreeRTOS IDLE task time to clean up deleted tasks
@@ -110,7 +110,8 @@ void encoderHandlerTearDown(void) {
 // **************************************************************
 
 // Test 1: Basic setup and teardown test
-void test_encoder_setup(void) {
+void test_encoder_setup(void)
+{
     encoderHandlerSetUp();
     // Verify encoder was created and setup completed without crash
     TEST_ASSERT_NOT_NULL(encoderHandler.get());
@@ -120,7 +121,8 @@ void test_encoder_setup(void) {
 }
 
 // Test 2: Test task execution with no position changes
-void test_encoder_task_no_change(void) {
+void test_encoder_task_no_change(void)
+{
     encoderHandlerSetUp();
     // Call task when no encoder movement has occurred
     encoderHandler->task(false);
@@ -130,7 +132,8 @@ void test_encoder_task_no_change(void) {
 }
 
 // Test 3: Test multiple task calls
-void test_encoder_multiple_tasks(void) {
+void test_encoder_multiple_tasks(void)
+{
     encoderHandlerSetUp();
     // Call task multiple times to verify stability
     encoderHandler->task(false);
@@ -142,29 +145,31 @@ void test_encoder_multiple_tasks(void) {
 }
 
 // Test 4: Test repeated task calls for stability
-void test_encoder_repeated_calls(void) {
+void test_encoder_repeated_calls(void)
+{
     encoderHandlerSetUp();
-    
+
     // Call task repeatedly to test stability
     for (int i = 0; i < 10; i++) {
         encoderHandler->task(false);
     }
-    
+
     // Should complete without crash
     TEST_ASSERT_FALSE(encoderHandler->testIsTuning());
     encoderHandlerTearDown();
 }
 
 // Test 5: Test tuning state
-void test_encoder_tuning_state(void) {
+void test_encoder_tuning_state(void)
+{
     encoderHandlerSetUp();
     // Initially should not be tuning
     TEST_ASSERT_FALSE(encoderHandler->testIsTuning());
-    
+
     // Call task - should still not be tuning when no movement
     encoderHandler->task(false);
     TEST_ASSERT_FALSE(encoderHandler->testIsTuning());
-    
+
     encoderHandlerTearDown();
 }
 
@@ -189,7 +194,8 @@ struct FilterEdge {
 };
 
 template <size_t N>
-static int feedEdges(quadrature::DetentFilter &filter, const FilterEdge (&edges)[N]) {
+static int feedEdges(quadrature::DetentFilter &filter, const FilterEdge (&edges)[N])
+{
     int detents = 0;
     for (const auto &edge : edges) {
         detents += filter.step(edge.state, edge.timeUs, edge.lockedOut).detents;
@@ -197,7 +203,8 @@ static int feedEdges(quadrature::DetentFilter &filter, const FilterEdge (&edges)
     return detents;
 }
 
-void test_detent_filter_counts_clean_rotation(void) {
+void test_detent_filter_counts_clean_rotation(void)
+{
     quadrature::DetentFilter cw(kKnobFilter, 0);
     const FilterEdge cwEdges[] = {{2, 1000, false}, {3, 2000, false}, {1, 3000, false}, {0, 4000, false}};
     TEST_ASSERT_EQUAL_INT(2, feedEdges(cw, cwEdges));
@@ -209,15 +216,15 @@ void test_detent_filter_counts_clean_rotation(void) {
 
 // Old code stored the rate-limited glitch state, so the glitch's return edge was
 // counted as a reverse step and the knob lost a transition (count drift).
-void test_detent_filter_rate_limited_glitch_cancels(void) {
+void test_detent_filter_rate_limited_glitch_cancels(void)
+{
     quadrature::DetentFilter filter(kKnobFilter, 0);
     const FilterEdge edges[] = {
-        {2, 1000, false},  // real CW step
-        {3, 1200, false},  // glitch 200 us later: rejected, accepted state stays 2
-        {2, 1900, false},  // glitch returns: no change
-        {3, 3000, false},  // real CW steps continue
-        {1, 4000, false},
-        {0, 5000, false},
+        {2, 1000, false}, // real CW step
+        {3, 1200, false}, // glitch 200 us later: rejected, accepted state stays 2
+        {2, 1900, false}, // glitch returns: no change
+        {3, 3000, false}, // real CW steps continue
+        {1, 4000, false}, {0, 5000, false},
     };
     TEST_ASSERT_EQUAL_INT(2, feedEdges(filter, edges));
     TEST_ASSERT_EQUAL_UINT8(0, filter.state());
@@ -225,18 +232,20 @@ void test_detent_filter_rate_limited_glitch_cancels(void) {
 
 // Old code stored the burst-rejected state, so the burst's next edge was counted
 // as a fresh same-direction step: a spurious detent from a knob at rest.
-void test_detent_filter_emi_burst_on_idle_knob_reports_nothing(void) {
+void test_detent_filter_emi_burst_on_idle_knob_reports_nothing(void)
+{
     quadrature::DetentFilter filter(kKnobFilter, 0);
     const FilterEdge edges[] = {
-        {2, 10000, false}, {0, 11000, false}, {2, 12000, false},  // accepted alternations
-        {0, 13000, false},                                         // 3rd reversal: rejected
-        {2, 14000, false}, {0, 15000, false},                      // burst continues
+        {2, 10000, false}, {0, 11000, false}, {2, 12000, false}, // accepted alternations
+        {0, 13000, false},                                       // 3rd reversal: rejected
+        {2, 14000, false}, {0, 15000, false},                    // burst continues
     };
     TEST_ASSERT_EQUAL_INT(0, feedEdges(filter, edges));
 }
 
 // After a burst the filter must not stay stuck rejecting one direction.
-void test_detent_filter_burst_ends_after_quiet_gap(void) {
+void test_detent_filter_burst_ends_after_quiet_gap(void)
+{
     quadrature::DetentFilter filter(kKnobFilter, 0);
     const FilterEdge burst[] = {{2, 1000, false}, {0, 2000, false}, {2, 3000, false}, {0, 4000, false}};
     TEST_ASSERT_EQUAL_INT(0, feedEdges(filter, burst));
@@ -253,7 +262,8 @@ void test_detent_filter_burst_ends_after_quiet_gap(void) {
 // the burst window). Once the burst rejects, the accepted state must hold for as long
 // as the chatter lasts. Old code wrapped the uint8_t reversal count after 256
 // reversals and let transitions through again.
-void test_detent_filter_sustained_chatter_stays_rejected(void) {
+void test_detent_filter_sustained_chatter_stays_rejected(void)
+{
     quadrature::DetentFilter filter(kKnobFilter, 0);
     const FilterEdge start[] = {{2, 1000, false}, {0, 2000, false}, {2, 3000, false}, {0, 4000, false}};
     TEST_ASSERT_EQUAL_INT(0, feedEdges(filter, start));
@@ -270,7 +280,8 @@ void test_detent_filter_sustained_chatter_stays_rejected(void) {
 
 // Old code skipped the state update during the switch lockout, so the first edge
 // after it decoded from a stale state (wrong direction).
-void test_detent_filter_follows_pins_during_lockout(void) {
+void test_detent_filter_follows_pins_during_lockout(void)
+{
     quadrature::DetentFilter filter(kKnobFilter, 0);
     const auto locked = filter.step(2, 1000, true);
     TEST_ASSERT_TRUE(locked.rejected);
@@ -282,7 +293,8 @@ void test_detent_filter_follows_pins_during_lockout(void) {
     TEST_ASSERT_EQUAL_INT(1, feedEdges(filter, afterLockout));
 }
 
-void test_detent_filter_resyncs_on_missed_edge(void) {
+void test_detent_filter_resyncs_on_missed_edge(void)
+{
     quadrature::DetentFilter filter(kKnobFilter, 0);
     const FilterEdge edges[] = {{3, 1000, false}, {1, 2000, false}, {0, 3000, false}};
     TEST_ASSERT_EQUAL_INT(1, feedEdges(filter, edges));
@@ -290,11 +302,12 @@ void test_detent_filter_resyncs_on_missed_edge(void) {
 
 // The S3 has 4 PCNT units; more set-up/destroy cycles than that only succeed
 // if the destructor gives the unit and its channels back.
-void test_encoder_releases_pcnt_on_destroy(void) {
+void test_encoder_releases_pcnt_on_destroy(void)
+{
     TestEncoderHandler::mockRadioSerial = std::make_unique<MockSerialHandler>();
     TestEncoderHandler::mockUsbSerial = std::make_unique<MockSerialHandler>();
-    TestEncoderHandler::mockRadioManager = std::make_unique<radio::RadioManager>(
-        *TestEncoderHandler::mockRadioSerial, *TestEncoderHandler::mockUsbSerial);
+    TestEncoderHandler::mockRadioManager =
+        std::make_unique<radio::RadioManager>(*TestEncoderHandler::mockRadioSerial, *TestEncoderHandler::mockUsbSerial);
 
     for (int cycle = 0; cycle < 6; ++cycle) {
         TestEncoderHandler handler(GPIO_NUM_0, GPIO_NUM_1);
@@ -303,19 +316,22 @@ void test_encoder_releases_pcnt_on_destroy(void) {
     encoderHandlerTearDown();
 }
 
-void test_encoder_setup_twice_rejected(void) {
+void test_encoder_setup_twice_rejected(void)
+{
     encoderHandlerSetUp();
     TEST_ASSERT_EQUAL(ESP_ERR_INVALID_STATE, encoderHandler->setup());
     encoderHandlerTearDown();
 }
 
-void test_encoder_setup_without_radio_manager_rejected(void) {
+void test_encoder_setup_without_radio_manager_rejected(void)
+{
     EncoderHandler handler(GPIO_NUM_0, GPIO_NUM_1, nullptr);
     TEST_ASSERT_EQUAL(ESP_ERR_INVALID_ARG, handler.setup());
 }
 
 // Destroying a running handler must join the task, not leave it on freed memory.
-void test_encoder_destroy_while_running(void) {
+void test_encoder_destroy_while_running(void)
+{
     encoderHandlerSetUp();
     encoderHandler->start();
     vTaskDelay(pdMS_TO_TICKS(120)); // a few 50 ms wake cycles
@@ -329,7 +345,8 @@ void test_encoder_destroy_while_running(void) {
 // Run EncoderHandler Tests
 // **************************************************************
 
-extern "C" void run_encoder_handler_tests(void) {
+extern "C" void run_encoder_handler_tests(void)
+{
     RUN_TEST(test_encoder_setup);
     RUN_TEST(test_encoder_task_no_change);
     RUN_TEST(test_encoder_multiple_tasks);

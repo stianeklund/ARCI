@@ -26,56 +26,40 @@ public:
     MemoryCommandHandler();
 
     // ICommandHandler interface
-    bool handleCommand(const RadioCommand &command,
-                       ISerialChannel &radioSerial,
-                       ISerialChannel &usbSerial,
+    bool handleCommand(const RadioCommand &command, ISerialChannel &radioSerial, ISerialChannel &usbSerial,
                        RadioManager &radioManager) override;
 
 private:
-    static constexpr const char* TAG = "MemoryCommandHandler";
-    
-    bool handleMC(const RadioCommand& command,
-                  ISerialChannel& radioSerial,
-                  ISerialChannel& usbSerial,
-                  RadioManager& radioManager);
-    
-    bool handleMW(const RadioCommand& command,
-                  ISerialChannel& radioSerial,
-                  ISerialChannel& usbSerial,
-                  RadioManager& radioManager);
-    
-    bool handleMR(const RadioCommand& command,
-                  ISerialChannel& radioSerial,
-                  ISerialChannel& usbSerial,
-                  RadioManager& radioManager);
-    
-    bool handleQI(const RadioCommand& command,
-                  ISerialChannel& radioSerial,
-                  RadioManager& radioManager);
-    
-    bool handleQD(const RadioCommand& command,
-                  ISerialChannel& radioSerial,
-                  RadioManager& radioManager);
-    
-    bool handleQR(const RadioCommand& command,
-                  ISerialChannel& radioSerial,
-                  ISerialChannel& usbSerial,
-                  RadioManager& radioManager);
-    
-    bool handleSV(const RadioCommand& command,
-                  ISerialChannel& radioSerial,
-                  ISerialChannel& usbSerial,
-                  RadioManager& radioManager);
-    
+    static constexpr const char *TAG = "MemoryCommandHandler";
+
+    bool handleMC(const RadioCommand &command, ISerialChannel &radioSerial, ISerialChannel &usbSerial,
+                  RadioManager &radioManager);
+
+    bool handleMW(const RadioCommand &command, ISerialChannel &radioSerial, ISerialChannel &usbSerial,
+                  RadioManager &radioManager);
+
+    bool handleMR(const RadioCommand &command, ISerialChannel &radioSerial, ISerialChannel &usbSerial,
+                  RadioManager &radioManager);
+
+    bool handleQI(const RadioCommand &command, ISerialChannel &radioSerial, RadioManager &radioManager);
+
+    bool handleQD(const RadioCommand &command, ISerialChannel &radioSerial, RadioManager &radioManager);
+
+    bool handleQR(const RadioCommand &command, ISerialChannel &radioSerial, ISerialChannel &usbSerial,
+                  RadioManager &radioManager);
+
+    bool handleSV(const RadioCommand &command, ISerialChannel &radioSerial, ISerialChannel &usbSerial,
+                  RadioManager &radioManager);
+
     // Memory channel parsing (handles both 3-digit and variable formats)
     struct MemoryChannel {
         int channel;
         bool valid;
     };
-    
-    MemoryChannel parseMemoryChannel(const RadioCommand& command) const;
+
+    MemoryChannel parseMemoryChannel(const RadioCommand &command) const;
     std::string formatMCResponse(int channel) const;
-    
+
     // Memory channel limits
     static constexpr int MIN_MEMORY_CHANNEL = 0;
     static constexpr int MAX_MEMORY_CHANNEL = 999;

@@ -19,35 +19,25 @@ public:
     ScanCommandHandler();
 
     // ICommandHandler interface
-    bool handleCommand(const RadioCommand &command,
-                       ISerialChannel &radioSerial,
-                       ISerialChannel &usbSerial,
+    bool handleCommand(const RadioCommand &command, ISerialChannel &radioSerial, ISerialChannel &usbSerial,
                        RadioManager &radioManager) override;
 
 private:
-    static constexpr const char* TAG = "ScanCommandHandler";
-    
-    bool handleSC(const RadioCommand& command,
-                  ISerialChannel& radioSerial,
-                  ISerialChannel& usbSerial,
-                  RadioManager& radioManager);
-    
-    static bool handleSS(const RadioCommand& command,
-                         ISerialChannel& radioSerial,
-                         ISerialChannel& usbSerial,
-                         RadioManager& radioManager);
+    static constexpr const char *TAG = "ScanCommandHandler";
 
-    static bool handleSU(const RadioCommand& command,
-                         ISerialChannel& radioSerial,
-                         ISerialChannel& usbSerial,
-                         RadioManager& radioManager);
+    bool handleSC(const RadioCommand &command, ISerialChannel &radioSerial, ISerialChannel &usbSerial,
+                  RadioManager &radioManager);
+
+    static bool handleSS(const RadioCommand &command, ISerialChannel &radioSerial, ISerialChannel &usbSerial,
+                         RadioManager &radioManager);
+
+    static bool handleSU(const RadioCommand &command, ISerialChannel &radioSerial, ISerialChannel &usbSerial,
+                         RadioManager &radioManager);
 
     /// Shared SS/SU flow: forward reads with query origin, send sets rebuilt from
     /// their spec-checked fields, route answers.
-    static bool handleForwardedEntry(const RadioCommand& command,
-                                     ISerialChannel& radioSerial,
-                                     ISerialChannel& usbSerial,
-                                     RadioManager& radioManager);
+    static bool handleForwardedEntry(const RadioCommand &command, ISerialChannel &radioSerial,
+                                     ISerialChannel &usbSerial, RadioManager &radioManager);
 };
 
 } // namespace radio

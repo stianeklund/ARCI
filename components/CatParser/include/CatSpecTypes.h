@@ -13,25 +13,25 @@ enum class FrameKind : std::uint8_t { Set, Read, Answer };
 /// How a parameter's characters are checked. tools/gen_cat_spec.py maps the spec
 /// types onto these (e.g. spec "const", "character" and "spaces" all become Const).
 enum class ParamType : std::uint8_t {
-    Number,        ///< `width` digits whose value lies in [min, max]
-    PaddedNumber,  ///< as Number, but leading zeros may be spaces (MR channel " 05")
-    Digits,        ///< `width` digits; the spec gives no range (frequencies, "see MD" fields)
-    Enum,          ///< one of the `width`-character values concatenated in `values`
-    Const,         ///< exactly `values`
-    Signed,        ///< a sign (' ', '+' or '-') followed by `width - 1` digits
-    Text,          ///< `minWidth`..`width` printable ASCII characters other than ';'
+    Number,       ///< `width` digits whose value lies in [min, max]
+    PaddedNumber, ///< as Number, but leading zeros may be spaces (MR channel " 05")
+    Digits,       ///< `width` digits; the spec gives no range (frequencies, "see MD" fields)
+    Enum,         ///< one of the `width`-character values concatenated in `values`
+    Const,        ///< exactly `values`
+    Signed,       ///< a sign (' ', '+' or '-') followed by `width - 1` digits
+    Text,         ///< `minWidth`..`width` printable ASCII characters other than ';'
 };
 
 /// One spec parameter. Only Text may have minWidth < width, and only as the last
 /// element of a form, so a form's parameter positions are fixed up to that point.
 struct ParamSpec {
-    std::string_view id;      ///< spec id ("P1", "menu", ...)
+    std::string_view id; ///< spec id ("P1", "menu", ...)
     ParamType type;
-    std::uint8_t width;       ///< characters on the wire (maximum for variable-width Text)
-    std::uint8_t minWidth;    ///< equals width except for variable-width Text
-    std::int32_t min;         ///< Number/PaddedNumber only
-    std::int32_t max;         ///< Number/PaddedNumber only
-    std::string_view values;  ///< Enum: concatenated values; Const: the constant
+    std::uint8_t width;      ///< characters on the wire (maximum for variable-width Text)
+    std::uint8_t minWidth;   ///< equals width except for variable-width Text
+    std::int32_t min;        ///< Number/PaddedNumber only
+    std::int32_t max;        ///< Number/PaddedNumber only
+    std::string_view values; ///< Enum: concatenated values; Const: the constant
 };
 
 /**
@@ -49,10 +49,16 @@ struct Form {
 };
 
 /// True when a layout byte refers to a parameter rather than a literal.
-constexpr bool isParamRef(const char element) { return static_cast<unsigned char>(element) < 0x20; }
+constexpr bool isParamRef(const char element)
+{
+    return static_cast<unsigned char>(element) < 0x20;
+}
 
 /// Index into CommandSpec::params for a layout byte where isParamRef() holds.
-constexpr std::size_t paramIndex(const char element) { return static_cast<unsigned char>(element) - 1U; }
+constexpr std::size_t paramIndex(const char element)
+{
+    return static_cast<unsigned char>(element) - 1U;
+}
 
 /**
  * @brief One spec command. key is the spec key: the 2-character prefix, plus a

@@ -30,11 +30,13 @@ constexpr uint8_t kRxGapByte = 0;
 } // namespace
 
 SerialHandler::SerialHandler(const uart_port_t uart_num)
-    : m_uart_num(uart_num), m_uartTaskHandle(nullptr), m_uartQueue(nullptr) {
+    : m_uart_num(uart_num), m_uartTaskHandle(nullptr), m_uartQueue(nullptr)
+{
     m_queueSpinlock = portMUX_INITIALIZER_UNLOCKED;
 }
 
-SerialHandler::~SerialHandler() {
+SerialHandler::~SerialHandler()
+{
     if (m_uartTaskHandle != nullptr) {
         vTaskDelete(m_uartTaskHandle);
     }
@@ -44,7 +46,8 @@ SerialHandler::~SerialHandler() {
     uart_driver_delete(m_uart_num);
 }
 
-esp_err_t SerialHandler::setupUart(const int baud_rate, const int tx_pin, const int rx_pin) {
+esp_err_t SerialHandler::setupUart(const int baud_rate, const int tx_pin, const int rx_pin)
+{
     uart_config_t uart_config = {};
     uart_config.baud_rate = baud_rate;
     uart_config.data_bits = UART_DATA_8_BITS;
@@ -81,15 +84,17 @@ esp_err_t SerialHandler::setupUart(const int baud_rate, const int tx_pin, const 
     return ESP_OK;
 }
 
-bool SerialHandler::hasMessage() const {
+bool SerialHandler::hasMessage() const
+{
     portENTER_CRITICAL(&m_queueSpinlock);
     const bool hasMsg = m_count > 0;
     portEXIT_CRITICAL(&m_queueSpinlock);
     return hasMsg;
 }
 
-std::pair<esp_err_t, std::string> SerialHandler::getMessage() {
-    clearExpiredMessages();  // Remove stale messages before processing
+std::pair<esp_err_t, std::string> SerialHandler::getMessage()
+{
+    clearExpiredMessages(); // Remove stale messages before processing
 
     // Take snapshot of queue state under lock
     portENTER_CRITICAL(&m_queueSpinlock);
@@ -113,8 +118,9 @@ std::pair<esp_err_t, std::string> SerialHandler::getMessage() {
     return {ESP_OK, message};
 }
 
-std::pair<esp_err_t, std::string_view> SerialHandler::getMessageView() {
-    clearExpiredMessages();  // Remove stale messages before processing
+std::pair<esp_err_t, std::string_view> SerialHandler::getMessageView()
+{
+    clearExpiredMessages(); // Remove stale messages before processing
 
     // All queue access and buffer modification under lock
     portENTER_CRITICAL(&m_queueSpinlock);
@@ -148,45 +154,32 @@ std::pair<esp_err_t, std::string_view> SerialHandler::getMessageView() {
     if (msgAge > 0) {
         const auto ageUs = static_cast<uint64_t>(msgAge);
         uint64_t prevMax = maxDequeueAgeUs_.load(std::memory_order_relaxed);
-        while (ageUs > prevMax &&
-               !maxDequeueAgeUs_.compare_exchange_weak(prevMax, ageUs, std::memory_order_relaxed)) {
+        while (ageUs > prevMax && !maxDequeueAgeUs_.compare_exchange_weak(prevMax, ageUs, std::memory_order_relaxed)) {
         }
         totalDequeueAgeUs_.fetch_add(ageUs, std::memory_order_relaxed);
         totalDequeued_.fetch_add(1, std::memory_order_relaxed);
     }
 
-    ESP_LOGV(TAG, "UART %d: Returning queued message view (len=%zu, q=%zu, age=%lldus)", m_uart_num, view.length(), remainingCount, (long long)msgAge);
+    ESP_LOGV(TAG, "UART %d: Returning queued message view (len=%zu, q=%zu, age=%lldus)", m_uart_num, view.length(),
+             remainingCount, (long long)msgAge);
 
     return {ESP_OK, view};
 }
 
-void SerialHandler::recordSendFailure(esp_err_t error,
-                                      const char* reason,
-                                      size_t attemptedLen,
-                                      esp_log_level_t level) {
+void SerialHandler::recordSendFailure(esp_err_t error, const char *reason, size_t attemptedLen, esp_log_level_t level)
+{
     const uint32_t count = sendFailures_.fetch_add(1) + 1;
-    const char* errName = esp_err_to_name(error);
+    const char *errName = esp_err_to_name(error);
 
     if (level == ESP_LOG_WARN) {
-        ESP_LOGW(TAG,
-                 "UART%d TX drop #%u (%s, bytes=%zu): %s",
-                 m_uart_num,
-                 count,
-                 reason,
-                 attemptedLen,
-                 errName);
+        ESP_LOGW(TAG, "UART%d TX drop #%u (%s, bytes=%zu): %s", m_uart_num, count, reason, attemptedLen, errName);
     } else {
-        ESP_LOGE(TAG,
-                 "UART%d TX drop #%u (%s, bytes=%zu): %s",
-                 m_uart_num,
-                 count,
-                 reason,
-                 attemptedLen,
-                 errName);
+        ESP_LOGE(TAG, "UART%d TX drop #%u (%s, bytes=%zu): %s", m_uart_num, count, reason, attemptedLen, errName);
     }
 }
 
-size_t SerialHandler::snapshotLastSentFrame(char (&out)[MAX_MESSAGE_LENGTH + 1]) const {
+size_t SerialHandler::snapshotLastSentFrame(char (&out)[MAX_MESSAGE_LENGTH + 1]) const
+{
     RtosLockGuard<RtosMutex> txLock(m_txMutex);
     const size_t n = lastSentFrameLen_ > MAX_MESSAGE_LENGTH ? MAX_MESSAGE_LENGTH : lastSentFrameLen_;
     memcpy(out, lastSentFrame_, n);
@@ -194,50 +187,43 @@ size_t SerialHandler::snapshotLastSentFrame(char (&out)[MAX_MESSAGE_LENGTH + 1])
     return n;
 }
 
-esp_err_t SerialHandler::sendMessage(const std::string_view message) {
+esp_err_t SerialHandler::sendMessage(const std::string_view message)
+{
     const bool needs_terminator = message.empty() || message.back() != END_MARKER;
     const size_t total_len = message.length() + (needs_terminator ? 1 : 0);
 
     if (total_len > TX_BUF_SIZE) {
-        recordSendFailure(ESP_ERR_INVALID_SIZE,
-                          "payload too large",
-                          total_len,
-                          ESP_LOG_ERROR);
+        recordSendFailure(ESP_ERR_INVALID_SIZE, "payload too large", total_len, ESP_LOG_ERROR);
         return ESP_ERR_INVALID_SIZE;
     }
 
     if (!message.empty()) {
         // Log radio UART TX at INFO, skip periodic SM/PS polling noise
         if (m_uart_num == UART_NUM_1) {
-            const bool periodic = (message.length() >= 2 &&
-                ((message[0] == 'S' && message[1] == 'M') ||
-                 (message[0] == 'P' && message[1] == 'S')));
+            const bool periodic = (message.length() >= 2 && ((message[0] == 'S' && message[1] == 'M') ||
+                                                             (message[0] == 'P' && message[1] == 'S')));
             if (!periodic) {
-                ESP_LOGV(TAG, "UART1 TX: '%.*s%s' (%zu bytes)",
-                         static_cast<int>(message.length()), message.data(),
-                         needs_terminator ? ";" : "",
-                         total_len);
+                ESP_LOGV(TAG, "UART1 TX: '%.*s%s' (%zu bytes)", static_cast<int>(message.length()), message.data(),
+                         needs_terminator ? ";" : "", total_len);
             }
         } else {
-            ESP_LOGV(TAG, "UART%d TX: '%.*s%s' (%zu bytes)", m_uart_num,
-                     static_cast<int>(message.length()), message.data(),
-                     needs_terminator ? ";" : "",
-                     total_len);
+            ESP_LOGV(TAG, "UART%d TX: '%.*s%s' (%zu bytes)", m_uart_num, static_cast<int>(message.length()),
+                     message.data(), needs_terminator ? ";" : "", total_len);
         }
 
         if (m_uart_num == UART_NUM_1) {
             const unsigned char first = static_cast<unsigned char>(message.front());
             if (!(first >= 'A' && first <= 'Z')) {
-                ESP_LOGE(TAG, "UART%d TX anomaly: leading byte 0x%02X for frame '%.*s'",
-                         m_uart_num, first, static_cast<int>(message.length()), message.data());
+                ESP_LOGE(TAG, "UART%d TX anomaly: leading byte 0x%02X for frame '%.*s'", m_uart_num, first,
+                         static_cast<int>(message.length()), message.data());
             }
         }
 
         // Check for control characters
         for (size_t i = 0; i < message.length(); i++) {
             if (message[i] < 32 && message[i] != ';') {
-                ESP_LOGW(TAG, "UART%d TX WARNING: Control char at pos %zu: 0x%02X",
-                         m_uart_num, i, static_cast<uint8_t>(message[i]));
+                ESP_LOGW(TAG, "UART%d TX WARNING: Control char at pos %zu: 0x%02X", m_uart_num, i,
+                         static_cast<uint8_t>(message[i]));
             }
         }
     }
@@ -251,19 +237,13 @@ esp_err_t SerialHandler::sendMessage(const std::string_view message) {
     size_t tx_buffer_free = 0;
     esp_err_t space_check = uart_get_tx_buffer_free_size(m_uart_num, &tx_buffer_free);
     if (space_check != ESP_OK) {
-        recordSendFailure(space_check,
-                          "tx buffer query failed",
-                          total_len,
-                          ESP_LOG_ERROR);
+        recordSendFailure(space_check, "tx buffer query failed", total_len, ESP_LOG_ERROR);
         return space_check;
     }
 
     const size_t required_space = total_len;
     if (tx_buffer_free < required_space) {
-        recordSendFailure(ESP_ERR_NO_MEM,
-                          "tx buffer full",
-                          required_space,
-                          ESP_LOG_WARN);
+        recordSendFailure(ESP_ERR_NO_MEM, "tx buffer full", required_space, ESP_LOG_WARN);
         return ESP_ERR_NO_MEM;
     }
 
@@ -271,10 +251,7 @@ esp_err_t SerialHandler::sendMessage(const std::string_view message) {
     if (!message.empty()) {
         const int bw = uart_write_bytes(m_uart_num, message.data(), message.length());
         if (bw != static_cast<int>(message.length())) {
-            recordSendFailure(ESP_FAIL,
-                              "uart write failed (body)",
-                              message.length(),
-                              ESP_LOG_ERROR);
+            recordSendFailure(ESP_FAIL, "uart write failed (body)", message.length(), ESP_LOG_ERROR);
             return ESP_FAIL;
         }
         written += bw;
@@ -285,10 +262,7 @@ esp_err_t SerialHandler::sendMessage(const std::string_view message) {
         const int bw = uart_write_bytes(m_uart_num, &term, 1);
 
         if (bw != 1) {
-            recordSendFailure(ESP_FAIL,
-                              "uart write failed (terminator)",
-                              1,
-                              ESP_LOG_ERROR);
+            recordSendFailure(ESP_FAIL, "uart write failed (terminator)", 1, ESP_LOG_ERROR);
             return ESP_FAIL;
         }
         written += bw;
@@ -309,7 +283,8 @@ esp_err_t SerialHandler::sendMessage(const std::string_view message) {
     return ESP_OK;
 }
 
-void SerialHandler::processReceivedData(const uint8_t *data, const size_t len) {
+void SerialHandler::processReceivedData(const uint8_t *data, const size_t len)
+{
     // Enhanced RX logging for error tracking
     if (len > 0) {
         // First pass: scan for bare error frames WITHOUT building string (cheap)
@@ -326,7 +301,7 @@ void SerialHandler::processReceivedData(const uint8_t *data, const size_t len) {
 
         std::string rxStr;
         if (needsLogging) {
-            rxStr.assign(reinterpret_cast<const char*>(data), len);
+            rxStr.assign(reinterpret_cast<const char *>(data), len);
         }
 
         if (hasEOError) {
@@ -336,8 +311,7 @@ void SerialHandler::processReceivedData(const uint8_t *data, const size_t len) {
                 snapshotLastSentFrame(lastTx);
                 const uint64_t lastTs = lastSentTimestampUs_.load(std::memory_order_relaxed);
                 const double deltaMs = lastTs ? (esp_timer_get_time() - lastTs) / 1000.0 : -1.0;
-                ESP_LOGI(TAG, "UART%d last TX before error: '%s' (%.1f ms ago)",
-                         m_uart_num, lastTx, deltaMs);
+                ESP_LOGI(TAG, "UART%d last TX before error: '%s' (%.1f ms ago)", m_uart_num, lastTx, deltaMs);
             }
             if (esp_log_level_get(TAG) >= ESP_LOG_VERBOSE) {
                 printf("UART%d RX HEX:", m_uart_num);
@@ -377,8 +351,7 @@ void SerialHandler::processReceivedData(const uint8_t *data, const size_t len) {
 
             // Build informative message
             if (!precedingCmd.empty() || !followingCmd.empty()) {
-                ESP_LOGD(TAG, "UART%d '?;' error - preceding response: '%s', following: '%s'",
-                         m_uart_num,
+                ESP_LOGD(TAG, "UART%d '?;' error - preceding response: '%s', following: '%s'", m_uart_num,
                          precedingCmd.empty() ? "(none)" : precedingCmd.c_str(),
                          followingCmd.empty() ? "(none)" : followingCmd.c_str());
             }
@@ -389,8 +362,7 @@ void SerialHandler::processReceivedData(const uint8_t *data, const size_t len) {
                 if (lastTxLen > 0) {
                     const uint64_t lastTs = lastSentTimestampUs_.load(std::memory_order_relaxed);
                     const double deltaMs = lastTs ? (esp_timer_get_time() - lastTs) / 1000.0 : -1.0;
-                    ESP_LOGD(TAG, "UART%d last TX: '%s' (%.1f ms ago)",
-                             m_uart_num, lastTx, deltaMs);
+                    ESP_LOGD(TAG, "UART%d last TX: '%s' (%.1f ms ago)", m_uart_num, lastTx, deltaMs);
                 }
             }
         } else if (esp_log_level_get(TAG) >= ESP_LOG_DEBUG) {
@@ -405,13 +377,14 @@ void SerialHandler::processReceivedData(const uint8_t *data, const size_t len) {
         const CatFrameEvent event =
             m_assembler.push(data[i], [this](const std::string_view frame) { queueFrame(frame); });
         if (event == CatFrameEvent::Overflow) {
-            ESP_LOGW(TAG, "UART %d: Frame exceeds %zu bytes without terminator, discarding until next ';'",
-                     m_uart_num, MAX_MESSAGE_LENGTH);
+            ESP_LOGW(TAG, "UART %d: Frame exceeds %zu bytes without terminator, discarding until next ';'", m_uart_num,
+                     MAX_MESSAGE_LENGTH);
         }
     }
 }
 
-bool SerialHandler::acceptRxByte(const uint8_t byte, const size_t pos) const {
+bool SerialHandler::acceptRxByte(const uint8_t byte, const size_t pos) const
+{
     const char inChar = static_cast<char>(byte);
 
     // Skip non-printable control characters except ';' which is our frame marker
@@ -420,9 +393,8 @@ bool SerialHandler::acceptRxByte(const uint8_t byte, const size_t pos) const {
             // Carriage return / newline often appear on WAN/TCP bridges; ignore quietly
             ESP_LOGD(TAG, "UART %d: Ignoring CR/LF at pos %zu", m_uart_num, pos);
         } else {
-            const char* device_name = (m_uart_num == UART_NUM_1) ? "Radio" : "Display";
-            ESP_LOGV(TAG, "%s UART %d: Skipping invalid char 0x%02X at pos %zu", device_name, m_uart_num,
-                     byte, pos);
+            const char *device_name = (m_uart_num == UART_NUM_1) ? "Radio" : "Display";
+            ESP_LOGV(TAG, "%s UART %d: Skipping invalid char 0x%02X at pos %zu", device_name, m_uart_num, byte, pos);
         }
         return false;
     }
@@ -430,8 +402,7 @@ bool SerialHandler::acceptRxByte(const uint8_t byte, const size_t pos) const {
     // On Radio UART, valid CAT responses start with uppercase letter or '?'.
     // Reject lowercase/garbage start chars (and a bare ';') that would only
     // fill the frame buffer.
-    if (m_uart_num == UART_NUM_1 && m_assembler.atFrameStart() &&
-        !(inChar >= 'A' && inChar <= 'Z') && inChar != '?') {
+    if (m_uart_num == UART_NUM_1 && m_assembler.atFrameStart() && !(inChar >= 'A' && inChar <= 'Z') && inChar != '?') {
         return false;
     }
     return true;
@@ -440,7 +411,8 @@ bool SerialHandler::acceptRxByte(const uint8_t byte, const size_t pos) const {
 namespace {
 // Offset of the first valid CAT command start in a ';'-terminated frame, or
 // npos. Handles fragments like "006;SM00007;" whose head is a broken frame.
-size_t findCommandStart(const std::string_view frame) {
+size_t findCommandStart(const std::string_view frame)
+{
     for (size_t pos = 0; pos + 1 < frame.size(); pos++) {
         const std::string_view rest = frame.substr(pos);
         // Known short responses
@@ -448,8 +420,7 @@ size_t findCommandStart(const std::string_view frame) {
             return pos;
         }
         // Standard CAT command (2+ letters followed by data and ';')
-        if (rest.size() >= 3 &&
-            std::isalpha(static_cast<unsigned char>(frame[pos])) &&
+        if (rest.size() >= 3 && std::isalpha(static_cast<unsigned char>(frame[pos])) &&
             std::isalpha(static_cast<unsigned char>(frame[pos + 1]))) {
             return pos;
         }
@@ -458,7 +429,8 @@ size_t findCommandStart(const std::string_view frame) {
 }
 } // namespace
 
-void SerialHandler::queueFrame(const std::string_view frame) {
+void SerialHandler::queueFrame(const std::string_view frame)
+{
     if (frame.size() <= 1) {
         // Only ';' - this is likely a wakeup command or framing artifact
         ESP_LOGD(TAG, "UART %d: Standalone semicolon (wakeup/framing)", m_uart_num);
@@ -470,13 +442,12 @@ void SerialHandler::queueFrame(const std::string_view frame) {
         // No valid command start precedes this ';'. The bytes are a malformed
         // fragment (line noise or a mid-frame splice): drop the whole fragment
         // so the next frame starts clean on a real boundary.
-        ESP_LOGD(TAG, "UART %d: No valid command before ';', discarding fragment: '%.*s' (len=%zu)",
-                 m_uart_num, static_cast<int>(frame.size()), frame.data(), frame.size());
+        ESP_LOGD(TAG, "UART %d: No valid command before ';', discarding fragment: '%.*s' (len=%zu)", m_uart_num,
+                 static_cast<int>(frame.size()), frame.data(), frame.size());
         return;
     }
     if (cmd_start > 0) {
-        ESP_LOGD(TAG, "UART %d: Discarding %zu bytes of fragments before valid command",
-                 m_uart_num, cmd_start);
+        ESP_LOGD(TAG, "UART %d: Discarding %zu bytes of fragments before valid command", m_uart_num, cmd_start);
     }
 
     // '?;' frames are queued like any other valid response.
@@ -513,9 +484,8 @@ void SerialHandler::queueFrame(const std::string_view frame) {
 
     // Update high watermark (lock-free, relaxed)
     uint32_t prevHW = queueHighWatermark_.load(std::memory_order_relaxed);
-    while (queueCount > prevHW &&
-           !queueHighWatermark_.compare_exchange_weak(prevHW, static_cast<uint32_t>(queueCount),
-                                                      std::memory_order_relaxed)) {
+    while (queueCount > prevHW && !queueHighWatermark_.compare_exchange_weak(prevHW, static_cast<uint32_t>(queueCount),
+                                                                             std::memory_order_relaxed)) {
     }
 
     // Logging outside critical section (from the local view: the slot may be
@@ -527,12 +497,11 @@ void SerialHandler::queueFrame(const std::string_view frame) {
     if (m_uart_num == UART_NUM_1) {
         const bool periodic = cmd.substr(0, 2) == "SM" || cmd.substr(0, 2) == "PS";
         if (!periodic) {
-            ESP_LOGV(TAG, "UART1 RX queued: '%.*s' (len=%zu)",
-                     static_cast<int>(copyLen), cmd.data(), copyLen);
+            ESP_LOGV(TAG, "UART1 RX queued: '%.*s' (len=%zu)", static_cast<int>(copyLen), cmd.data(), copyLen);
         }
     } else {
-        ESP_LOGD(TAG, "UART %d: Queued valid message: '%.*s' (len=%zu, q=%zu)",
-                 m_uart_num, static_cast<int>(copyLen), cmd.data(), copyLen, queueCount);
+        ESP_LOGD(TAG, "UART %d: Queued valid message: '%.*s' (len=%zu, q=%zu)", m_uart_num, static_cast<int>(copyLen),
+                 cmd.data(), copyLen, queueCount);
     }
 
     // Notify higher level (if registered) that a complete frame is available
@@ -541,18 +510,20 @@ void SerialHandler::queueFrame(const std::string_view frame) {
     }
 }
 
-void SerialHandler::markRxLoss() {
+void SerialHandler::markRxLoss()
+{
     // Bytes before the gap must never splice onto bytes after it ("FA000140" +
     // "71000;" would read as a frequency the radio never sent).
     m_assembler.markRxLoss();
     m_lastRxByte = kRxGapByte;
 }
 
-void SerialHandler::clearExpiredMessages() {
+void SerialHandler::clearExpiredMessages()
+{
     portENTER_CRITICAL(&m_queueSpinlock);
     if (m_count == 0) {
         portEXIT_CRITICAL(&m_queueSpinlock);
-        return;  // Nothing to clear
+        return; // Nothing to clear
     }
 
     const int64_t currentTime = esp_timer_get_time();
@@ -564,7 +535,7 @@ void SerialHandler::clearExpiredMessages() {
         const int64_t age = currentTime - headSlot.timestamp;
 
         if (age < QUEUE_TIMEOUT_US) {
-            break;  // First non-expired message found, stop clearing
+            break; // First non-expired message found, stop clearing
         }
 
         // Message is expired, remove it
@@ -578,12 +549,12 @@ void SerialHandler::clearExpiredMessages() {
 
     if (cleared > 0) {
         totalExpired_.fetch_add(static_cast<uint32_t>(cleared), std::memory_order_relaxed);
-        ESP_LOGD(TAG, "UART %d: Cleared %zu expired messages (queue now: %zu)",
-                 m_uart_num, cleared, remainingCount);
+        ESP_LOGD(TAG, "UART %d: Cleared %zu expired messages (queue now: %zu)", m_uart_num, cleared, remainingCount);
     }
 }
 
-void SerialHandler::uartEventTask(void *pvParameters) {
+void SerialHandler::uartEventTask(void *pvParameters)
+{
     const auto handler = static_cast<SerialHandler *>(pvParameters);
     uart_event_t event;
     auto dtmp = static_cast<uint8_t *>(heap_caps_malloc(RX_BUF_SIZE, MALLOC_CAP_8BIT));
@@ -600,53 +571,53 @@ void SerialHandler::uartEventTask(void *pvParameters) {
         if (xQueueReceive(handler->m_uartQueue, &event, portMAX_DELAY)) {
             ESP_LOGV(TAG, "UART %d event received: type=%d, size=%d", handler->m_uart_num, event.type, event.size);
             switch (event.type) {
-                case UART_DATA: {
-                    // Drain what is buffered now instead of event.size bytes: after an
-                    // overflow flush/queue reset the ring buffer and the event sizes no
-                    // longer match, and a blocking read of event.size would lag behind
-                    // or stall. Later events find the buffer empty and read nothing.
-                    size_t buffered = 0;
-                    if (uart_get_buffered_data_len(handler->m_uart_num, &buffered) != ESP_OK || buffered == 0) {
-                        break;
-                    }
-                    const size_t toRead = std::min(buffered, RX_BUF_SIZE);
-                    const int bytesRead = uart_read_bytes(handler->m_uart_num, dtmp, toRead, 0);
-                    if (bytesRead > 0) {
+            case UART_DATA: {
+                // Drain what is buffered now instead of event.size bytes: after an
+                // overflow flush/queue reset the ring buffer and the event sizes no
+                // longer match, and a blocking read of event.size would lag behind
+                // or stall. Later events find the buffer empty and read nothing.
+                size_t buffered = 0;
+                if (uart_get_buffered_data_len(handler->m_uart_num, &buffered) != ESP_OK || buffered == 0) {
+                    break;
+                }
+                const size_t toRead = std::min(buffered, RX_BUF_SIZE);
+                const int bytesRead = uart_read_bytes(handler->m_uart_num, dtmp, toRead, 0);
+                if (bytesRead > 0) {
 #ifdef SERIAL_HANDLER_HEXDUMP_DEBUG
-                        ESP_LOG_BUFFER_HEXDUMP(TAG, dtmp, bytesRead, ESP_LOG_VERBOSE);
+                    ESP_LOG_BUFFER_HEXDUMP(TAG, dtmp, bytesRead, ESP_LOG_VERBOSE);
 #endif
-                        handler->processReceivedData(dtmp, static_cast<size_t>(bytesRead));
-                    } else if (bytesRead < 0) {
-                        ESP_LOGW(TAG, "UART %d: uart_read_bytes failed", handler->m_uart_num);
-                    }
-                    break;
+                    handler->processReceivedData(dtmp, static_cast<size_t>(bytesRead));
+                } else if (bytesRead < 0) {
+                    ESP_LOGW(TAG, "UART %d: uart_read_bytes failed", handler->m_uart_num);
                 }
-                case UART_FIFO_OVF:
-                    ESP_LOGW(TAG, "UART %d hw fifo overflow", handler->m_uart_num);
-                    uart_flush_input(handler->m_uart_num);
-                    xQueueReset(handler->m_uartQueue);
-                    handler->markRxLoss();
-                    break;
-                case UART_BUFFER_FULL:
-                    ESP_LOGW(TAG, "UART %d ring buffer full", handler->m_uart_num);
-                    uart_flush_input(handler->m_uart_num);
-                    xQueueReset(handler->m_uartQueue);
-                    handler->markRxLoss();
-                    break;
-                case UART_BREAK: {
-                    const char* device_name = (handler->m_uart_num == UART_NUM_1) ? "Radio" : "Display";
-                    ESP_LOGW(TAG, "%s UART %d rx break", device_name, handler->m_uart_num);
-                    break;
-                }
-                case UART_PARITY_ERR:
-                    ESP_LOGW(TAG, "UART %d parity error", handler->m_uart_num);
-                    break;
-                case UART_FRAME_ERR:
-                    ESP_LOGW(TAG, "UART %d frame error", handler->m_uart_num);
-                    break;
-                default:
-                    ESP_LOGW(TAG, "UART %d unknown event type: %d", handler->m_uart_num, event.type);
-                    break;
+                break;
+            }
+            case UART_FIFO_OVF:
+                ESP_LOGW(TAG, "UART %d hw fifo overflow", handler->m_uart_num);
+                uart_flush_input(handler->m_uart_num);
+                xQueueReset(handler->m_uartQueue);
+                handler->markRxLoss();
+                break;
+            case UART_BUFFER_FULL:
+                ESP_LOGW(TAG, "UART %d ring buffer full", handler->m_uart_num);
+                uart_flush_input(handler->m_uart_num);
+                xQueueReset(handler->m_uartQueue);
+                handler->markRxLoss();
+                break;
+            case UART_BREAK: {
+                const char *device_name = (handler->m_uart_num == UART_NUM_1) ? "Radio" : "Display";
+                ESP_LOGW(TAG, "%s UART %d rx break", device_name, handler->m_uart_num);
+                break;
+            }
+            case UART_PARITY_ERR:
+                ESP_LOGW(TAG, "UART %d parity error", handler->m_uart_num);
+                break;
+            case UART_FRAME_ERR:
+                ESP_LOGW(TAG, "UART %d frame error", handler->m_uart_num);
+                break;
+            default:
+                ESP_LOGW(TAG, "UART %d unknown event type: %d", handler->m_uart_num, event.type);
+                break;
             }
         }
     }
@@ -656,7 +627,8 @@ void SerialHandler::uartEventTask(void *pvParameters) {
     vTaskDelete(nullptr);
 }
 
-SerialHandler::QueueStats SerialHandler::resetQueueStats() {
+SerialHandler::QueueStats SerialHandler::resetQueueStats()
+{
     QueueStats stats{};
     stats.highWatermark = queueHighWatermark_.exchange(0, std::memory_order_relaxed);
     stats.expired = totalExpired_.exchange(0, std::memory_order_relaxed);

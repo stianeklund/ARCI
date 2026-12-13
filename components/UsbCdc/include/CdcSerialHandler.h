@@ -44,8 +44,8 @@ private:
     uint8_t m_instance;
     CatFrameAssembler<MAX_FRAME_LENGTH> m_assembler;
     uint8_t m_rxChunk[RX_CHUNK_SIZE] = {};
-    size_t m_rxChunkLen = 0;  // bytes read into m_rxChunk
-    size_t m_rxChunkPos = 0;  // bytes of m_rxChunk already fed to m_assembler
+    size_t m_rxChunkLen = 0; // bytes read into m_rxChunk
+    size_t m_rxChunkPos = 0; // bytes of m_rxChunk already fed to m_assembler
     // Frame returned by getMessageView() (leading control bytes trimmed);
     // valid until the next call.
     char m_frame[MAX_FRAME_LENGTH] = {};

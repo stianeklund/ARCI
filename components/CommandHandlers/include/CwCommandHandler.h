@@ -25,63 +25,60 @@ public:
     CwCommandHandler();
 
     // ICommandHandler interface
-    bool handleCommand(const RadioCommand &command,
-                       ISerialChannel &radioSerial,
-                       ISerialChannel &usbSerial,
+    bool handleCommand(const RadioCommand &command, ISerialChannel &radioSerial, ISerialChannel &usbSerial,
                        RadioManager &radioManager) override;
 
 private:
     // CW operation commands
-    bool handleKS(const RadioCommand& command, ISerialChannel& radioSerial,
-                  ISerialChannel& usbSerial, RadioManager& radioManager);
-    bool handleSD(const RadioCommand& command, ISerialChannel& radioSerial,
-                  ISerialChannel& usbSerial, RadioManager& radioManager);
-    bool handleKY(const RadioCommand& command, ISerialChannel& radioSerial,
-                  ISerialChannel& usbSerial, RadioManager& radioManager);
-    bool handleCA(const RadioCommand& command, ISerialChannel& radioSerial,
-                  ISerialChannel& usbSerial, RadioManager& radioManager);
-    
+    bool handleKS(const RadioCommand &command, ISerialChannel &radioSerial, ISerialChannel &usbSerial,
+                  RadioManager &radioManager);
+    bool handleSD(const RadioCommand &command, ISerialChannel &radioSerial, ISerialChannel &usbSerial,
+                  RadioManager &radioManager);
+    bool handleKY(const RadioCommand &command, ISerialChannel &radioSerial, ISerialChannel &usbSerial,
+                  RadioManager &radioManager);
+    bool handleCA(const RadioCommand &command, ISerialChannel &radioSerial, ISerialChannel &usbSerial,
+                  RadioManager &radioManager);
+
     // Morse code decoder command (unified)
-    bool handleCD(const RadioCommand& command, ISerialChannel& radioSerial,
-                  ISerialChannel& usbSerial, RadioManager& radioManager);
-    
+    bool handleCD(const RadioCommand &command, ISerialChannel &radioSerial, ISerialChannel &usbSerial,
+                  RadioManager &radioManager);
+
     // Private helper methods for CD subcommands
 private:
-    bool handleCD0(const RadioCommand& command, ISerialChannel& radioSerial,
-                   ISerialChannel& usbSerial, RadioManager& radioManager);
-    bool handleCD1(const RadioCommand& command, ISerialChannel& radioSerial,
-                   ISerialChannel& usbSerial, RadioManager& radioManager);
-    bool handleCD2(const RadioCommand& command, ISerialChannel& radioSerial,
-                   ISerialChannel& usbSerial, RadioManager& radioManager);
+    bool handleCD0(const RadioCommand &command, ISerialChannel &radioSerial, ISerialChannel &usbSerial,
+                   RadioManager &radioManager);
+    bool handleCD1(const RadioCommand &command, ISerialChannel &radioSerial, ISerialChannel &usbSerial,
+                   RadioManager &radioManager);
+    bool handleCD2(const RadioCommand &command, ISerialChannel &radioSerial, ISerialChannel &usbSerial,
+                   RadioManager &radioManager);
 
 public:
-
     // Helper functions
-    int parseSpeed(const RadioCommand& command) const;
-    int parseDelay(const RadioCommand& command) const;
-    int parseThreshold(const RadioCommand& command) const;
+    int parseSpeed(const RadioCommand &command) const;
+    int parseDelay(const RadioCommand &command) const;
+    int parseThreshold(const RadioCommand &command) const;
     bool isValidSpeed(int speed) const;
     bool isValidDelay(int delay) const;
     bool isValidThreshold(int threshold) const;
     bool isValidMorseText(std::string_view text) const;
 
     // Constants for CW operation
-    static constexpr int MIN_CW_SPEED = 4;     // 4 WPM minimum
-    static constexpr int MAX_CW_SPEED = 60;    // 60 WPM maximum
+    static constexpr int MIN_CW_SPEED = 4;      // 4 WPM minimum
+    static constexpr int MAX_CW_SPEED = 60;     // 60 WPM maximum
     static constexpr int DEFAULT_CW_SPEED = 20; // 20 WPM default
-    
-    static constexpr int MIN_BREAK_IN_DELAY = 0;    // 0 = full break-in (spec SD P1 0000-1000)
-    static constexpr int MAX_BREAK_IN_DELAY = 1000; // 1000ms maximum
+
+    static constexpr int MIN_BREAK_IN_DELAY = 0;       // 0 = full break-in (spec SD P1 0000-1000)
+    static constexpr int MAX_BREAK_IN_DELAY = 1000;    // 1000ms maximum
     static constexpr int DEFAULT_BREAK_IN_DELAY = 100; // 100ms default
-    
-    static constexpr int MIN_DECODER_THRESHOLD = 1;  // Minimum threshold
-    static constexpr int MAX_DECODER_THRESHOLD = 20; // Maximum threshold
+
+    static constexpr int MIN_DECODER_THRESHOLD = 1;      // Minimum threshold
+    static constexpr int MAX_DECODER_THRESHOLD = 20;     // Maximum threshold
     static constexpr int DEFAULT_DECODER_THRESHOLD = 10; // Default threshold
-    
+
     // Maximum length for KY command text
     static constexpr size_t MAX_MORSE_TEXT_LENGTH = 24;
-    
-    static constexpr const char* TAG = "CwCommandHandler";
+
+    static constexpr const char *TAG = "CwCommandHandler";
 };
 
 } // namespace radio

@@ -10,17 +10,14 @@
 namespace radio {
 
 MemoryCommandHandler::MemoryCommandHandler()
-    : BaseCommandHandler({
-        "MC", "MW", "MR", "QI", "QD", "QR", "SV"
-    }, "Memory & Channel Management Commands") {
-}
+    : BaseCommandHandler({"MC", "MW", "MR", "QI", "QD", "QR", "SV"}, "Memory & Channel Management Commands")
+{}
 
-bool MemoryCommandHandler::handleCommand(const RadioCommand& command,
-                                         ISerialChannel& radioSerial,
-                                         ISerialChannel& usbSerial,
-                                         RadioManager& radioManager) {
+bool MemoryCommandHandler::handleCommand(const RadioCommand &command, ISerialChannel &radioSerial,
+                                         ISerialChannel &usbSerial, RadioManager &radioManager)
+{
     ESP_LOGV(MemoryCommandHandler::TAG, "Handling memory command: %s", command.describe().c_str());
-    
+
     if (command.command == "MC") {
         return handleMC(command, radioSerial, usbSerial, radioManager);
     }
@@ -46,14 +43,13 @@ bool MemoryCommandHandler::handleCommand(const RadioCommand& command,
     return false;
 }
 
-bool MemoryCommandHandler::handleMC(const RadioCommand& command,
-                                    ISerialChannel& radioSerial,
-                                    ISerialChannel& usbSerial,
-                                    RadioManager& radioManager) {
-    auto& state = radioManager.getState();
-    
+bool MemoryCommandHandler::handleMC(const RadioCommand &command, ISerialChannel &radioSerial, ISerialChannel &usbSerial,
+                                    RadioManager &radioManager)
+{
+    auto &state = radioManager.getState();
+
     // Handle query (MC;)
-        if (isQuery(command)) {
+    if (isQuery(command)) {
         if (shouldSendToRadio(command)) {
             radioManager.getState().queryTracker.recordQuery("MC", esp_timer_get_time());
             sendToRadio(radioSerial, buildCommand("MC"));
@@ -65,110 +61,106 @@ bool MemoryCommandHandler::handleMC(const RadioCommand& command,
         }
         return true;
     }
-    
+
     switch (command.type) {
-        case CommandType::Set: {
-            auto memChannel = parseMemoryChannel(command);
-            if (!memChannel.valid || memChannel.channel < MIN_MEMORY_CHANNEL || 
-                memChannel.channel > MAX_MEMORY_CHANNEL) {
-                ESP_LOGW(MemoryCommandHandler::TAG, "Invalid memory channel: %d", memChannel.channel);
-                return false;
-            }
-            
-            // Update local state
+    case CommandType::Set: {
+        auto memChannel = parseMemoryChannel(command);
+        if (!memChannel.valid || memChannel.channel < MIN_MEMORY_CHANNEL || memChannel.channel > MAX_MEMORY_CHANNEL) {
+            ESP_LOGW(MemoryCommandHandler::TAG, "Invalid memory channel: %d", memChannel.channel);
+            return false;
+        }
+
+        // Update local state
+        state.memoryChannel.store(static_cast<uint16_t>(memChannel.channel));
+        state.commandCache.update("MC", esp_timer_get_time());
+        ESP_LOGD(MemoryCommandHandler::TAG, "Set memory channel to %d", memChannel.channel);
+
+        // Forward to radio if from local source
+        if (shouldSendToRadio(command)) {
+            std::string cmdStr = formatMCResponse(memChannel.channel);
+            radioSerial.sendMessage(cmdStr);
+            ESP_LOGV(MemoryCommandHandler::TAG, "Sent to radio: %s", cmdStr.c_str());
+        }
+        return true;
+    }
+
+    case CommandType::Read:
+        // This case should not be reached with the new query pattern
+        ESP_LOGW(MemoryCommandHandler::TAG, "Unexpected CommandType::Read for MC");
+        return false;
+
+    case CommandType::Answer: {
+        auto memChannel = parseMemoryChannel(command);
+        if (memChannel.valid && memChannel.channel >= MIN_MEMORY_CHANNEL && memChannel.channel <= MAX_MEMORY_CHANNEL) {
             state.memoryChannel.store(static_cast<uint16_t>(memChannel.channel));
             state.commandCache.update("MC", esp_timer_get_time());
-            ESP_LOGD(MemoryCommandHandler::TAG, "Set memory channel to %d", memChannel.channel);
-            
-            // Forward to radio if from local source
-            if (shouldSendToRadio(command)) {
-                std::string cmdStr = formatMCResponse(memChannel.channel);
-                radioSerial.sendMessage(cmdStr);
-                ESP_LOGV(MemoryCommandHandler::TAG, "Sent to radio: %s", cmdStr.c_str());
-            }
-            return true;
+            ESP_LOGD(MemoryCommandHandler::TAG, "Updated memory channel from radio: %d", memChannel.channel);
         }
-        
-        case CommandType::Read:
-            // This case should not be reached with the new query pattern
-            ESP_LOGW(MemoryCommandHandler::TAG, "Unexpected CommandType::Read for MC");
-            return false;
-        
-        case CommandType::Answer: {
-            auto memChannel = parseMemoryChannel(command);
-            if (memChannel.valid && memChannel.channel >= MIN_MEMORY_CHANNEL && 
-                memChannel.channel <= MAX_MEMORY_CHANNEL) {
-                state.memoryChannel.store(static_cast<uint16_t>(memChannel.channel));
-                state.commandCache.update("MC", esp_timer_get_time());
-                ESP_LOGD(MemoryCommandHandler::TAG, "Updated memory channel from radio: %d", memChannel.channel);
-            }
-            
-            // Use unified routing for MC answers
-            std::string response = formatMCResponse(memChannel.channel);
-            routeAnswerResponse(command, response, usbSerial, radioManager);
-            ESP_LOGV(MemoryCommandHandler::TAG, "Routing MC answer: %s", response.c_str());
-            return true;
-        }
-        default: return false;
+
+        // Use unified routing for MC answers
+        std::string response = formatMCResponse(memChannel.channel);
+        routeAnswerResponse(command, response, usbSerial, radioManager);
+        ESP_LOGV(MemoryCommandHandler::TAG, "Routing MC answer: %s", response.c_str());
+        return true;
     }
-    
+    default:
+        return false;
+    }
+
     return false;
 }
 
-bool MemoryCommandHandler::handleMW(const RadioCommand& command,
-                                    ISerialChannel& radioSerial,
-                                    ISerialChannel& usbSerial,
-                                    RadioManager& radioManager) {
+bool MemoryCommandHandler::handleMW(const RadioCommand &command, ISerialChannel &radioSerial, ISerialChannel &usbSerial,
+                                    RadioManager &radioManager)
+{
     // MW - Memory Write: Store current radio settings to specified memory channel
     switch (command.type) {
-        case CommandType::Set: {
-            auto memChannel = parseMemoryChannel(command);
-            if (!memChannel.valid || memChannel.channel < MIN_MEMORY_CHANNEL || 
-                memChannel.channel > MAX_MEMORY_CHANNEL) {
-                ESP_LOGW(MemoryCommandHandler::TAG, "Invalid MW memory channel: %d", memChannel.channel);
-                return false;
-            }
-            
-            ESP_LOGD(MemoryCommandHandler::TAG, "Memory write to channel %d", memChannel.channel);
-            
-            // Forward to radio if from local source
-            if (shouldSendToRadio(command)) {
-                // Forward original MW command with full memory data
-                radioSerial.sendMessage(command.originalMessage);
-                ESP_LOGV(MemoryCommandHandler::TAG, "Sent to radio: %s", command.originalMessage.c_str());
-            }
-            return true;
-        }
-        
-        case CommandType::Answer: {
-            // MW answer - use unified routing
-            auto memChannel = parseMemoryChannel(command);
-            // Format: "0" + 3-digit zero-padded channel
-            std::string param;
-            param.reserve(4);
-            param.push_back('0');
-            param.push_back('0' + (memChannel.channel / 100) % 10);
-            param.push_back('0' + (memChannel.channel / 10) % 10);
-            param.push_back('0' + memChannel.channel % 10);
-            std::string response = buildCommand("MW", param);
-            routeAnswerResponse(command, response, usbSerial, radioManager);
-            ESP_LOGV(MemoryCommandHandler::TAG, "Forwarded MW via routing: %s", response.c_str());
-            return true;
-        }
-        
-        case CommandType::Read:
-            ESP_LOGW(MemoryCommandHandler::TAG, "Unexpected CommandType::Read for MW");
+    case CommandType::Set: {
+        auto memChannel = parseMemoryChannel(command);
+        if (!memChannel.valid || memChannel.channel < MIN_MEMORY_CHANNEL || memChannel.channel > MAX_MEMORY_CHANNEL) {
+            ESP_LOGW(MemoryCommandHandler::TAG, "Invalid MW memory channel: %d", memChannel.channel);
             return false;
-            
-        default:
-            return false;
+        }
+
+        ESP_LOGD(MemoryCommandHandler::TAG, "Memory write to channel %d", memChannel.channel);
+
+        // Forward to radio if from local source
+        if (shouldSendToRadio(command)) {
+            // Forward original MW command with full memory data
+            radioSerial.sendMessage(command.originalMessage);
+            ESP_LOGV(MemoryCommandHandler::TAG, "Sent to radio: %s", command.originalMessage.c_str());
+        }
+        return true;
+    }
+
+    case CommandType::Answer: {
+        // MW answer - use unified routing
+        auto memChannel = parseMemoryChannel(command);
+        // Format: "0" + 3-digit zero-padded channel
+        std::string param;
+        param.reserve(4);
+        param.push_back('0');
+        param.push_back('0' + (memChannel.channel / 100) % 10);
+        param.push_back('0' + (memChannel.channel / 10) % 10);
+        param.push_back('0' + memChannel.channel % 10);
+        std::string response = buildCommand("MW", param);
+        routeAnswerResponse(command, response, usbSerial, radioManager);
+        ESP_LOGV(MemoryCommandHandler::TAG, "Forwarded MW via routing: %s", response.c_str());
+        return true;
+    }
+
+    case CommandType::Read:
+        ESP_LOGW(MemoryCommandHandler::TAG, "Unexpected CommandType::Read for MW");
+        return false;
+
+    default:
+        return false;
     }
 }
 
-bool MemoryCommandHandler::handleMR(const RadioCommand& command,
-                                    ISerialChannel& radioSerial,
-                                    ISerialChannel& usbSerial,
-                                    RadioManager& radioManager) {
+bool MemoryCommandHandler::handleMR(const RadioCommand &command, ISerialChannel &radioSerial, ISerialChannel &usbSerial,
+                                    RadioManager &radioManager)
+{
     // MR - Memory read. Spec has no set form: read MRP1P2P2P2; (P1 = simplex/split,
     // P2 = space-padded channel), answer is the full channel record.
     if (isQuery(command)) {
@@ -198,42 +190,40 @@ bool MemoryCommandHandler::handleMR(const RadioCommand& command,
     return false;
 }
 
-bool MemoryCommandHandler::handleQI(const RadioCommand& command,
-                                    ISerialChannel& radioSerial,
-                                    RadioManager& radioManager) {
+bool MemoryCommandHandler::handleQI(const RadioCommand &command, ISerialChannel &radioSerial,
+                                    RadioManager &radioManager)
+{
     // QI - Quick Memory Store
     ESP_LOGD(MemoryCommandHandler::TAG, "Quick memory store");
-    
+
     // Forward to radio if from local source
     if (shouldSendToRadio(command)) {
         sendToRadio(radioSerial, buildCommand("QI"));
         ESP_LOGV(MemoryCommandHandler::TAG, "Sent QI command to radio");
     }
-    
+
     return true;
 }
 
-bool MemoryCommandHandler::handleQD(const RadioCommand& command,
-                                    ISerialChannel& radioSerial,
-                                    RadioManager& radioManager) {
+bool MemoryCommandHandler::handleQD(const RadioCommand &command, ISerialChannel &radioSerial,
+                                    RadioManager &radioManager)
+{
     // QD - Quick Memory Delete/Clear
     ESP_LOGD(MemoryCommandHandler::TAG, "Quick memory delete");
-    
-    // Forward to radio if from local source  
+
+    // Forward to radio if from local source
     if (shouldSendToRadio(command)) {
         sendToRadio(radioSerial, buildCommand("QD"));
         ESP_LOGV(MemoryCommandHandler::TAG, "Sent QD command to radio");
     }
-    
+
     return true;
 }
 
 
-
-bool MemoryCommandHandler::handleSV(const RadioCommand& command,
-                                    ISerialChannel& radioSerial,
-                                    ISerialChannel& usbSerial,
-                                    RadioManager& radioManager) {
+bool MemoryCommandHandler::handleSV(const RadioCommand &command, ISerialChannel &radioSerial, ISerialChannel &usbSerial,
+                                    RadioManager &radioManager)
+{
     // SV - Memory Transfer (VFO to Memory)
     // This command uses the currently selected memory channel (from MC command).
     if (command.type == CommandType::Set) {
@@ -247,12 +237,13 @@ bool MemoryCommandHandler::handleSV(const RadioCommand& command,
         }
         return true;
     }
-    
+
     // The SV command does not have an Answer type according to the spec.
     return false;
 }
 
-MemoryCommandHandler::MemoryChannel MemoryCommandHandler::parseMemoryChannel(const RadioCommand& command) const {
+MemoryCommandHandler::MemoryChannel MemoryCommandHandler::parseMemoryChannel(const RadioCommand &command) const
+{
     MemoryChannel result = {0, false};
 
     // Parse the channel out of the intact original message rather than the inline
@@ -266,7 +257,7 @@ MemoryCommandHandler::MemoryChannel MemoryCommandHandler::parseMemoryChannel(con
     //
     // The channel field is a right-justified, space-padded number (000-299); parse
     // only its digits so trailing memory data / the ';' terminator are ignored.
-    const std::string& msg = command.originalMessage;
+    const std::string &msg = command.originalMessage;
 
     size_t channelOffset = 2; // default: field immediately after the 2-char command
     if (command.command == "MW") {
@@ -284,9 +275,11 @@ MemoryCommandHandler::MemoryChannel MemoryCommandHandler::parseMemoryChannel(con
     std::string_view field(msg.data() + channelOffset, fieldEnd - channelOffset);
 
     // Skip leading spaces (space-padded field), then keep only leading digits.
-    while (!field.empty() && field.front() == ' ') field.remove_prefix(1);
+    while (!field.empty() && field.front() == ' ')
+        field.remove_prefix(1);
     size_t digits = 0;
-    while (digits < field.size() && field[digits] >= '0' && field[digits] <= '9') ++digits;
+    while (digits < field.size() && field[digits] >= '0' && field[digits] <= '9')
+        ++digits;
     field = field.substr(0, digits);
 
     if (!field.empty()) {
@@ -301,7 +294,8 @@ MemoryCommandHandler::MemoryChannel MemoryCommandHandler::parseMemoryChannel(con
     return result;
 }
 
-std::string MemoryCommandHandler::formatMCResponse(int channel) const {
+std::string MemoryCommandHandler::formatMCResponse(int channel) const
+{
     std::string result;
     result.reserve(7); // "MC" + 3 digits + ";"
     result.append("MC");
@@ -312,10 +306,9 @@ std::string MemoryCommandHandler::formatMCResponse(int channel) const {
     return result;
 }
 
-bool MemoryCommandHandler::handleQR(const RadioCommand &command,
-                                    ISerialChannel &radioSerial,
-                                    ISerialChannel &usbSerial,
-                                    RadioManager &radioManager) {
+bool MemoryCommandHandler::handleQR(const RadioCommand &command, ISerialChannel &radioSerial, ISerialChannel &usbSerial,
+                                    RadioManager &radioManager)
+{
     // QR: Quick memory control/status
     // Read:  QR;
     // Set:   QRP1P2; where P1=0/1 (off/on), P2=0..9 (channel)
@@ -352,8 +345,8 @@ bool MemoryCommandHandler::handleQR(const RadioCommand &command,
         std::string param = getStringParam(command, 0, "");
         int on = -1;
         int ch = 0;
-        if (param.size() >= 2 && std::isdigit(static_cast<unsigned char>(param[0])) && std::isdigit(
-                static_cast<unsigned char>(param[1]))) {
+        if (param.size() >= 2 && std::isdigit(static_cast<unsigned char>(param[0])) &&
+            std::isdigit(static_cast<unsigned char>(param[1]))) {
             on = param[0] - '0';
             ch = param[1] - '0';
         }

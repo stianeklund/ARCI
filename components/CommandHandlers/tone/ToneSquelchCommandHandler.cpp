@@ -5,17 +5,14 @@
 namespace radio {
 
 ToneSquelchCommandHandler::ToneSquelchCommandHandler()
-    : BaseCommandHandler({
-        "TO", "TN", "CT", "SQ", "DQ", "QC", "CN"
-    }, "Tone & Squelch Control Commands") {
-}
+    : BaseCommandHandler({"TO", "TN", "CT", "SQ", "DQ", "QC", "CN"}, "Tone & Squelch Control Commands")
+{}
 
-bool ToneSquelchCommandHandler::handleCommand(const RadioCommand& command,
-                                            ISerialChannel& radioSerial,
-                                            ISerialChannel& usbSerial,
-                                            RadioManager& radioManager) {
+bool ToneSquelchCommandHandler::handleCommand(const RadioCommand &command, ISerialChannel &radioSerial,
+                                              ISerialChannel &usbSerial, RadioManager &radioManager)
+{
     ESP_LOGV(TAG, "Handling tone/squelch command: %s", command.describe().c_str());
-    
+
     if (command.command == "TO") {
         return handleTO(command, radioSerial, usbSerial, radioManager);
     }
@@ -30,12 +27,8 @@ bool ToneSquelchCommandHandler::handleCommand(const RadioCommand& command,
         if (isQuery(command)) {
             // Use same TTL as TN since they share state
             return handleLocalQueryStandard(
-                command, radioSerial, usbSerial, radioManager,
-                "CN", TTL_STATUS,
-                [](const RadioState& st) {
-                    return formatResponse2D("CN", static_cast<int>(st.toneFrequency));
-                }
-            );
+                command, radioSerial, usbSerial, radioManager, "CN", TTL_STATUS,
+                [](const RadioState &st) { return formatResponse2D("CN", static_cast<int>(st.toneFrequency)); });
         }
 
         if (isSet(command)) {
@@ -44,7 +37,7 @@ bool ToneSquelchCommandHandler::handleCommand(const RadioCommand& command,
                 ESP_LOGW(TAG, "Invalid tone number in CN command: %d", toneNumber);
                 return false;
             }
-            auto& state = radioManager.getState();
+            auto &state = radioManager.getState();
             state.toneFrequency = static_cast<uint8_t>(toneNumber);
             if (shouldSendToRadio(command)) {
                 sendToRadio(radioSerial, formatResponse2D("CN", toneNumber));
@@ -55,7 +48,7 @@ bool ToneSquelchCommandHandler::handleCommand(const RadioCommand& command,
         if (command.type == CommandType::Answer) {
             int toneNumber = parseToneNumber(command);
             if (toneNumber >= MIN_TONE_NUMBER && toneNumber <= MAX_TONE_NUMBER) {
-                auto& state = radioManager.getState();
+                auto &state = radioManager.getState();
                 state.toneFrequency = static_cast<uint8_t>(toneNumber);
                 radioManager.getState().commandCache.update("CN", esp_timer_get_time());
                 routeAnswerResponse(command, formatResponse2D("CN", toneNumber), usbSerial, radioManager);
@@ -77,23 +70,22 @@ bool ToneSquelchCommandHandler::handleCommand(const RadioCommand& command,
     return false;
 }
 
-bool ToneSquelchCommandHandler::handleTO(const RadioCommand& command,
-                                        ISerialChannel& radioSerial,
-                                        ISerialChannel& usbSerial,
-                                        RadioManager& radioManager) {
+bool ToneSquelchCommandHandler::handleTO(const RadioCommand &command, ISerialChannel &radioSerial,
+                                         ISerialChannel &usbSerial, RadioManager &radioManager)
+{
     // TO - Tone on/off
     if (isQuery(command)) {
         if (command.isCatClient()) {
             // For local queries, check if cached data is fresh
             if (isCacheFresh(radioManager, "TO", TTL_STATUS)) {
                 // Cache is fresh - respond with cached data immediately
-                auto& state = radioManager.getState();
+                auto &state = radioManager.getState();
                 int currentTone = state.toneState;
                 std::string response = buildCommand("TO", std::to_string(currentTone));
                 respondToSource(command, response, usbSerial, radioManager);
             } else {
                 // Cache is stale - check if we have valid cached data
-                auto& state = radioManager.getState();
+                auto &state = radioManager.getState();
                 int currentTone = state.toneState;
                 if (currentTone >= 0 && currentTone <= 2) {
                     // Have valid cached data - return immediately + background refresh
@@ -124,9 +116,9 @@ bool ToneSquelchCommandHandler::handleTO(const RadioCommand& command,
         }
 
         // Update state
-        auto& state = radioManager.getState();
+        auto &state = radioManager.getState();
         state.toneState = toneState;
-        
+
         // Update cache timestamp when state changes
         uint64_t currentTime = esp_timer_get_time();
         radioManager.getState().commandCache.update("TO", currentTime);
@@ -144,13 +136,13 @@ bool ToneSquelchCommandHandler::handleTO(const RadioCommand& command,
         int toneState = parseOnOffValue(command);
         if (toneState >= 0) {
             // Update state from radio response
-            auto& state = radioManager.getState();
+            auto &state = radioManager.getState();
             state.toneState = toneState;
-            
+
             // Update cache timestamp for AI mode compatibility
             uint64_t currentTime = esp_timer_get_time();
             radioManager.getState().commandCache.update("TO", currentTime);
-            
+
             ESP_LOGD(TAG, "Updated tone state from radio: %d", toneState);
             const std::string response = buildCommand("TO", std::to_string(toneState));
             routeAnswerResponse(command, response, usbSerial, radioManager);
@@ -161,20 +153,15 @@ bool ToneSquelchCommandHandler::handleTO(const RadioCommand& command,
     return false;
 }
 
-bool ToneSquelchCommandHandler::handleTN(const RadioCommand& command,
-                                        ISerialChannel& radioSerial,
-                                        ISerialChannel& usbSerial,
-                                        RadioManager& radioManager) {
+bool ToneSquelchCommandHandler::handleTN(const RadioCommand &command, ISerialChannel &radioSerial,
+                                         ISerialChannel &usbSerial, RadioManager &radioManager)
+{
     // TN - Tone frequency number
     if (isQuery(command)) {
         // Tone frequency changes infrequently - use 5s TTL
         return handleLocalQueryStandard(
-            command, radioSerial, usbSerial, radioManager,
-            "TN", TTL_STATUS,
-            [](const RadioState& st) {
-                return formatResponse2D("TN", static_cast<int>(st.toneFrequency));
-            }
-        );
+            command, radioSerial, usbSerial, radioManager, "TN", TTL_STATUS,
+            [](const RadioState &st) { return formatResponse2D("TN", static_cast<int>(st.toneFrequency)); });
     }
 
     if (isSet(command)) {
@@ -185,7 +172,7 @@ bool ToneSquelchCommandHandler::handleTN(const RadioCommand& command,
         }
 
         // Update local state
-        auto& state = radioManager.getState();
+        auto &state = radioManager.getState();
         state.toneFrequency = static_cast<uint8_t>(toneNumber);
 
         if (shouldSendToRadio(command)) {
@@ -200,7 +187,7 @@ bool ToneSquelchCommandHandler::handleTN(const RadioCommand& command,
         int toneNumber = parseToneNumber(command);
         if (toneNumber >= MIN_TONE_NUMBER && toneNumber <= MAX_TONE_NUMBER) {
             // Update state from radio response
-            auto& state = radioManager.getState();
+            auto &state = radioManager.getState();
             state.toneFrequency = static_cast<uint8_t>(toneNumber);
             radioManager.getState().commandCache.update("TN", esp_timer_get_time());
             routeAnswerResponse(command, formatResponse2D("TN", toneNumber), usbSerial, radioManager);
@@ -211,10 +198,9 @@ bool ToneSquelchCommandHandler::handleTN(const RadioCommand& command,
     return false;
 }
 
-bool ToneSquelchCommandHandler::handleCT(const RadioCommand& command,
-                                        ISerialChannel& radioSerial,
-                                        ISerialChannel& usbSerial,
-                                        RadioManager& radioManager) {
+bool ToneSquelchCommandHandler::handleCT(const RadioCommand &command, ISerialChannel &radioSerial,
+                                         ISerialChannel &usbSerial, RadioManager &radioManager)
+{
     // CT - Tone control state (0/1/2), not frequency. Tests expect single-digit formatting.
     if (isQuery(command)) {
         // Do not send to radio or USB on local query (per tests)
@@ -230,10 +216,10 @@ bool ToneSquelchCommandHandler::handleCT(const RadioCommand& command,
             ESP_LOGW(TAG, "Invalid CT state: %d", stateVal);
             return false;
         }
-        
+
         // Update local state
         radioManager.getState().toneStatus = static_cast<int8_t>(stateVal);
-        
+
         if (shouldSendToRadio(command)) {
             std::string cmdStr = buildCommand("CT", std::to_string(stateVal));
             sendToRadio(radioSerial, cmdStr);
@@ -253,10 +239,9 @@ bool ToneSquelchCommandHandler::handleCT(const RadioCommand& command,
     return false;
 }
 
-bool ToneSquelchCommandHandler::handleSQ(const RadioCommand& cmd,
-                                        ISerialChannel& radioSerial,
-                                        ISerialChannel& usbSerial,
-                                        RadioManager& rm) {
+bool ToneSquelchCommandHandler::handleSQ(const RadioCommand &cmd, ISerialChannel &radioSerial,
+                                         ISerialChannel &usbSerial, RadioManager &rm)
+{
     // SQ - Squelch level. Read SQP1; (P1 = 0), set/answer SQP1P2P2P2;
     if (isQuery(cmd)) {
         // The squelch level is not kept in RadioState, so every local read goes to
@@ -297,21 +282,17 @@ bool ToneSquelchCommandHandler::handleSQ(const RadioCommand& cmd,
     return false;
 }
 
-bool ToneSquelchCommandHandler::handleDQ(const RadioCommand& command,
-                                        ISerialChannel& radioSerial,
-                                        ISerialChannel& usbSerial,
-                                        RadioManager& radioManager) {
+bool ToneSquelchCommandHandler::handleDQ(const RadioCommand &command, ISerialChannel &radioSerial,
+                                         ISerialChannel &usbSerial, RadioManager &radioManager)
+{
     // DQ - DCS function on/off
     if (isQuery(command)) {
         // DCS state changes infrequently - use 5s TTL
-        return handleLocalQueryStandard(
-            command, radioSerial, usbSerial, radioManager,
-            "DQ", TTL_STATUS,
-            [](const RadioState& st) {
-                // Return default off state (state not tracked)
-                return buildCommand("DQ", "0");
-            }
-        );
+        return handleLocalQueryStandard(command, radioSerial, usbSerial, radioManager, "DQ", TTL_STATUS,
+                                        [](const RadioState &st) {
+                                            // Return default off state (state not tracked)
+                                            return buildCommand("DQ", "0");
+                                        });
     }
 
     if (isSet(command)) {
@@ -342,21 +323,17 @@ bool ToneSquelchCommandHandler::handleDQ(const RadioCommand& command,
     return false;
 }
 
-bool ToneSquelchCommandHandler::handleQC(const RadioCommand& command,
-                                        ISerialChannel& radioSerial,
-                                        ISerialChannel& usbSerial,
-                                        RadioManager& radioManager) {
+bool ToneSquelchCommandHandler::handleQC(const RadioCommand &command, ISerialChannel &radioSerial,
+                                         ISerialChannel &usbSerial, RadioManager &radioManager)
+{
     // QC - DCS code
     if (isQuery(command)) {
         // DCS code changes infrequently - use 5s TTL
-        return handleLocalQueryStandard(
-            command, radioSerial, usbSerial, radioManager,
-            "QC", TTL_STATUS,
-            [](const RadioState& st) {
-                // Return default DCS 023 (state not tracked)
-                return buildCommand("QC", "023");
-            }
-        );
+        return handleLocalQueryStandard(command, radioSerial, usbSerial, radioManager, "QC", TTL_STATUS,
+                                        [](const RadioState &st) {
+                                            // Return default DCS 023 (state not tracked)
+                                            return buildCommand("QC", "023");
+                                        });
     }
 
     if (isSet(command)) {
@@ -385,11 +362,13 @@ bool ToneSquelchCommandHandler::handleQC(const RadioCommand& command,
     return false;
 }
 
-int ToneSquelchCommandHandler::parseToneNumber(const RadioCommand& command) const {
+int ToneSquelchCommandHandler::parseToneNumber(const RadioCommand &command) const
+{
     return getIntParam(command, 0, -1);
 }
 
-std::optional<int> ToneSquelchCommandHandler::parseSquelchLevel(const RadioCommand& command) {
+std::optional<int> ToneSquelchCommandHandler::parseSquelchLevel(const RadioCommand &command)
+{
     const std::string_view params = cat::ParserUtils::getParameters(command.originalMessage);
     if (params.size() != 4 || params.front() != '0') {
         return std::nullopt;
@@ -403,7 +382,8 @@ std::optional<int> ToneSquelchCommandHandler::parseSquelchLevel(const RadioComma
     return static_cast<int>(*level);
 }
 
-int ToneSquelchCommandHandler::parseDcsCode(const RadioCommand& command) const {
+int ToneSquelchCommandHandler::parseDcsCode(const RadioCommand &command) const
+{
     return getIntParam(command, 0, -1);
 }
 

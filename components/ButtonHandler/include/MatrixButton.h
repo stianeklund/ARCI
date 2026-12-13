@@ -28,13 +28,13 @@ public:
     [[nodiscard]] bool isPressed() const;
 
     // One-shot press events
-    bool wasLongPressed();    // Returns true once when long press is first detected
-    bool wasShortPressed();   // Returns true once when short press is completed (on release)
-    bool wasShortReleased();  // Same event as wasShortPressed()
-    bool wasLongReleased();   // Returns true once when released after long press
+    bool wasLongPressed();   // Returns true once when long press is first detected
+    bool wasShortPressed();  // Returns true once when short press is completed (on release)
+    bool wasShortReleased(); // Same event as wasShortPressed()
+    bool wasLongReleased();  // Returns true once when released after long press
 
 private:
     Button m_button;
     TCA8418Handler::MatrixKey m_key;
-    bool m_keyUp;  // Last applied TCA8418 state
+    bool m_keyUp; // Last applied TCA8418 state
 };

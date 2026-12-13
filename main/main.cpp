@@ -69,53 +69,52 @@ static TaskHandle_t g_mainTaskHandle = nullptr;
 // =============================================================================
 // Global Instances (organized by functional area)
 // =============================================================================
-namespace
-{
-    // --- Serial Communication ---
-    CdcSerialHandler usbSerial;                   // Primary USB CDC
-    CdcSerialHandler usb2Serial(1);               // Secondary USB CDC
-    SerialHandler radioSerial(UART_NUM_1);        // Radio UART
-    SerialHandler displaySerial(UART_NUM_2);      // Display UART
+namespace {
+// --- Serial Communication ---
+CdcSerialHandler usbSerial;              // Primary USB CDC
+CdcSerialHandler usb2Serial(1);          // Secondary USB CDC
+SerialHandler radioSerial(UART_NUM_1);   // Radio UART
+SerialHandler displaySerial(UART_NUM_2); // Display UART
 
-    // --- Radio Core ---
-    radio::RadioManager radioManager(radioSerial, usbSerial);
-    // Adapter so the display/USB2/TCP0/TCP1 CATHandlers below route their radio
-    // TX through RadioManager's paced queue instead of writing radioSerial
-    // directly (RadioManager's own 4 internal handlers get the equivalent
-    // treatment via its private pacedRadioSerial_ member; see PacedRadioChannel.h).
-    radio::PacedRadioChannel pacedRadioSerial(radioManager, radioSerial);
-    std::unique_ptr<radio::CATHandler> displayCatHandler;  // Display CAT (lazy init)
-    std::unique_ptr<radio::CATHandler> usb2CatHandler;     // USB2 CAT (lazy init)
-    radio::RadioMacroManager radioMacroManager(radioManager);
+// --- Radio Core ---
+radio::RadioManager radioManager(radioSerial, usbSerial);
+// Adapter so the display/USB2/TCP0/TCP1 CATHandlers below route their radio
+// TX through RadioManager's paced queue instead of writing radioSerial
+// directly (RadioManager's own 4 internal handlers get the equivalent
+// treatment via its private pacedRadioSerial_ member; see PacedRadioChannel.h).
+radio::PacedRadioChannel pacedRadioSerial(radioManager, radioSerial);
+std::unique_ptr<radio::CATHandler> displayCatHandler; // Display CAT (lazy init)
+std::unique_ptr<radio::CATHandler> usb2CatHandler;    // USB2 CAT (lazy init)
+radio::RadioMacroManager radioMacroManager(radioManager);
 
-    // --- System Services (NvsManager created early for ButtonHandler dependency) ---
-    NvsManager nvsManager(radioManager);
+// --- System Services (NvsManager created early for ButtonHandler dependency) ---
+NvsManager nvsManager(radioManager);
 
-    // --- Input Handlers ---
-    EncoderHandler encoderHandler(PIN_ENCODER_A, PIN_ENCODER_B, &radioManager);
-    std::unique_ptr<MultiEncoderHandler> multiEncoderHandler;  // Multi-encoder (lazy init)
-    ButtonHandler buttonHandler(&radioManager, &radioMacroManager);
-    ADCHandler adcHandler(&radioManager);
+// --- Input Handlers ---
+EncoderHandler encoderHandler(PIN_ENCODER_A, PIN_ENCODER_B, &radioManager);
+std::unique_ptr<MultiEncoderHandler> multiEncoderHandler; // Multi-encoder (lazy init)
+ButtonHandler buttonHandler(&radioManager, &radioMacroManager);
+ADCHandler adcHandler(&radioManager);
 
-    // --- I2C Bus & Expanders ---
-    TCA9548Handler tca9548Handler(TCA9548_I2C_ADDR);
-    PCF8575Handler pcf8575Handler(PCF8575_I2C_ADDR, PIN_PCF8575_INT);
-    TCA8418Handler tca8418Handler(PIN_TCA8418_INT, 5, 10);    // Main button matrix
-    TCA8418Handler tca8418Handler2(PIN_TCA8418_INT_2, 5, 3);  // F1-F6 macros
+// --- I2C Bus & Expanders ---
+TCA9548Handler tca9548Handler(TCA9548_I2C_ADDR);
+PCF8575Handler pcf8575Handler(PCF8575_I2C_ADDR, PIN_PCF8575_INT);
+TCA8418Handler tca8418Handler(PIN_TCA8418_INT, 5, 10);   // Main button matrix
+TCA8418Handler tca8418Handler2(PIN_TCA8418_INT_2, 5, 3); // F1-F6 macros
 
-    // --- System Services (continued) ---
-    Diagnostics diagnostics(radioManager);
+// --- System Services (continued) ---
+Diagnostics diagnostics(radioManager);
 #if CONFIG_SOC_WIFI_SUPPORTED
-    wifi::WiFiManager wifiManager;
+wifi::WiFiManager wifiManager;
 #endif
 
 #ifdef CONFIG_TCP_CAT_BRIDGE_ENABLE
-    std::unique_ptr<tcp_cat_bridge::TcpCatBridge> tcpCatBridge0;
-    std::unique_ptr<radio::CATHandler> tcp0CatHandler;
-    #ifdef CONFIG_TCP_CAT_BRIDGE_ENABLE_DUAL
-    std::unique_ptr<tcp_cat_bridge::TcpCatBridge> tcpCatBridge1;
-    std::unique_ptr<radio::CATHandler> tcp1CatHandler;
-    #endif
+std::unique_ptr<tcp_cat_bridge::TcpCatBridge> tcpCatBridge0;
+std::unique_ptr<radio::CATHandler> tcp0CatHandler;
+#ifdef CONFIG_TCP_CAT_BRIDGE_ENABLE_DUAL
+std::unique_ptr<tcp_cat_bridge::TcpCatBridge> tcpCatBridge1;
+std::unique_ptr<radio::CATHandler> tcp1CatHandler;
+#endif
 #endif
 } // namespace
 
@@ -145,28 +144,23 @@ void initializeLED()
     rmt_config.mem_block_symbols = 64;
 
     esp_err_t ret = led_strip_new_rmt_device(&strip_config, &rmt_config, &led_strip_handle);
-    if (ret != ESP_OK)
-    {
+    if (ret != ESP_OK) {
         ESP_LOGE(TAG, "Failed to create LED strip: %s", esp_err_to_name(ret));
         return;
     }
 
     // Clear LED (turn off)
     ret = led_strip_clear(led_strip_handle);
-    if (ret == ESP_OK)
-    {
+    if (ret == ESP_OK) {
         ESP_LOGI(TAG, "WS2812 RGB LED initialized successfully");
-    }
-    else
-    {
+    } else {
         ESP_LOGE(TAG, "Failed to clear LED strip: %s", esp_err_to_name(ret));
     }
 }
 
 void setLEDColor(const uint8_t red, const uint8_t green, const uint8_t blue, const uint8_t brightness_percent)
 {
-    if (led_strip_handle == nullptr)
-    {
+    if (led_strip_handle == nullptr) {
         ESP_LOGW(TAG, "LED strip not initialized");
         return;
     }
@@ -176,16 +170,13 @@ void setLEDColor(const uint8_t red, const uint8_t green, const uint8_t blue, con
     const uint8_t scaled_green = green * brightness_percent / 100;
     const uint8_t scaled_blue = blue * brightness_percent / 100;
 
-    if (esp_err_t ret = led_strip_set_pixel(led_strip_handle, 0, scaled_red, scaled_green, scaled_blue); ret == ESP_OK)
-    {
+    if (esp_err_t ret = led_strip_set_pixel(led_strip_handle, 0, scaled_red, scaled_green, scaled_blue);
+        ret == ESP_OK) {
         ret = led_strip_refresh(led_strip_handle);
-        if (ret != ESP_OK)
-        {
+        if (ret != ESP_OK) {
             ESP_LOGE(TAG, "Failed to refresh LED strip: %s", esp_err_to_name(ret));
         }
-    }
-    else
-    {
+    } else {
         ESP_LOGE(TAG, "Failed to set LED pixel: %s", esp_err_to_name(ret));
     }
 }
@@ -193,12 +184,9 @@ void setLEDColor(const uint8_t red, const uint8_t green, const uint8_t blue, con
 void updateLEDStatus()
 {
     const uint8_t currentState = radioManager.getOnOffState();
-    if (currentState == 1)
-    {
+    if (currentState == 1) {
         setLEDColor(0, 255, 0, 5); // Green at 5% brightness
-    }
-    else
-    {
+    } else {
         setLEDColor(255, 0, 0, 2); // Red at 2% brightness
     }
 }
@@ -214,8 +202,7 @@ void configureGPIO()
     io_conf.pull_down_en = GPIO_PULLDOWN_DISABLE;
     io_conf.intr_type = GPIO_INTR_DISABLE;
     esp_err_t ret = gpio_config(&io_conf);
-    if (ret != ESP_OK)
-    {
+    if (ret != ESP_OK) {
         ESP_LOGE(TAG, "Failed to configure GPIO pins: %s", esp_err_to_name(ret));
     }
 }
@@ -233,8 +220,7 @@ void initializeI2C()
     i2c_bus_config.flags.enable_internal_pullup = true;
 
     esp_err_t ret = i2c_new_master_bus(&i2c_bus_config, &i2c_bus_handle);
-    if (ret != ESP_OK)
-    {
+    if (ret != ESP_OK) {
         ESP_LOGE(TAG, "Failed to create I2C master bus: %s", esp_err_to_name(ret));
         return;
     }
@@ -247,8 +233,7 @@ void initializeTCA8418()
 {
     // Initialize TCA9548 I2C multiplexer
     esp_err_t ret = tca9548Handler.initialize(i2c_bus_handle);
-    if (ret != ESP_OK)
-    {
+    if (ret != ESP_OK) {
         ESP_LOGE(TAG, "Failed to initialize TCA9548, I2C multiplexing will not work");
         return;
     }
@@ -263,30 +248,26 @@ void initializeTCA8418()
     // plain map insert and needs no initialized device.
     tca8418Handler.setMuxChannel(&tca9548Handler, TCA9548_CHANNEL_TCA8418_1);
     buttonHandler.setupTCA8418KeyMappings(&tca8418Handler);
-    if (!tca8418Handler.initialize(i2c_bus_handle))
-    {
+    if (!tca8418Handler.initialize(i2c_bus_handle)) {
         ESP_LOGE(TAG, "Failed to initialize TCA8418 #1, matrix keys will not work");
     }
 
     // Initialize TCA8418 #2 (F1-F6 macros) on channel 1 (same callbacks-before-init order)
     tca8418Handler2.setMuxChannel(&tca9548Handler, TCA9548_CHANNEL_TCA8418_2);
     buttonHandler.setupF1F6KeyMappings(&tca8418Handler2);
-    if (!tca8418Handler2.initialize(i2c_bus_handle))
-    {
+    if (!tca8418Handler2.initialize(i2c_bus_handle)) {
         ESP_LOGE(TAG, "Failed to initialize TCA8418 #2, F1-F6 macro keys will not work");
     }
 
     // Initialize PCF8575 (I2C encoders) on channel 2
     pcf8575Handler.setMuxChannel(&tca9548Handler, TCA9548_CHANNEL_PCF8575);
     ret = tca9548Handler.selectChannel(TCA9548_CHANNEL_PCF8575);
-    if (ret != ESP_OK)
-    {
+    if (ret != ESP_OK) {
         ESP_LOGE(TAG, "Failed to select TCA9548 channel %d for PCF8575", TCA9548_CHANNEL_PCF8575);
         return;
     }
     ret = pcf8575Handler.initialize(i2c_bus_handle);
-    if (ret != ESP_OK)
-    {
+    if (ret != ESP_OK) {
         ESP_LOGE(TAG, "Failed to initialize PCF8575, I2C encoders will not work");
     }
 }
@@ -299,15 +280,13 @@ void initializeMultiEncoderHandler()
     multiEncoderHandler->configureDefaultCallbacks();
 
     esp_err_t ret = multiEncoderHandler->initializeDirectEncoders();
-    if (ret != ESP_OK)
-    {
+    if (ret != ESP_OK) {
         ESP_LOGE(TAG, "Failed to initialize direct GPIO encoders");
         return;
     }
 
     ret = multiEncoderHandler->initializeI2CEncoders(&pcf8575Handler);
-    if (ret != ESP_OK)
-    {
+    if (ret != ESP_OK) {
         ESP_LOGE(TAG, "Failed to initialize I2C encoders");
         return;
     }
@@ -320,8 +299,7 @@ void initializeMultiEncoderHandler()
 void initializeSystemComponents()
 {
     // Front-panel I/O degrades gracefully: CAT over USB/TCP still works without the knob.
-    if (const esp_err_t err = encoderHandler.setup(); err != ESP_OK)
-    {
+    if (const esp_err_t err = encoderHandler.setup(); err != ESP_OK) {
         ESP_LOGE(TAG, "Main tuning encoder unavailable: %s", esp_err_to_name(err));
     }
     ESP_ERROR_CHECK(radioManager.getMacroStorage().init()); // the only macro_persist task
@@ -342,41 +320,37 @@ void initializeUsbCdc()
 
 // --- TASKS ---
 
-constexpr uint32_t INGRESS_DRAIN_BATCH = 32; // frames per pass before yielding so idle (and its watchdog) gets CPU under a flood
+constexpr uint32_t INGRESS_DRAIN_BATCH =
+    32; // frames per pass before yielding so idle (and its watchdog) gets CPU under a flood
 
 [[noreturn]] static void usb_task(void *pvParameters)
 {
     ESP_LOGD(TAG, "USB task started");
     static uint32_t messageCount = 0;
-    constexpr uint32_t STACK_CHECK_INTERVAL = 1000; // Check every 1000 messages
-    constexpr UBaseType_t STACK_LOW_THRESHOLD = 1024; // Warn if < 1KB free
+    constexpr uint32_t STACK_CHECK_INTERVAL = 1000;               // Check every 1000 messages
+    constexpr UBaseType_t STACK_LOW_THRESHOLD = 1024;             // Warn if < 1KB free
     constexpr TickType_t WDT_TIMEOUT_TICKS = pdMS_TO_TICKS(4000); // 4s < 5s WDT timeout
 
     // Register with task watchdog
     ESP_ERROR_CHECK(esp_task_wdt_add(NULL));
 
-    while (true)
-    {
+    while (true) {
         // Reset watchdog at start of each iteration
         esp_task_wdt_reset();
 
         // Wait for a message from USB with timeout for WDT
-        if (xSemaphoreTake(g_usbMessageReadySem, WDT_TIMEOUT_TICKS) == pdTRUE)
-        {
+        if (xSemaphoreTake(g_usbMessageReadySem, WDT_TIMEOUT_TICKS) == pdTRUE) {
             // Event-driven: callback fired, drain all available data
             bool moreData = true;
-            while (moreData)
-            {
+            while (moreData) {
                 // The batch cap plus one-tick yield below is what keeps the idle
                 // task (also monitored by the TWDT) scheduled under sustained ingress.
                 uint32_t processed = 0;
-                while (processed < INGRESS_DRAIN_BATCH)
-                {
+                while (processed < INGRESS_DRAIN_BATCH) {
                     // Feed per frame: one dispatch can wait up to 2 s on the dispatch lock.
                     esp_task_wdt_reset();
                     const auto messageResult = usbSerial.getMessageView();
-                    if (messageResult.first != ESP_OK || messageResult.second.empty())
-                    {
+                    if (messageResult.first != ESP_OK || messageResult.second.empty()) {
                         moreData = false; // no more data in CDC ring
                         break;
                     }
@@ -386,24 +360,21 @@ constexpr uint32_t INGRESS_DRAIN_BATCH = 32; // frames per pass before yielding 
                     // dispatchMessage internally uses dispatchMutex_ for serialization - no global mutex needed.
                     // On lock timeout, reply "?;" so the host sees a defined CAT error instead of silence.
                     if (radioManager.dispatchMessageEx(radioManager.getLocalCATHandler(), messageResult.second) ==
-                        radio::DispatchOutcome::LockTimeout)
-                    {
+                        radio::DispatchOutcome::LockTimeout) {
                         usbSerial.sendMessage("?;");
                     }
 
                     // Periodic stack watermark monitoring
-                    if (++messageCount % STACK_CHECK_INTERVAL == 0)
-                    {
+                    if (++messageCount % STACK_CHECK_INTERVAL == 0) {
                         const UBaseType_t watermark = uxTaskGetStackHighWaterMark(NULL);
-                        if (watermark < STACK_LOW_THRESHOLD)
-                        {
-                            ESP_LOGW(TAG, "usb_task stack low: %u bytes free (consider increasing stack size)", watermark);
+                        if (watermark < STACK_LOW_THRESHOLD) {
+                            ESP_LOGW(TAG, "usb_task stack low: %u bytes free (consider increasing stack size)",
+                                     watermark);
                         }
                         ESP_LOGD(TAG, "usb_task stack watermark: %u bytes free", watermark);
                     }
                 }
-                if (moreData)
-                {
+                if (moreData) {
                     vTaskDelay(1); // give idle/lower-priority tasks a tick before the next batch
                 }
             }
@@ -415,35 +386,30 @@ constexpr uint32_t INGRESS_DRAIN_BATCH = 32; // frames per pass before yielding 
 {
     ESP_LOGD(TAG, "USB2 task started");
     static uint32_t messageCount = 0;
-    constexpr uint32_t STACK_CHECK_INTERVAL = 1000; // Check every 1000 messages
-    constexpr UBaseType_t STACK_LOW_THRESHOLD = 1024; // Warn if < 1KB free
+    constexpr uint32_t STACK_CHECK_INTERVAL = 1000;               // Check every 1000 messages
+    constexpr UBaseType_t STACK_LOW_THRESHOLD = 1024;             // Warn if < 1KB free
     constexpr TickType_t WDT_TIMEOUT_TICKS = pdMS_TO_TICKS(4000); // 4s < 5s WDT timeout
 
     // Register with task watchdog
     ESP_ERROR_CHECK(esp_task_wdt_add(NULL));
 
-    while (true)
-    {
+    while (true) {
         // Reset watchdog at start of each iteration
         esp_task_wdt_reset();
 
         // Wait for a message from USB CDC instance 1 with timeout for WDT
-        if (xSemaphoreTake(g_usb2MessageReadySem, WDT_TIMEOUT_TICKS) == pdTRUE)
-        {
+        if (xSemaphoreTake(g_usb2MessageReadySem, WDT_TIMEOUT_TICKS) == pdTRUE) {
             // Event-driven: callback fired, drain all available data (quiet logs)
             bool moreData = true;
-            while (moreData)
-            {
+            while (moreData) {
                 // The batch cap plus one-tick yield below is what keeps the idle
                 // task (also monitored by the TWDT) scheduled under sustained ingress.
                 uint32_t processed = 0;
-                while (processed < INGRESS_DRAIN_BATCH)
-                {
+                while (processed < INGRESS_DRAIN_BATCH) {
                     // Feed per frame: one dispatch can wait up to 2 s on the dispatch lock.
                     esp_task_wdt_reset();
                     const auto messageResult = usb2Serial.getMessageView();
-                    if (messageResult.first != ESP_OK || messageResult.second.empty())
-                    {
+                    if (messageResult.first != ESP_OK || messageResult.second.empty()) {
                         moreData = false; // no more data in CDC ring
                         break;
                     }
@@ -452,28 +418,24 @@ constexpr uint32_t INGRESS_DRAIN_BATCH = 32; // frames per pass before yielding 
                              messageResult.second.data());
                     // dispatchMessage internally uses dispatchMutex_ for serialization - no global mutex needed.
                     // On lock timeout, reply "?;" so the host sees a defined CAT error instead of silence.
-                    if (usb2CatHandler)
-                    {
+                    if (usb2CatHandler) {
                         if (radioManager.dispatchMessageEx(*usb2CatHandler, messageResult.second) ==
-                            radio::DispatchOutcome::LockTimeout)
-                        {
+                            radio::DispatchOutcome::LockTimeout) {
                             usb2Serial.sendMessage("?;");
                         }
                     }
 
                     // Periodic stack watermark monitoring
-                    if (++messageCount % STACK_CHECK_INTERVAL == 0)
-                    {
+                    if (++messageCount % STACK_CHECK_INTERVAL == 0) {
                         const UBaseType_t watermark = uxTaskGetStackHighWaterMark(NULL);
-                        if (watermark < STACK_LOW_THRESHOLD)
-                        {
-                            ESP_LOGW(TAG, "usb2_task stack low: %u bytes free (consider increasing stack size)", watermark);
+                        if (watermark < STACK_LOW_THRESHOLD) {
+                            ESP_LOGW(TAG, "usb2_task stack low: %u bytes free (consider increasing stack size)",
+                                     watermark);
                         }
                         ESP_LOGD(TAG, "usb2_task stack watermark: %u bytes free", watermark);
                     }
                 }
-                if (moreData)
-                {
+                if (moreData) {
                     vTaskDelay(1); // give idle/lower-priority tasks a tick before the next batch
                 }
             }
@@ -489,31 +451,25 @@ constexpr uint32_t INGRESS_DRAIN_BATCH = 32; // frames per pass before yielding 
     // Register with task watchdog
     ESP_ERROR_CHECK(esp_task_wdt_add(NULL));
 
-    while (true)
-    {
+    while (true) {
         // Reset watchdog at start of each iteration
         esp_task_wdt_reset();
 
-        if (xSemaphoreTake(g_radioMessageReadySem, WDT_TIMEOUT_TICKS) == pdTRUE)
-        {
+        if (xSemaphoreTake(g_radioMessageReadySem, WDT_TIMEOUT_TICKS) == pdTRUE) {
             bool moreData = true;
-            while (moreData)
-            {
+            while (moreData) {
                 // The batch cap plus one-tick yield below is what keeps the idle
                 // task (also monitored by the TWDT) scheduled under sustained ingress.
                 uint32_t processed = 0;
-                while (processed < INGRESS_DRAIN_BATCH)
-                {
+                while (processed < INGRESS_DRAIN_BATCH) {
                     // Feed per frame: a dispatch plus its lock-timeout retry can take ~4 s.
                     esp_task_wdt_reset();
-                    if (!radioSerial.hasMessage())
-                    {
+                    if (!radioSerial.hasMessage()) {
                         moreData = false;
                         break;
                     }
                     const auto messageResult = radioSerial.getMessageView();
-                    if (messageResult.first != ESP_OK || messageResult.second.empty())
-                    {
+                    if (messageResult.first != ESP_OK || messageResult.second.empty()) {
                         continue;
                     }
                     ++processed;
@@ -528,49 +484,43 @@ constexpr uint32_t INGRESS_DRAIN_BATCH = 32; // frames per pass before yielding 
                     // into a consumer-owned buffer that is only overwritten on the next call.)
                     auto outcome =
                         radioManager.dispatchMessageEx(radioManager.getRemoteCATHandler(), messageResult.second);
-                    if (outcome == radio::DispatchOutcome::LockTimeout)
-                    {
+                    if (outcome == radio::DispatchOutcome::LockTimeout) {
                         esp_task_wdt_reset();
                         vTaskDelay(pdMS_TO_TICKS(15));
                         outcome =
                             radioManager.dispatchMessageEx(radioManager.getRemoteCATHandler(), messageResult.second);
-                        if (outcome == radio::DispatchOutcome::LockTimeout)
-                        {
-                            ESP_LOGW(TAG, "Radio answer not state-processed (dispatch lock timeout), forwarding raw: "
-                                          "%.*s",
+                        if (outcome == radio::DispatchOutcome::LockTimeout) {
+                            ESP_LOGW(TAG,
+                                     "Radio answer not state-processed (dispatch lock timeout), forwarding raw: "
+                                     "%.*s",
                                      static_cast<int>(messageResult.second.length()), messageResult.second.data());
                         }
                     }
                     const bool wasHandled = (outcome == radio::DispatchOutcome::Handled);
 
                     // Forward to USB if not handled by a command handler
-                    if (!wasHandled && radioManager.shouldForwardToUSB(messageResult.second))
-                    {
+                    if (!wasHandled && radioManager.shouldForwardToUSB(messageResult.second)) {
                         usbSerial.sendMessage(messageResult.second);
                     }
 
                     // Forward to Display (tuning suppression handled by ForwardingPolicy)
-                    if (!wasHandled && radioManager.shouldForwardToDisplay(messageResult.second))
-                    {
+                    if (!wasHandled && radioManager.shouldForwardToDisplay(messageResult.second)) {
                         // Block bare query commands (3 chars like "FA;") except RX/TX status notifications
                         const bool isStatusNotification =
                             messageResult.second.size() >= 2 &&
                             ((messageResult.second[0] == 'R' && messageResult.second[1] == 'X') ||
                              (messageResult.second[0] == 'T' && messageResult.second[1] == 'X'));
-                        const bool isBareQuery = messageResult.second.length() == 3 &&
-                                                  messageResult.second[2] == ';' &&
-                                                  !isStatusNotification;
+                        const bool isBareQuery = messageResult.second.length() == 3 && messageResult.second[2] == ';' &&
+                                                 !isStatusNotification;
 
-                        if (!isBareQuery)
-                        {
+                        if (!isBareQuery) {
                             // The display sink honours UIDE0 and undoes the dedup commit
                             // made by shouldForwardToDisplay() when the frame does not arrive.
                             radioManager.sendToDisplay(messageResult.second);
                         }
                     }
                 }
-                if (moreData)
-                {
+                if (moreData) {
                     vTaskDelay(1); // give idle/lower-priority tasks a tick before the next batch
                 }
             }
@@ -586,58 +536,45 @@ constexpr uint32_t INGRESS_DRAIN_BATCH = 32; // frames per pass before yielding 
     // Register with task watchdog
     ESP_ERROR_CHECK(esp_task_wdt_add(NULL));
 
-    while (true)
-    {
+    while (true) {
         // Reset watchdog at start of each iteration
         esp_task_wdt_reset();
 
         // Wait for a message from the display with timeout for WDT
-        if (xSemaphoreTake(g_displayMessageReadySem, WDT_TIMEOUT_TICKS) == pdTRUE)
-        {
+        if (xSemaphoreTake(g_displayMessageReadySem, WDT_TIMEOUT_TICKS) == pdTRUE) {
             bool moreData = true;
-            while (moreData)
-            {
+            while (moreData) {
                 // The batch cap plus one-tick yield below is what keeps the idle
                 // task (also monitored by the TWDT) scheduled under sustained ingress.
                 uint32_t processed = 0;
-                while (processed < INGRESS_DRAIN_BATCH)
-                {
+                while (processed < INGRESS_DRAIN_BATCH) {
                     // Feed per frame: a dispatch plus its lock-timeout retry can take ~4 s.
                     esp_task_wdt_reset();
-                    if (!displaySerial.hasMessage())
-                    {
+                    if (!displaySerial.hasMessage()) {
                         moreData = false;
                         break;
                     }
                     const auto [fst, snd] = displaySerial.getMessageView();
-                    if (fst != ESP_OK || snd.empty())
-                    {
+                    if (fst != ESP_OK || snd.empty()) {
                         continue;
                     }
                     ++processed;
 
-                    ESP_LOGD(TAG, "Display message received: '%.*s'", static_cast<int>(snd.length()),
-                             snd.data());
+                    ESP_LOGD(TAG, "Display message received: '%.*s'", static_cast<int>(snd.length()), snd.data());
 
                     // Handle display status responses (UIPS/UIPT) before standard CAT dispatch
-                    if (snd.length() >= 5 && snd[0] == 'U' && snd[1] == 'I')
-                    {
-                        if (snd[2] == 'P' && snd[3] == 'S' && snd.length() >= 6)
-                        {
+                    if (snd.length() >= 5 && snd[0] == 'U' && snd[1] == 'I') {
+                        if (snd[2] == 'P' && snd[3] == 'S' && snd.length() >= 6) {
                             // UIPS<n>; - Display awake state (0=asleep, 1=awake)
                             const bool awake = (snd[4] == '1');
                             radioManager.setDisplayAwake(awake);
                             continue; // Don't forward to CAT dispatcher
-                        }
-                        else if (snd[2] == 'P' && snd[3] == 'T' && snd.length() >= 6)
-                        {
+                        } else if (snd[2] == 'P' && snd[3] == 'T' && snd.length() >= 6) {
                             // UIPT<n>; - Display screensaver timeout in minutes
                             // Parse number (could be 0, 5, 10, 15, 30)
                             int timeout = 0;
-                            for (size_t i = 4; i < snd.length() && snd[i] != ';'; ++i)
-                            {
-                                if (snd[i] >= '0' && snd[i] <= '9')
-                                    timeout = timeout * 10 + (snd[i] - '0');
+                            for (size_t i = 4; i < snd.length() && snd[i] != ';'; ++i) {
+                                if (snd[i] >= '0' && snd[i] <= '9') timeout = timeout * 10 + (snd[i] - '0');
                             }
                             radioManager.setDisplayScreensaverTimeout(static_cast<uint8_t>(timeout));
                             continue; // Don't forward to CAT dispatcher
@@ -649,24 +586,20 @@ constexpr uint32_t INGRESS_DRAIN_BATCH = 32; // frames per pass before yielding 
                     // then log a WARNING so the drop is visible instead of silent.
                     // (snd stays valid across the delay: getMessageView copies into a
                     // consumer-owned buffer only overwritten on the next call.)
-                    if (displayCatHandler)
-                    {
+                    if (displayCatHandler) {
                         auto outcome = radioManager.dispatchMessageEx(*displayCatHandler, snd);
-                        if (outcome == radio::DispatchOutcome::LockTimeout)
-                        {
+                        if (outcome == radio::DispatchOutcome::LockTimeout) {
                             esp_task_wdt_reset();
                             vTaskDelay(pdMS_TO_TICKS(15));
                             outcome = radioManager.dispatchMessageEx(*displayCatHandler, snd);
-                            if (outcome == radio::DispatchOutcome::LockTimeout)
-                            {
+                            if (outcome == radio::DispatchOutcome::LockTimeout) {
                                 ESP_LOGW(TAG, "Display message not processed (dispatch lock timeout): %.*s",
                                          static_cast<int>(snd.length()), snd.data());
                             }
                         }
                     }
                 }
-                if (moreData)
-                {
+                if (moreData) {
                     vTaskDelay(1); // give idle/lower-priority tasks a tick before the next batch
                 }
             }
@@ -680,12 +613,10 @@ constexpr uint32_t INGRESS_DRAIN_BATCH = 32; // frames per pass before yielding 
 static void dispatchTcpFrame(radio::CATHandler &handler, const radio::CommandSource source,
                              const std::string_view frame)
 {
-    if (frame.empty())
-    {
+    if (frame.empty()) {
         return;
     }
-    if (radioManager.dispatchMessageEx(handler, frame) == radio::DispatchOutcome::LockTimeout)
-    {
+    if (radioManager.dispatchMessageEx(handler, frame) == radio::DispatchOutcome::LockTimeout) {
         radioManager.sendToSource(source, "?;");
     }
 }
@@ -713,18 +644,14 @@ static void createTcpBridges()
 
 static void startTcpBridgeIfStopped(tcp_cat_bridge::TcpCatBridge *bridge)
 {
-    if (bridge == nullptr || bridge->isRunning())
-    {
+    if (bridge == nullptr || bridge->isRunning()) {
         return;
     }
     const esp_err_t err = bridge->start();
-    if (err == ESP_OK)
-    {
+    if (err == ESP_OK) {
         ESP_LOGI(TAG, "TCP-CAT bridge %u listening on %s:%u", static_cast<unsigned>(bridge->getBridgeId()),
                  wifiManager.getIpAddress().c_str(), static_cast<unsigned>(bridge->getServerPort()));
-    }
-    else
-    {
+    } else {
         ESP_LOGW(TAG, "TCP-CAT bridge %u failed to start: %s", static_cast<unsigned>(bridge->getBridgeId()),
                  esp_err_to_name(err));
     }
@@ -735,8 +662,7 @@ static void startTcpBridgeIfStopped(tcp_cat_bridge::TcpCatBridge *bridge)
 // wait still brings network CAT up, and a bridge task that exited is restarted.
 static void startStoppedTcpBridges()
 {
-    if (!wifiManager.isConnected())
-    {
+    if (!wifiManager.isConnected()) {
         return;
     }
     startTcpBridgeIfStopped(tcpCatBridge0.get());
@@ -750,7 +676,7 @@ static void startStoppedTcpBridges()
 {
     ESP_LOGD(TAG, "Main task started");
     uint8_t lastOnOffState = 255;
-    uint64_t lastAiEnforceUs = 0; // throttle AI enforcement
+    uint64_t lastAiEnforceUs = 0;  // throttle AI enforcement
     bool aiMismatchWarned = false; // W once per mismatch run; reset when the radio matches again
     // Periodic PS0; emulation when radio is OFF and CDC connected (TS-590SG behavior)
     uint64_t lastPs0Usb0Us = 0;
@@ -764,14 +690,12 @@ static void startStoppedTcpBridges()
     // Register with task watchdog
     ESP_ERROR_CHECK(esp_task_wdt_add(NULL));
 
-    while (true)
-    {
+    while (true) {
         // Reset watchdog at start of each iteration
         esp_task_wdt_reset();
 
 #if CONFIG_SOC_WIFI_SUPPORTED && defined(CONFIG_TCP_CAT_BRIDGE_ENABLE)
-        if (const uint64_t nowUs = esp_timer_get_time(); nowUs - lastBridgeCheckUs >= BRIDGE_CHECK_INTERVAL_US)
-        {
+        if (const uint64_t nowUs = esp_timer_get_time(); nowUs - lastBridgeCheckUs >= BRIDGE_CHECK_INTERVAL_US) {
             startStoppedTcpBridges();
             lastBridgeCheckUs = nowUs;
         }
@@ -781,50 +705,38 @@ static void startStoppedTcpBridges()
         const uint8_t currentOnOffState = radioManager.getOnOffState();
         const bool keepAliveState = state.keepAlive.load();
 
-        if (currentOnOffState == 1 && keepAliveState)
-        {
+        if (currentOnOffState == 1 && keepAliveState) {
             // Periodic polling disabled. Keep lightweight maintenance only.
-            if (radioManager.getVfoAFrequency() > 0)
-            {
+            if (radioManager.getVfoAFrequency() > 0) {
                 radioManager.updateBandFromVfoA();
             }
 
             // Keep the physical radio in collector mode. Client AI preferences are
             // virtual and are applied independently by ForwardingPolicy.
             const uint64_t nowUs = esp_timer_get_time();
-            if (nowUs - lastAiEnforceUs >= radio::BaseCommandHandler::TTL_STATUS)
-            { // align with STATUS TTL
-                const uint8_t desiredAi = static_cast<uint8_t>(
-                    radio::InterfaceSystemCommandHandler::calculateRadioAIMode(state));
+            if (nowUs - lastAiEnforceUs >= radio::BaseCommandHandler::TTL_STATUS) { // align with STATUS TTL
+                const uint8_t desiredAi =
+                    static_cast<uint8_t>(radio::InterfaceSystemCommandHandler::calculateRadioAIMode(state));
                 const uint8_t reportedAi = state.aiMode.load();
                 const bool aiUnknown = reportedAi == radio::RadioState::AI_MODE_UNKNOWN;
 
-                if (aiUnknown ||
-                    !radio::InterfaceSystemCommandHandler::isRadioAiSatisfied(desiredAi, reportedAi))
-                {
-                    if (aiUnknown)
-                    {
+                if (aiUnknown || !radio::InterfaceSystemCommandHandler::isRadioAiSatisfied(desiredAi, reportedAi)) {
+                    if (aiUnknown) {
                         // Radio never answered AI; yet: set the collector mode without a
                         // mismatch warning.
                         ESP_LOGD(TAG, "AI mode unknown; sending AI%u;", desiredAi);
-                    }
-                    else if (!aiMismatchWarned)
-                    {
-                        ESP_LOGW(TAG, "AI mismatch: desired=%u reported=%u; sending AI%u;", desiredAi,
-                                 reportedAi, desiredAi);
+                    } else if (!aiMismatchWarned) {
+                        ESP_LOGW(TAG, "AI mismatch: desired=%u reported=%u; sending AI%u;", desiredAi, reportedAi,
+                                 desiredAi);
                         aiMismatchWarned = true;
-                    }
-                    else
-                    {
+                    } else {
                         ESP_LOGD(TAG, "AI mismatch persists: desired=%u reported=%u; sending AI%u;", desiredAi,
                                  reportedAi, desiredAi);
                     }
                     std::string aiCmd = "AI" + std::to_string(desiredAi) + ";";
                     radioManager.sendRawRadioCommand(aiCmd);
                     radioManager.sendRawRadioCommand("AI;");
-                }
-                else
-                {
+                } else {
                     aiMismatchWarned = false;
                     // Periodic health check: query radio's actual AI mode to detect
                     // silent mode changes (e.g. external software sending AI0 on
@@ -833,9 +745,7 @@ static void startStoppedTcpBridges()
                 }
                 lastAiEnforceUs = nowUs;
             }
-        }
-        else
-        {
+        } else {
             // Radio OFF: emulate TS-590SG periodic PS0; when CDC is connected
             const uint64_t nowUs = esp_timer_get_time();
             // Only emit if we have high confidence radio is actually off:
@@ -845,36 +755,27 @@ static void startStoppedTcpBridges()
             const bool psFresh = state.commandCache.isFresh("PS", nowUs, 2000000ULL); // 2s
             const bool definitelyOff = (currentOnOffState == 0) && (!radioConnected || !psFresh);
 #if (defined(CONFIG_IDF_TARGET_ESP32S2) || defined(CONFIG_IDF_TARGET_ESP32S3))
-            if (UsbCdc::isConnected(0) && definitelyOff)
-            {
-                if (nowUs - lastPs0Usb0Us >= 1000000ULL)
-                { // 1 second
+            if (UsbCdc::isConnected(0) && definitelyOff) {
+                if (nowUs - lastPs0Usb0Us >= 1000000ULL) { // 1 second
                     radioManager.sendToSource(radio::CommandSource::UsbCdc0, "PS0;");
                     lastPs0Usb0Us = nowUs;
                 }
-            }
-            else
-            {
+            } else {
                 lastPs0Usb0Us = 0; // reset timer when disconnected
             }
-            if (UsbCdc::isConnected(1) && definitelyOff)
-            {
-                if (nowUs - lastPs0Usb1Us >= 1000000ULL)
-                { // 1 second
+            if (UsbCdc::isConnected(1) && definitelyOff) {
+                if (nowUs - lastPs0Usb1Us >= 1000000ULL) { // 1 second
                     radioManager.sendToSource(radio::CommandSource::UsbCdc1, "PS0;");
                     lastPs0Usb1Us = nowUs;
                 }
-            }
-            else
-            {
+            } else {
                 lastPs0Usb1Us = 0;
             }
 #endif
         }
 
 #if defined(CONFIG_IDF_TARGET_ESP32S3)
-        if (currentOnOffState != lastOnOffState)
-        {
+        if (currentOnOffState != lastOnOffState) {
             updateLEDStatus();
             lastOnOffState = currentOnOffState;
         }
@@ -884,21 +785,21 @@ static void startStoppedTcpBridges()
         {
             const uint64_t nowUs = esp_timer_get_time();
             constexpr uint64_t PROFILER_INTERVAL_US = 10000000; // 10 seconds
-            if (nowUs - lastProfilerLogUs >= PROFILER_INTERVAL_US)
-            {
+            if (nowUs - lastProfilerLogUs >= PROFILER_INTERVAL_US) {
                 radio::DisplayLatencyProfiler::instance().logAndReset();
 
                 // Radio serial queue health
                 const auto rq = radioSerial.resetQueueStats();
-                if (rq.dequeued > 0 || rq.expired > 0 || rq.overflowDrops > 0)
-                {
+                if (rq.dequeued > 0 || rq.expired > 0 || rq.overflowDrops > 0) {
                     const bool abnormal = rq.expired > 0 || rq.overflowDrops > 0 || rq.maxAgeUs >= 100'000;
                     if (abnormal)
-                        ESP_LOGW(TAG, "RadioQ abnormal: depth=%u hw=%u deq=%lu ageUs(avg=%llu max=%llu) expired=%lu dropped=%lu",
-                                 static_cast<unsigned>(rq.currentDepth), static_cast<unsigned>(rq.highWatermark),
-                                 static_cast<unsigned long>(rq.dequeued), static_cast<unsigned long long>(rq.avgAgeUs),
-                                 static_cast<unsigned long long>(rq.maxAgeUs), static_cast<unsigned long>(rq.expired),
-                                 static_cast<unsigned long>(rq.overflowDrops));
+                        ESP_LOGW(
+                            TAG,
+                            "RadioQ abnormal: depth=%u hw=%u deq=%lu ageUs(avg=%llu max=%llu) expired=%lu dropped=%lu",
+                            static_cast<unsigned>(rq.currentDepth), static_cast<unsigned>(rq.highWatermark),
+                            static_cast<unsigned long>(rq.dequeued), static_cast<unsigned long long>(rq.avgAgeUs),
+                            static_cast<unsigned long long>(rq.maxAgeUs), static_cast<unsigned long>(rq.expired),
+                            static_cast<unsigned long>(rq.overflowDrops));
                     else
                         ESP_LOGV(TAG, "RadioQ: depth=%u hw=%u deq=%lu ageUs(avg=%llu max=%llu) expired=0 dropped=0",
                                  static_cast<unsigned>(rq.currentDepth), static_cast<unsigned>(rq.highWatermark),
@@ -908,15 +809,16 @@ static void startStoppedTcpBridges()
 
                 // Display serial queue health
                 const auto dq = displaySerial.resetQueueStats();
-                if (dq.dequeued > 0 || dq.expired > 0 || dq.overflowDrops > 0)
-                {
+                if (dq.dequeued > 0 || dq.expired > 0 || dq.overflowDrops > 0) {
                     const bool abnormal = dq.expired > 0 || dq.overflowDrops > 0 || dq.maxAgeUs >= 100'000;
                     if (abnormal)
-                        ESP_LOGW(TAG, "DispQ abnormal: depth=%u hw=%u deq=%lu ageUs(avg=%llu max=%llu) expired=%lu dropped=%lu",
-                                 static_cast<unsigned>(dq.currentDepth), static_cast<unsigned>(dq.highWatermark),
-                                 static_cast<unsigned long>(dq.dequeued), static_cast<unsigned long long>(dq.avgAgeUs),
-                                 static_cast<unsigned long long>(dq.maxAgeUs), static_cast<unsigned long>(dq.expired),
-                                 static_cast<unsigned long>(dq.overflowDrops));
+                        ESP_LOGW(
+                            TAG,
+                            "DispQ abnormal: depth=%u hw=%u deq=%lu ageUs(avg=%llu max=%llu) expired=%lu dropped=%lu",
+                            static_cast<unsigned>(dq.currentDepth), static_cast<unsigned>(dq.highWatermark),
+                            static_cast<unsigned long>(dq.dequeued), static_cast<unsigned long long>(dq.avgAgeUs),
+                            static_cast<unsigned long long>(dq.maxAgeUs), static_cast<unsigned long>(dq.expired),
+                            static_cast<unsigned long>(dq.overflowDrops));
                     else
                         ESP_LOGV(TAG, "DispQ: depth=%u hw=%u deq=%lu ageUs(avg=%llu max=%llu) expired=0 dropped=0",
                                  static_cast<unsigned>(dq.currentDepth), static_cast<unsigned>(dq.highWatermark),
@@ -927,9 +829,9 @@ static void startStoppedTcpBridges()
                 // Per-interface AI mode diagnostic (helps diagnose forwarding lag)
                 {
                     const auto &s = radioManager.getState();
-                    ESP_LOGV(TAG, "AI modes: radio=%u CDC0=%u CDC1=%u TCP0=%u TCP1=%u disp=%u",
-                             s.aiMode.load(), s.usbCdc0AiMode.load(), s.usbCdc1AiMode.load(),
-                             s.tcp0AiMode.load(), s.tcp1AiMode.load(), s.displayAiMode.load());
+                    ESP_LOGV(TAG, "AI modes: radio=%u CDC0=%u CDC1=%u TCP0=%u TCP1=%u disp=%u", s.aiMode.load(),
+                             s.usbCdc0AiMode.load(), s.usbCdc1AiMode.load(), s.tcp0AiMode.load(), s.tcp1AiMode.load(),
+                             s.displayAiMode.load());
 
                     const uint64_t tuningStopUs = s.tuningStopTime.load();
                     const uint64_t pendingAUs = s.vfoAPendingTime.load();
@@ -940,12 +842,9 @@ static void startStoppedTcpBridges()
                     ESP_LOGV(TAG,
                              "DisplaySync: tuning=%d stopAge=%llums pendingA=%d/%llums pendingB=%d/%llums "
                              "txFail(radio=%lu display=%lu) heapFree=%u largest=%u",
-                             s.isTuning.load(),
-                             static_cast<unsigned long long>(ageMs(tuningStopUs)),
-                             s.vfoAFrequencyPending.load(),
-                             static_cast<unsigned long long>(ageMs(pendingAUs)),
-                             s.vfoBFrequencyPending.load(),
-                             static_cast<unsigned long long>(ageMs(pendingBUs)),
+                             s.isTuning.load(), static_cast<unsigned long long>(ageMs(tuningStopUs)),
+                             s.vfoAFrequencyPending.load(), static_cast<unsigned long long>(ageMs(pendingAUs)),
+                             s.vfoBFrequencyPending.load(), static_cast<unsigned long long>(ageMs(pendingBUs)),
                              static_cast<unsigned long>(radioSerial.getSendFailureCount()),
                              static_cast<unsigned long>(displaySerial.getSendFailureCount()),
                              static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_8BIT)),
@@ -957,15 +856,13 @@ static void startStoppedTcpBridges()
         }
 
         // Lazy EX menu refresh: one query every 15 minutes, cycling through all 100 items (~25h full cycle)
-        if (currentOnOffState == 1 && keepAliveState)
-        {
+        if (currentOnOffState == 1 && keepAliveState) {
             static uint8_t exRefreshIndex = 0;
             static uint64_t lastExRefreshUs = 0;
             const uint64_t nowUs = esp_timer_get_time();
             constexpr uint64_t EX_REFRESH_INTERVAL_US = 15ULL * 60 * 1000000; // 15 minutes
 
-            if (nowUs - lastExRefreshUs > EX_REFRESH_INTERVAL_US)
-            {
+            if (nowUs - lastExRefreshUs > EX_REFRESH_INTERVAL_US) {
                 char exCmd[12];
                 snprintf(exCmd, sizeof(exCmd), "EX%03u0000;", static_cast<unsigned>(exRefreshIndex));
                 radioManager.sendRawRadioCommand(exCmd);
@@ -983,18 +880,16 @@ static void startStoppedTcpBridges()
 // half-alive system. A clear panic beats silent misbehaviour, so abort loudly.
 static void abortIfNull(const void *handle, const char *what)
 {
-    if (handle == nullptr)
-    {
+    if (handle == nullptr) {
         ESP_LOGE(TAG, "Boot failure: %s creation failed (out of heap) - aborting", what);
         abort();
     }
 }
 
-static void createTaskOrAbort(TaskFunction_t fn, const char *name, uint32_t stackWords, void *arg,
-                              UBaseType_t priority, TaskHandle_t *handle)
+static void createTaskOrAbort(TaskFunction_t fn, const char *name, uint32_t stackWords, void *arg, UBaseType_t priority,
+                              TaskHandle_t *handle)
 {
-    if (xTaskCreate(fn, name, stackWords, arg, priority, handle) != pdPASS)
-    {
+    if (xTaskCreate(fn, name, stackWords, arg, priority, handle) != pdPASS) {
         ESP_LOGE(TAG, "Boot failure: task '%s' creation failed (out of heap) - aborting", name);
         abort();
     }
@@ -1004,8 +899,7 @@ static void createTaskOrAbort(TaskFunction_t fn, const char *name, uint32_t stac
 static void createPinnedTaskOrAbort(TaskFunction_t fn, const char *name, uint32_t stackWords, void *arg,
                                     UBaseType_t priority, TaskHandle_t *handle, BaseType_t coreId)
 {
-    if (xTaskCreatePinnedToCore(fn, name, stackWords, arg, priority, handle, coreId) != pdPASS)
-    {
+    if (xTaskCreatePinnedToCore(fn, name, stackWords, arg, priority, handle, coreId) != pdPASS) {
         ESP_LOGE(TAG, "Boot failure: task '%s' creation failed (out of heap) - aborting", name);
         abort();
     }
@@ -1031,18 +925,13 @@ static void registerIngressWakeups()
     radioSerial.setOnFrameCallback([]() { xSemaphoreGive(g_radioMessageReadySem); });
     displaySerial.setOnFrameCallback([]() { xSemaphoreGive(g_displayMessageReadySem); });
 #if ((defined(CONFIG_IDF_TARGET_ESP32S2) || defined(CONFIG_IDF_TARGET_ESP32S3)) && !defined(CONFIG_RUN_UNIT_TESTS))
-    UsbCdc::setRxCallback(
-        [](const uint8_t instance)
-        {
-            if (instance == 0)
-            {
-                xSemaphoreGive(g_usbMessageReadySem);
-            }
-            else if (instance == 1)
-            {
-                xSemaphoreGive(g_usb2MessageReadySem);
-            }
-        });
+    UsbCdc::setRxCallback([](const uint8_t instance) {
+        if (instance == 0) {
+            xSemaphoreGive(g_usbMessageReadySem);
+        } else if (instance == 1) {
+            xSemaphoreGive(g_usb2MessageReadySem);
+        }
+    });
 #endif
 }
 
@@ -1065,8 +954,7 @@ void setup()
 
     ESP_LOGD(TAG, "Installing GPIO ISR service");
     esp_err_t install_err = gpio_install_isr_service(0);
-    if (install_err != ESP_OK && install_err != ESP_ERR_INVALID_STATE)
-    {
+    if (install_err != ESP_OK && install_err != ESP_ERR_INVALID_STATE) {
         ESP_LOGE(TAG, "Failed to install ISR service: %s", esp_err_to_name(install_err));
     }
 
@@ -1087,32 +975,25 @@ void setup()
 #if CONFIG_SOC_WIFI_SUPPORTED
     // WiFi failures are not fatal: the firmware runs without network CAT.
     ESP_LOGD(TAG, "Initializing WiFi");
-    if (wifiManager.initialize() && wifiManager.connect())
-    {
+    if (wifiManager.initialize() && wifiManager.connect()) {
 #ifdef CONFIG_TCP_CAT_BRIDGE_ENABLE
         createTcpBridges();
 #endif
         ESP_LOGD(TAG, "Waiting for WiFi connection...");
-        if (wifiManager.waitForConnection(CONFIG_WIFI_CONNECTION_TIMEOUT_MS))
-        {
+        if (wifiManager.waitForConnection(CONFIG_WIFI_CONNECTION_TIMEOUT_MS)) {
             ESP_LOGI(TAG, "WiFi connected! IP: %s", wifiManager.getIpAddress().c_str());
-        }
-        else
-        {
+        } else {
             ESP_LOGW(TAG, "WiFi not connected yet; TCP-CAT bridges start once it connects");
         }
 #ifdef CONFIG_TCP_CAT_BRIDGE_ENABLE
         startStoppedTcpBridges();
 #endif
-    }
-    else
-    {
+    } else {
         ESP_LOGW(TAG, "WiFi unavailable - no network CAT");
     }
 #endif // CONFIG_SOC_WIFI_SUPPORTED
 
-    if (!displayCatHandler)
-    {
+    if (!displayCatHandler) {
         displayCatHandler =
             std::make_unique<radio::CATHandler>(radioManager.getCommandDispatcher(), radioManager, pacedRadioSerial,
                                                 radioManager.displayChannel(), radio::CommandSource::Display);
@@ -1120,11 +1001,10 @@ void setup()
     }
 
     // Initialize second USB CDC CAT handler (same pattern as display)
-    if (!usb2CatHandler)
-    {
-        usb2CatHandler = std::make_unique<radio::CATHandler>(radioManager.getCommandDispatcher(), radioManager,
-                                                             pacedRadioSerial, usb2Serial,
-                                                             radio::CommandSource::UsbCdc1);
+    if (!usb2CatHandler) {
+        usb2CatHandler =
+            std::make_unique<radio::CATHandler>(radioManager.getCommandDispatcher(), radioManager, pacedRadioSerial,
+                                                usb2Serial, radio::CommandSource::UsbCdc1);
         ESP_LOGD(TAG, "USB2 CDC CAT handler initialized");
     }
 
@@ -1133,8 +1013,8 @@ void setup()
     radioManager.setDisplaySerial(&displaySerial);
 
     // Query display state on startup (responses handled in display_task)
-    radioManager.sendToDisplay("UIPS;");  // Query awake/asleep state
-    radioManager.sendToDisplay("UIPT;");  // Query screensaver timeout
+    radioManager.sendToDisplay("UIPS;"); // Query awake/asleep state
+    radioManager.sendToDisplay("UIPT;"); // Query screensaver timeout
 
     // Register CDC1 with RadioManager so answers can be targeted to CDC1
     radioManager.setUsbCdc1Serial(&usb2Serial);
@@ -1167,10 +1047,8 @@ void app_main()
     // Check if button test mode is enabled
     if constexpr (BUTTON_TEST_MODE) {
         ESP_LOGI(TAG, "BUTTON_TEST_MODE enabled - entering diagnostic mode");
-        Diagnostics::runButtonTestMode(
-            PIN_I2C_SDA, PIN_I2C_SCL,
-            tca9548Handler, tca8418Handler, tca8418Handler2,
-            TCA9548_CHANNEL_TCA8418_1, TCA9548_CHANNEL_TCA8418_2);
+        Diagnostics::runButtonTestMode(PIN_I2C_SDA, PIN_I2C_SCL, tca9548Handler, tca8418Handler, tca8418Handler2,
+                                       TCA9548_CHANNEL_TCA8418_1, TCA9548_CHANNEL_TCA8418_2);
         // Never returns - infinite loop in test mode
     }
 
@@ -1185,17 +1063,17 @@ void app_main()
     // traffic can starve display forwarding. It also lives on core 1, away from
     // WiFi/lwIP (which run on core 0 by default on the ESP32-S3), so network load
     // cannot preempt the display path. Ingress and main stay unpinned.
-    constexpr UBaseType_t USB_TASK_PRIORITY = 10;      // CAT-client ingress (CDC 0/1)
-    constexpr UBaseType_t DRAIN_TASK_PRIORITY = 11;    // radio_task + display_task: outrank ingress
-    constexpr UBaseType_t MAIN_TASK_PRIORITY = 5;      // housekeeping
-    constexpr BaseType_t DRAIN_TASK_CORE = 1;          // away from WiFi/lwIP on core 0
+    constexpr UBaseType_t USB_TASK_PRIORITY = 10;   // CAT-client ingress (CDC 0/1)
+    constexpr UBaseType_t DRAIN_TASK_PRIORITY = 11; // radio_task + display_task: outrank ingress
+    constexpr UBaseType_t MAIN_TASK_PRIORITY = 5;   // housekeeping
+    constexpr BaseType_t DRAIN_TASK_CORE = 1;       // away from WiFi/lwIP on core 0
 
     createTaskOrAbort(usb_task, "usb_task", 8192, NULL, USB_TASK_PRIORITY, &g_usbTaskHandle);
     createTaskOrAbort(usb2_task, "usb2_task", 8192, NULL, USB_TASK_PRIORITY, &g_usb2TaskHandle);
     createPinnedTaskOrAbort(radio_task, "radio_task", 8192, NULL, DRAIN_TASK_PRIORITY, &g_radioTaskHandle,
                             DRAIN_TASK_CORE);
-    createPinnedTaskOrAbort(display_task, "display_task", 6144, NULL, DRAIN_TASK_PRIORITY,
-                            &g_displayTaskHandle, DRAIN_TASK_CORE);
+    createPinnedTaskOrAbort(display_task, "display_task", 6144, NULL, DRAIN_TASK_PRIORITY, &g_displayTaskHandle,
+                            DRAIN_TASK_CORE);
     createTaskOrAbort(main_task, "main_task", 4096, NULL, MAIN_TASK_PRIORITY, &g_mainTaskHandle);
 
     // Configure diagnostics to monitor task stacks

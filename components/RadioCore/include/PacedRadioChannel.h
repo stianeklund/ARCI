@@ -2,12 +2,11 @@
 
 #include "ISerialChannel.h"
 
-namespace radio
-{
+namespace radio {
 
-    class RadioManager;
+class RadioManager;
 
-    /**
+/**
      * @brief ISerialChannel adapter that routes writes to the radio through
      *        RadioManager's paced TX queue instead of writing the UART directly.
      *
@@ -22,39 +21,34 @@ namespace radio
      * while the receive side and the frame callback delegate unchanged to the
      * real underlying channel, since only the send-to-radio path needs pacing.
      */
-    class PacedRadioChannel : public ISerialChannel
+class PacedRadioChannel : public ISerialChannel {
+public:
+    PacedRadioChannel(RadioManager &radioManager, ISerialChannel &realRadioSerial)
+        : radioManager_(radioManager), realRadioSerial_(realRadioSerial)
+    {}
+
+    // Routed through RadioManager's paced TX queue instead of the UART directly.
+    esp_err_t sendMessage(std::string_view message) override;
+
+    // Receive-side and diagnostics are unaffected by pacing; delegate as-is.
+    bool hasMessage() const override { return realRadioSerial_.hasMessage(); }
+    std::pair<esp_err_t, std::string> getMessage() override { return realRadioSerial_.getMessage(); }
+
+    std::pair<esp_err_t, std::string_view> getMessageView() override { return realRadioSerial_.getMessageView(); }
+
+    // Frames lost on the paced radio path: dropped on a full radio-TX queue (all
+    // producers) plus UART write failures of the real channel. The UART counter alone
+    // never saw queue drops, so it read 0 while frames were being dropped.
+    uint32_t getSendFailureCount() const override;
+
+    void setOnFrameCallback(std::function<void()> callback) override
     {
-    public:
-        PacedRadioChannel(RadioManager &radioManager, ISerialChannel &realRadioSerial) :
-            radioManager_(radioManager), realRadioSerial_(realRadioSerial)
-        {
-        }
+        realRadioSerial_.setOnFrameCallback(std::move(callback));
+    }
 
-        // Routed through RadioManager's paced TX queue instead of the UART directly.
-        esp_err_t sendMessage(std::string_view message) override;
-
-        // Receive-side and diagnostics are unaffected by pacing; delegate as-is.
-        bool hasMessage() const override { return realRadioSerial_.hasMessage(); }
-        std::pair<esp_err_t, std::string> getMessage() override { return realRadioSerial_.getMessage(); }
-
-        std::pair<esp_err_t, std::string_view> getMessageView() override
-        {
-            return realRadioSerial_.getMessageView();
-        }
-
-        // Frames lost on the paced radio path: dropped on a full radio-TX queue (all
-        // producers) plus UART write failures of the real channel. The UART counter alone
-        // never saw queue drops, so it read 0 while frames were being dropped.
-        uint32_t getSendFailureCount() const override;
-
-        void setOnFrameCallback(std::function<void()> callback) override
-        {
-            realRadioSerial_.setOnFrameCallback(std::move(callback));
-        }
-
-    private:
-        RadioManager &radioManager_;
-        ISerialChannel &realRadioSerial_;
-    };
+private:
+    RadioManager &radioManager_;
+    ISerialChannel &realRadioSerial_;
+};
 
 } // namespace radio

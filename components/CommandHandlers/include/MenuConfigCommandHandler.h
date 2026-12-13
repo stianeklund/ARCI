@@ -27,46 +27,38 @@ public:
     MenuConfigCommandHandler();
 
     // ICommandHandler interface
-    bool handleCommand(const RadioCommand &command,
-                       ISerialChannel &radioSerial,
-                       ISerialChannel &usbSerial,
+    bool handleCommand(const RadioCommand &command, ISerialChannel &radioSerial, ISerialChannel &usbSerial,
                        RadioManager &radioManager) override;
 
 private:
     std::unique_ptr<ExtendedCommandHandler> extendedCommandHandler_;
-    static constexpr const char* TAG = "MenuConfigCommandHandler";
-    
-    bool handleMF(const RadioCommand& command,
-                  ISerialChannel& radioSerial,
-                  ISerialChannel& usbSerial,
-                  RadioManager& radioManager);
-    
-    bool handleEX(const RadioCommand& command,
-                  ISerialChannel& radioSerial,
-                  ISerialChannel& usbSerial,
-                  RadioManager& radioManager);
-    
-    bool handleES(const RadioCommand& command,
-                  ISerialChannel& radioSerial,
-                  ISerialChannel& usbSerial,
-                  RadioManager& radioManager);
-    
+    static constexpr const char *TAG = "MenuConfigCommandHandler";
+
+    bool handleMF(const RadioCommand &command, ISerialChannel &radioSerial, ISerialChannel &usbSerial,
+                  RadioManager &radioManager);
+
+    bool handleEX(const RadioCommand &command, ISerialChannel &radioSerial, ISerialChannel &usbSerial,
+                  RadioManager &radioManager);
+
+    bool handleES(const RadioCommand &command, ISerialChannel &radioSerial, ISerialChannel &usbSerial,
+                  RadioManager &radioManager);
+
     // Helper functions
     [[nodiscard]] bool isValidMenuBank(int bank) const;
     [[nodiscard]] bool isValidMenuNumber(int menuNum) const;
     [[nodiscard]] std::string formatMFResponse(int bank) const;
     [[nodiscard]] std::string formatEXResponse(std::string_view params) const;
     [[nodiscard]] std::string formatESResponse(int option) const;
-    
+
     // Constants for parameter validation
-    static constexpr int MF_BANK_A = 0;      // Menu bank A
-    static constexpr int MF_BANK_B = 1;      // Menu bank B
-    
+    static constexpr int MF_BANK_A = 0; // Menu bank A
+    static constexpr int MF_BANK_B = 1; // Menu bank B
+
     static constexpr int MIN_MENU_NUMBER = 0;
     static constexpr int MAX_MENU_NUMBER = 99;
-    
-    static constexpr int ES_NORMAL = 0;      // Normal startup
-    static constexpr int ES_ADVANCED = 1;    // Advanced startup
+
+    static constexpr int ES_NORMAL = 0;   // Normal startup
+    static constexpr int ES_ADVANCED = 1; // Advanced startup
 };
 
 } // namespace radio

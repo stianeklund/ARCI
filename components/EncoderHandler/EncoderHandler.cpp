@@ -23,19 +23,15 @@ static const char *TAG = "EncoderHandler";
 #define ENCODER_LOGD(format, ...) ESP_LOGD(TAG, format, ##__VA_ARGS__)
 #else
 #define ENCODER_LOGV(format, ...)                                                                                      \
-    do                                                                                                                 \
-    {                                                                                                                  \
-    }                                                                                                                  \
-    while (0)
+    do {                                                                                                               \
+    } while (0)
 #define ENCODER_LOGD(format, ...)                                                                                      \
-    do                                                                                                                 \
-    {                                                                                                                  \
-    }                                                                                                                  \
-    while (0)
+    do {                                                                                                               \
+    } while (0)
 #endif
 
 // Base radio frequency limits (TS-590SG baseband)
-static constexpr uint64_t BASE_MIN_FREQUENCY_HZ = 30000; // 30 kHz minimum
+static constexpr uint64_t BASE_MIN_FREQUENCY_HZ = 30000;    // 30 kHz minimum
 static constexpr uint64_t BASE_MAX_FREQUENCY_HZ = 60000000; // 60 MHz maximum
 
 // Time to wait after the knob stops turning before sending the final frequency (configurable via Kconfig).
@@ -45,13 +41,12 @@ static constexpr int64_t FINAL_UPDATE_DELAY_US =
 static constexpr int64_t LIVE_UPDATE_INTERVAL_US =
     CONFIG_ENCODER_LIVE_UPDATE_INTERVAL_MS * 1000; // Convert ms to microseconds
 
-EncoderHandler::EncoderHandler(const gpio_num_t pinA, const gpio_num_t pinB, radio::RadioManager *radioManager) :
-    m_pinA(pinA), m_pinB(pinB), m_radioManager(radioManager), m_taskHandle(nullptr),
-    m_movementSemaphore(xSemaphoreCreateBinaryStatic(&m_movementSemaphoreBuffer)), m_lastMovementTime(0),
-    m_lastUpdateTime(0), m_isTuning(false), m_cachedTuneVfo(-1), m_edgeRemainder(0), m_accelBand(0),
-    m_lastSampleTimeUs(0)
-{
-}
+EncoderHandler::EncoderHandler(const gpio_num_t pinA, const gpio_num_t pinB, radio::RadioManager *radioManager)
+    : m_pinA(pinA), m_pinB(pinB), m_radioManager(radioManager), m_taskHandle(nullptr),
+      m_movementSemaphore(xSemaphoreCreateBinaryStatic(&m_movementSemaphoreBuffer)), m_lastMovementTime(0),
+      m_lastUpdateTime(0), m_isTuning(false), m_cachedTuneVfo(-1), m_edgeRemainder(0), m_accelBand(0),
+      m_lastSampleTimeUs(0)
+{}
 
 EncoderHandler::~EncoderHandler()
 {
@@ -69,8 +64,7 @@ esp_err_t EncoderHandler::setup()
     ESP_RETURN_ON_FALSE(m_pcntUnit == nullptr, ESP_ERR_INVALID_STATE, TAG, "setup: already set up");
 
     const esp_err_t err = configureHardware();
-    if (err != ESP_OK)
-    {
+    if (err != ESP_OK) {
         ESP_LOGE(TAG, "Encoder setup failed, knob disabled: %s", esp_err_to_name(err));
         removeWakeIsrs();
         releasePcnt();
@@ -102,8 +96,7 @@ esp_err_t EncoderHandler::configureHardware()
     pcnt_glitch_filter_config_t filt = {};
     filt.max_glitch_ns = 10000U;
     const esp_err_t filt_err = pcnt_unit_set_glitch_filter(m_pcntUnit, &filt);
-    if (filt_err != ESP_OK)
-    {
+    if (filt_err != ESP_OK) {
         ESP_LOGW(TAG, "PCNT glitch filter setup failed: %s", esp_err_to_name(filt_err));
     }
 
@@ -114,8 +107,7 @@ esp_err_t EncoderHandler::configureHardware()
     pcnt_chan_config_t chA_cfg = {};
     chA_cfg.edge_gpio_num = m_pinA;
     chA_cfg.level_gpio_num = m_pinB;
-    ESP_RETURN_ON_ERROR(pcnt_new_channel(m_pcntUnit, &chA_cfg, &m_pcntChannelA), TAG,
-                        "PCNT channel A creation failed");
+    ESP_RETURN_ON_ERROR(pcnt_new_channel(m_pcntUnit, &chA_cfg, &m_pcntChannelA), TAG, "PCNT channel A creation failed");
     ESP_RETURN_ON_ERROR(pcnt_channel_set_edge_action(m_pcntChannelA, PCNT_CHANNEL_EDGE_ACTION_DECREASE,
                                                      PCNT_CHANNEL_EDGE_ACTION_INCREASE),
                         TAG, "PCNT channel A edge action failed");
@@ -129,8 +121,7 @@ esp_err_t EncoderHandler::configureHardware()
     pcnt_chan_config_t chB_cfg = {};
     chB_cfg.edge_gpio_num = m_pinB;
     chB_cfg.level_gpio_num = m_pinA;
-    ESP_RETURN_ON_ERROR(pcnt_new_channel(m_pcntUnit, &chB_cfg, &m_pcntChannelB), TAG,
-                        "PCNT channel B creation failed");
+    ESP_RETURN_ON_ERROR(pcnt_new_channel(m_pcntUnit, &chB_cfg, &m_pcntChannelB), TAG, "PCNT channel B creation failed");
     ESP_RETURN_ON_ERROR(pcnt_channel_set_edge_action(m_pcntChannelB, PCNT_CHANNEL_EDGE_ACTION_INCREASE,
                                                      PCNT_CHANNEL_EDGE_ACTION_DECREASE),
                         TAG, "PCNT channel B edge action failed");
@@ -165,17 +156,14 @@ esp_err_t EncoderHandler::configureHardware()
 
 void EncoderHandler::removeWakeIsrs()
 {
-    if (!m_wakeIsrAddedA && !m_wakeIsrAddedB)
-    {
+    if (!m_wakeIsrAddedA && !m_wakeIsrAddedB) {
         return;
     }
-    if (m_wakeIsrAddedA)
-    {
+    if (m_wakeIsrAddedA) {
         gpio_isr_handler_remove(m_pinA);
         m_wakeIsrAddedA = false;
     }
-    if (m_wakeIsrAddedB)
-    {
+    if (m_wakeIsrAddedB) {
         gpio_isr_handler_remove(m_pinB);
         m_wakeIsrAddedB = false;
     }
@@ -185,11 +173,9 @@ void EncoderHandler::removeWakeIsrs()
     // already loaded `this` can still be inside wakeIsrHandler(). An IPC call only
     // runs once no ISR is active on its core, so a no-op on every core is a barrier
     // after which nothing can still reach this object.
-    for (uint32_t core = 0; core < portNUM_PROCESSORS; ++core)
-    {
+    for (uint32_t core = 0; core < portNUM_PROCESSORS; ++core) {
         const esp_err_t err = esp_ipc_call_blocking(core, [](void *) {}, nullptr);
-        if (err != ESP_OK)
-        {
+        if (err != ESP_OK) {
             ESP_LOGE(TAG, "Wake ISR barrier on core %" PRIu32 " failed: %s", core, esp_err_to_name(err));
         }
     }
@@ -198,33 +184,26 @@ void EncoderHandler::removeWakeIsrs()
 void EncoderHandler::releasePcnt()
 {
     m_pcntReady = false;
-    if (m_pcntUnit == nullptr)
-    {
+    if (m_pcntUnit == nullptr) {
         return;
     }
     // Driver order: stop/disable (ENABLE -> INIT), delete channels, then the unit.
-    if (m_pcntEnabled)
-    {
+    if (m_pcntEnabled) {
         pcnt_unit_stop(m_pcntUnit); // Harmless if it was enabled but never started
-        if (const esp_err_t err = pcnt_unit_disable(m_pcntUnit); err != ESP_OK)
-        {
+        if (const esp_err_t err = pcnt_unit_disable(m_pcntUnit); err != ESP_OK) {
             ESP_LOGE(TAG, "PCNT disable failed: %s", esp_err_to_name(err));
         }
         m_pcntEnabled = false;
     }
-    for (pcnt_channel_handle_t *channel : {&m_pcntChannelB, &m_pcntChannelA})
-    {
-        if (*channel != nullptr)
-        {
-            if (const esp_err_t err = pcnt_del_channel(*channel); err != ESP_OK)
-            {
+    for (pcnt_channel_handle_t *channel : {&m_pcntChannelB, &m_pcntChannelA}) {
+        if (*channel != nullptr) {
+            if (const esp_err_t err = pcnt_del_channel(*channel); err != ESP_OK) {
                 ESP_LOGE(TAG, "PCNT channel delete failed: %s", esp_err_to_name(err));
             }
             *channel = nullptr;
         }
     }
-    if (const esp_err_t err = pcnt_del_unit(m_pcntUnit); err != ESP_OK)
-    {
+    if (const esp_err_t err = pcnt_del_unit(m_pcntUnit); err != ESP_OK) {
         ESP_LOGE(TAG, "PCNT unit delete failed: %s", esp_err_to_name(err));
     }
     m_pcntUnit = nullptr;
@@ -232,21 +211,18 @@ void EncoderHandler::releasePcnt()
 
 void EncoderHandler::start()
 {
-    if (!m_pcntReady)
-    {
+    if (!m_pcntReady) {
         ESP_LOGW(TAG, "Encoder not set up; task not started");
         return;
     }
-    if (m_taskHandle != nullptr)
-    {
+    if (m_taskHandle != nullptr) {
         ESP_LOGW(TAG, "EncoderHandler task already running");
         return;
     }
 
     m_running.store(true, std::memory_order_release);
     // High priority for tuning responsiveness. Fail fast like main.cpp createTaskOrAbort.
-    if (xTaskCreate(encoderTask, "EncoderTask", 4096, this, 12, &m_taskHandle) != pdPASS)
-    {
+    if (xTaskCreate(encoderTask, "EncoderTask", 4096, this, 12, &m_taskHandle) != pdPASS) {
         ESP_LOGE(TAG, "Boot failure: task 'EncoderTask' creation failed (out of heap) - aborting");
         abort();
     }
@@ -254,8 +230,7 @@ void EncoderHandler::start()
 
 void EncoderHandler::stop()
 {
-    if (m_taskHandle == nullptr)
-    {
+    if (m_taskHandle == nullptr) {
         return;
     }
 
@@ -273,8 +248,7 @@ void EncoderHandler::encoderTask(void *arg)
 {
     const auto handler = static_cast<EncoderHandler *>(arg);
 
-    while (handler->m_running.load(std::memory_order_acquire))
-    {
+    while (handler->m_running.load(std::memory_order_acquire)) {
         // Wait for encoder movement signal (or timeout for periodic cleanup)
         const bool movementDetected = xSemaphoreTake(handler->m_movementSemaphore, pdMS_TO_TICKS(50)) == pdTRUE;
         handler->task(movementDetected);
@@ -285,16 +259,13 @@ void EncoderHandler::encoderTask(void *arg)
 
 void EncoderHandler::task(const bool movementDetected)
 {
-    if (!m_radioManager)
-        return;
+    if (!m_radioManager) return;
 
     // Check panel lock state - block encoder input when locked
-    if (m_radioManager->getState().panelLock.load(std::memory_order_relaxed))
-    {
+    if (m_radioManager->getState().panelLock.load(std::memory_order_relaxed)) {
         // Panel is locked - ignore all encoder input
         // Clear any pending movement to reset state properly
-        if (m_isTuning)
-        {
+        if (m_isTuning) {
             m_isTuning = false;
             m_radioManager->getState().isTuning.store(false);
             m_cachedTuneVfo = -1;
@@ -306,11 +277,9 @@ void EncoderHandler::task(const bool movementDetected)
         // Resync baseline to the current physical position so rotation that
         // happens while locked is discarded instead of jumping the frequency
         // by the whole backlog the instant the panel is unlocked.
-        if (m_pcntReady)
-        {
+        if (m_pcntReady) {
             int cnt = 0;
-            if (pcnt_unit_get_count(m_pcntUnit, &cnt) == ESP_OK)
-            {
+            if (pcnt_unit_get_count(m_pcntUnit, &cnt) == ESP_OK) {
                 m_lastPcntCount = cnt;
             }
         }
@@ -323,30 +292,22 @@ void EncoderHandler::task(const bool movementDetected)
     // failed) there are no edges and the knob stays inert.
     int32_t edgeDelta = 0;
     int64_t lastMovementTime = m_lastMovementTime.load();
-    if (m_pcntReady)
-    {
+    if (m_pcntReady) {
         int cnt = 0;
         const esp_err_t rc = pcnt_unit_get_count(m_pcntUnit, &cnt);
-        if (rc != ESP_OK)
-        {
+        if (rc != ESP_OK) {
             ESP_LOGE(TAG, "PCNT read failed: %s", esp_err_to_name(rc));
-        }
-        else
-        {
+        } else {
             edgeDelta = cnt - m_lastPcntCount; // Delta since last read
             m_lastPcntCount = cnt;
 
-            if (edgeDelta != 0)
-            {
+            if (edgeDelta != 0) {
                 lastMovementTime = esp_timer_get_time();
 #if CONFIG_ENCODER_VERBOSE_LOGS
                 m_edgeCountForValidation += std::abs(edgeDelta);
-                if (m_lastValidationResetTime == 0)
-                {
+                if (m_lastValidationResetTime == 0) {
                     m_lastValidationResetTime = lastMovementTime;
-                }
-                else if ((lastMovementTime - m_lastValidationResetTime) > 5000000)
-                { // Every 5 seconds
+                } else if ((lastMovementTime - m_lastValidationResetTime) > 5000000) { // Every 5 seconds
                     const uint32_t totalEdges = m_edgeCountForValidation;
                     const float timeSeconds = (lastMovementTime - m_lastValidationResetTime) / 1000000.0f;
                     const float edgesPerSec = totalEdges / timeSeconds;
@@ -356,16 +317,13 @@ void EncoderHandler::task(const bool movementDetected)
                     m_lastValidationResetTime = lastMovementTime;
                 }
 #endif
-            }
-            else if (movementDetected)
-            {
+            } else if (movementDetected) {
                 // Wake triggered but no delta yet; preserve ISR timestamp
                 lastMovementTime = esp_timer_get_time();
             }
 
             // Clear PCNT when it gets close to limits to prevent overflow
-            if (std::abs(cnt) > 10000)
-            {
+            if (std::abs(cnt) > 10000) {
                 pcnt_unit_clear_count(m_pcntUnit);
                 m_lastPcntCount = 0;
             }
@@ -396,11 +354,9 @@ void EncoderHandler::task(const bool movementDetected)
     // FINAL_UPDATE_DELAY_US, before this backstop) still ends the gesture and
     // flushes the pending pulse when the knob stops with a whole pulse pending.
     static constexpr int64_t IDLE_TIMEOUT_US = 100000; // 100ms
-    if ((currentTime - lastMovementTime) > IDLE_TIMEOUT_US)
-    {
+    if ((currentTime - lastMovementTime) > IDLE_TIMEOUT_US) {
         // Genuine idle: end the gesture and clear the local tuning flag.
-        if (m_isTuning)
-        {
+        if (m_isTuning) {
             m_isTuning = false;
             m_radioManager->getState().isTuning.store(false);
             // Record the stop time the same way the knob-stopped final-update path
@@ -420,14 +376,12 @@ void EncoderHandler::task(const bool movementDetected)
     // detents, or an empty semaphore-timeout wake). Nothing to send: keep the
     // gesture alive and leave m_edgeRemainder untouched (peek-then-commit, H8)
     // so accumulated edges are preserved for the next update.
-    if (delta == 0)
-    {
+    if (delta == 0) {
         return;
     }
 
     // Require minimum encoder steps before sending frequency update (configurable)
-    if (std::abs(delta) < CONFIG_ENCODER_MIN_STEPS_THRESHOLD)
-    {
+    if (std::abs(delta) < CONFIG_ENCODER_MIN_STEPS_THRESHOLD) {
         ESP_LOGV(TAG, "Encoder delta too small (%ld < %d), waiting for more steps", delta,
                  CONFIG_ENCODER_MIN_STEPS_THRESHOLD);
         return;
@@ -446,8 +400,7 @@ void EncoderHandler::task(const bool movementDetected)
 
     // Live updates on a steady cadence while turning
     ENCODER_LOGV("Timing check: timeSinceLastUpdate=%lld, liveGateUs=%lld", timeSinceLastUpdate, liveGateUs);
-    if (timeSinceLastUpdate >= liveGateUs)
-    {
+    if (timeSinceLastUpdate >= liveGateUs) {
         shouldUpdate = true;
         ENCODER_LOGV("shouldUpdate=true (live gate)");
         auto &state = m_radioManager->getState();
@@ -455,8 +408,7 @@ void EncoderHandler::task(const bool movementDetected)
         // the IF/RX answer paths and the stuck-tuning watchdog may clear it while this
         // gesture is still running, and it must stay set until the gesture ends here.
         state.isTuning.store(true);
-        if (!m_isTuning)
-        {
+        if (!m_isTuning) {
             m_isTuning = true; // Set local tuning flag
             // Latch active VFO at start of turn; remain constant during this turn
             // Active VFO = TX VFO when transmitting, RX VFO when receiving
@@ -469,12 +421,10 @@ void EncoderHandler::task(const bool movementDetected)
     // Condition 2: Send a final update if the knob has stopped turning.
     const int64_t finalDelayUs = FINAL_UPDATE_DELAY_US;
     ENCODER_LOGV("Final timing check: timeSinceLastMove=%lld, finalDelayUs=%lld", timeSinceLastMove, finalDelayUs);
-    if (timeSinceLastMove > finalDelayUs)
-    {
+    if (timeSinceLastMove > finalDelayUs) {
         shouldUpdate = true;
         ENCODER_LOGV("shouldUpdate=true (final delay)");
-        if (m_isTuning)
-        {
+        if (m_isTuning) {
             m_isTuning = false; // Clear local tuning flag - final update
             // Notify RadioManager that local tuning has stopped
             m_radioManager->getState().isTuning.store(false);
@@ -488,10 +438,8 @@ void EncoderHandler::task(const bool movementDetected)
         }
     }
 
-    if (shouldUpdate)
-    {
-        if (!m_radioManager)
-        {
+    if (shouldUpdate) {
+        if (!m_radioManager) {
             ESP_LOGE(TAG, "ERROR: m_radioManager is null! ABORTING update");
             return;
         }
@@ -516,8 +464,7 @@ void EncoderHandler::task(const bool movementDetected)
             isTxActive ? "true" : "false", static_cast<int>(latchedVfo), tuneVfoB ? "true" : "false");
 
         // If we don't have valid VFO state, skip this tick (no query here)
-        if (latchedVfo > 1)
-        {
+        if (latchedVfo > 1) {
             ESP_LOGE(TAG, "Invalid VFO state: latchedVfo=%d, SKIPPING update", (int)latchedVfo);
             m_lastUpdateTime = currentTime;
             return;
@@ -535,8 +482,7 @@ void EncoderHandler::task(const bool movementDetected)
         ENCODER_LOGV("Current base frequency: %llu", currentFrequency);
 
         // If frequency looks invalid, do not query here; skip this tick
-        if (currentFrequency == 0 || currentFrequency < BASE_MIN_FREQUENCY_HZ)
-        {
+        if (currentFrequency == 0 || currentFrequency < BASE_MIN_FREQUENCY_HZ) {
             ESP_LOGE(TAG, "Invalid frequency: %llu Hz (min=%llu), SKIPPING update", currentFrequency,
                      BASE_MIN_FREQUENCY_HZ);
             m_lastUpdateTime = currentTime;
@@ -553,13 +499,12 @@ void EncoderHandler::task(const bool movementDetected)
         const bool fine = state.fineTune;
         const Mode mode = static_cast<Mode>(state.mode.load());
         const int32_t radioStepHz = pickKenwoodStepHz(fine, mode); // hardware step size (no acceleration)
-        int32_t cappedStepSize = radioStepHz; // default TS-590
+        int32_t cappedStepSize = radioStepHz;                      // default TS-590
         ENCODER_LOGV("Step calculation: fine=%s, mode=%d, baseStepSize=%ld Hz", fine ? "true" : "false",
                      static_cast<int>(mode), (long)cappedStepSize);
 #if CONFIG_ENCODER_ACCEL_ENABLE
         // Calculate windowed speed to choose band
-        if (m_lastSampleTimeUs == 0)
-            m_lastSampleTimeUs = currentTime - liveGateUs;
+        if (m_lastSampleTimeUs == 0) m_lastSampleTimeUs = currentTime - liveGateUs;
         const int64_t dt = currentTime - m_lastSampleTimeUs;
         const float logicalPerSec = (dt > 0) ? (std::abs(delta) * (1000000.0f / (float)dt)) : 0.0f;
         const float rps = logicalPerSec / static_cast<float>(PULSES_PER_REV);
@@ -578,15 +523,12 @@ void EncoderHandler::task(const bool movementDetected)
 
         // Prevent underflow when subtracting from frequency
         uint64_t requestedFrequency;
-        if (frequencyChange < 0 && static_cast<uint64_t>(-frequencyChange) > workingFrequency)
-        {
+        if (frequencyChange < 0 && static_cast<uint64_t>(-frequencyChange) > workingFrequency) {
             // Would underflow - clamp to minimum frequency
             requestedFrequency = BASE_MIN_FREQUENCY_HZ;
             ESP_LOGW(TAG, "Frequency underflow prevented: %llu + %lld clamped to %llu", workingFrequency,
                      frequencyChange, requestedFrequency);
-        }
-        else
-        {
+        } else {
             requestedFrequency = workingFrequency + frequencyChange;
         }
 
@@ -599,34 +541,26 @@ void EncoderHandler::task(const bool movementDetected)
         // If using transverter display, bound the display frequency so that the mapped base stays within limits
         const bool transverterEnabled = state.transverter.load(std::memory_order_relaxed);
         const uint64_t transverterOffset = state.transverterOffsetHz.load(std::memory_order_relaxed);
-        if (transverterEnabled && transverterOffset > 0)
-        {
+        if (transverterEnabled && transverterOffset > 0) {
             const uint64_t off = transverterOffset;
             const bool plus = state.transverterOffsetPlus.load(std::memory_order_relaxed);
-            if (off > 0)
-            {
+            if (off > 0) {
                 uint64_t minDisp = 0;
                 uint64_t maxDisp = UINT64_MAX;
-                if (plus)
-                {
+                if (plus) {
                     // base = display - off => display >= off + BASE_MIN, <= off + BASE_MAX
                     minDisp = off + BASE_MIN_FREQUENCY_HZ;
                     maxDisp = off + BASE_MAX_FREQUENCY_HZ;
-                }
-                else
-                {
+                } else {
                     // base = display + off => display >= max(BASE_MIN - off, 0), <= BASE_MAX - off (if off <= BASE_MAX)
                     minDisp = (BASE_MIN_FREQUENCY_HZ > off) ? (BASE_MIN_FREQUENCY_HZ - off) : 0ULL;
                     maxDisp = (BASE_MAX_FREQUENCY_HZ > off) ? (BASE_MAX_FREQUENCY_HZ - off) : 0ULL;
                 }
 
-                if (newFrequency < minDisp)
-                {
+                if (newFrequency < minDisp) {
                     ENCODER_LOGV("Encoder: clamping display freq up %llu -> %llu (XO mapping)", newFrequency, minDisp);
                     newFrequency = minDisp;
-                }
-                else if (maxDisp != 0ULL && newFrequency > maxDisp)
-                {
+                } else if (maxDisp != 0ULL && newFrequency > maxDisp) {
                     ENCODER_LOGV("Encoder: clamping display freq down %llu -> %llu (XO mapping)", newFrequency,
                                  maxDisp);
                     newFrequency = maxDisp;
@@ -635,8 +569,7 @@ void EncoderHandler::task(const bool movementDetected)
         }
 
         // Validate and clamp frequency to safe (display) limits
-        if (!isValidFrequency(newFrequency, currentFrequency))
-        {
+        if (!isValidFrequency(newFrequency, currentFrequency)) {
             const uint64_t oldFreq = newFrequency;
             newFrequency = clampToValidFrequency(newFrequency, currentFrequency);
             ESP_LOGW(TAG, "Encoder: Clamped frequency %llu -> %llu Hz", oldFreq, newFrequency);
@@ -648,11 +581,9 @@ void EncoderHandler::task(const bool movementDetected)
 
         // For non-transverter mode, validate base frequency range
         uint64_t frequencyToSend = newFrequency;
-        if (!(transverterEnabled && transverterOffset > 0))
-        {
+        if (!(transverterEnabled && transverterOffset > 0)) {
             // Only validate base frequency limits when not using transverter
-            if (frequencyToSend < BASE_MIN_FREQUENCY_HZ || frequencyToSend > BASE_MAX_FREQUENCY_HZ)
-            {
+            if (frequencyToSend < BASE_MIN_FREQUENCY_HZ || frequencyToSend > BASE_MAX_FREQUENCY_HZ) {
                 ESP_LOGW(TAG, "Encoder: base frequency out of range (%llu). Skipping update.", frequencyToSend);
                 m_lastUpdateTime = currentTime;
                 return;
@@ -667,8 +598,7 @@ void EncoderHandler::task(const bool movementDetected)
         m_edgeRemainder -= delta * edgeDiv;
 
         // Send CAT command to set frequency on the appropriate VFO
-        if (m_radioManager)
-        {
+        if (m_radioManager) {
             // Always send base-space frequency to radio - convert from display if needed
             uint64_t freqToSend = m_radioManager->displayToBaseFrequency(frequencyToSend);
 
@@ -678,19 +608,15 @@ void EncoderHandler::task(const bool movementDetected)
             bool usedRelativeCommand = false;
             int64_t totalStepsSent = 0; // Track signed steps sent for cache update
             const int64_t freqDiffHz = static_cast<int64_t>(freqToSend) - static_cast<int64_t>(previousBaseFreq);
-            if (allowRelative && delta != 0)
-            {
-                if (radioStepHz > 0)
-                {
+            if (allowRelative && delta != 0) {
+                if (radioStepHz > 0) {
                     const int64_t stepsNeeded = freqDiffHz / radioStepHz;
                     const int64_t remainderHz = freqDiffHz % radioStepHz;
-                    if (stepsNeeded != 0 && remainderHz == 0)
-                    {
+                    if (stepsNeeded != 0 && remainderHz == 0) {
                         int64_t stepsRemaining = std::llabs(stepsNeeded);
                         const int64_t stepSign = (stepsNeeded > 0) ? 1 : -1;
                         const char *prefix = (stepsNeeded > 0) ? "UP" : "DN";
-                        while (stepsRemaining > 0)
-                        {
+                        while (stepsRemaining > 0) {
                             const int32_t chunk = static_cast<int32_t>(std::min<int64_t>(stepsRemaining, 99));
                             char stepCmd[8];
                             snprintf(stepCmd, sizeof(stepCmd), "%s%02d;", prefix, chunk);
@@ -699,45 +625,35 @@ void EncoderHandler::task(const bool movementDetected)
                             stepsRemaining -= chunk;
                             totalStepsSent += stepSign * static_cast<int64_t>(chunk);
                         }
-                        if (totalStepsSent != 0)
-                        {
+                        if (totalStepsSent != 0) {
                             usedRelativeCommand = true;
                             ENCODER_LOGD("Encoder: used relative commands for %lld radio steps (step=%ld Hz)",
                                          static_cast<long long>(std::llabs(totalStepsSent)),
                                          static_cast<long>(radioStepHz));
                         }
-                    }
-                    else if (stepsNeeded == 0)
-                    {
+                    } else if (stepsNeeded == 0) {
                         ENCODER_LOGD("Encoder: skipping relative update, computed step count is zero");
-                    }
-                    else
-                    {
+                    } else {
                         ENCODER_LOGD("Encoder: relative delta %lld Hz not aligned to %ld Hz step, using absolute",
                                      static_cast<long long>(freqDiffHz), static_cast<long>(radioStepHz));
                     }
-                }
-                else
-                {
+                } else {
                     ENCODER_LOGD("Encoder: invalid radio step (%ld), falling back to absolute",
                                  static_cast<long>(radioStepHz));
                 }
-            }
-            else if (allowRelative && delta == 0)
-            {
+            } else if (allowRelative && delta == 0) {
                 ENCODER_LOGD("Encoder: skipping update, delta is zero");
             }
 
-            if (!usedRelativeCommand)
-            {
+            if (!usedRelativeCommand) {
                 static thread_local FrequencyFormatter formatter;
-                const char* cmd = tuneVfoB ? formatter.formatFB(freqToSend) : formatter.formatFA(freqToSend);
+                const char *cmd = tuneVfoB ? formatter.formatFB(freqToSend) : formatter.formatFA(freqToSend);
                 ENCODER_LOGD("Encoder: sending CAT command %s (freq=%llu Hz)", cmd, freqToSend);
                 m_radioManager->dispatchMessage(m_radioManager->getPanelCATHandler(), cmd);
             }
 #else
             static thread_local FrequencyFormatter formatter;
-            const char* cmd = tuneVfoB ? formatter.formatFB(freqToSend) : formatter.formatFA(freqToSend);
+            const char *cmd = tuneVfoB ? formatter.formatFB(freqToSend) : formatter.formatFA(freqToSend);
             ENCODER_LOGD("Encoder: sending CAT command %s (freq=%llu Hz)", cmd, freqToSend);
             m_radioManager->dispatchMessage(m_radioManager->getPanelCATHandler(), cmd);
 #endif
@@ -749,20 +665,16 @@ void EncoderHandler::task(const bool movementDetected)
             // For absolute commands: use the exact frequency we commanded
             uint64_t actualFreqToUpdate = freqToSend;
 #if CONFIG_ENCODER_RADIO_USE_RELATIVE_CMDS
-            if (usedRelativeCommand)
-            {
+            if (usedRelativeCommand) {
                 const int64_t appliedHz = totalStepsSent * static_cast<int64_t>(radioStepHz);
                 actualFreqToUpdate = static_cast<uint64_t>(static_cast<int64_t>(previousBaseFreq) + appliedHz);
                 ENCODER_LOGD("Encoder: relative cmd applied %lld Hz (step=%ld), cache freq=%llu",
                              static_cast<long long>(appliedHz), static_cast<long>(radioStepHz), actualFreqToUpdate);
             }
 #endif
-            if (tuneVfoB)
-            {
+            if (tuneVfoB) {
                 m_radioManager->updateVfoBFrequency(actualFreqToUpdate);
-            }
-            else
-            {
+            } else {
                 m_radioManager->updateVfoAFrequency(actualFreqToUpdate);
             }
 
@@ -771,13 +683,12 @@ void EncoderHandler::task(const bool movementDetected)
             uint64_t ifaceFreq =
                 actualFreqToUpdate; // Use actual frequency (steps-based for relative, exact for absolute)
             // Apply transverter offset for display/USB if enabled via UIXD1
-            if (m_radioManager->isTransverterOffsetActive())
-            {
+            if (m_radioManager->isTransverterOffsetActive()) {
                 ifaceFreq = m_radioManager->baseToDisplayFrequency(actualFreqToUpdate); // Convert base to display
             }
 
             // Format frequency command using shared formatter (declared earlier in the function)
-            const char* ifaceCmd = tuneVfoB ? formatter.formatFB(ifaceFreq) : formatter.formatFA(ifaceFreq);
+            const char *ifaceCmd = tuneVfoB ? formatter.formatFB(ifaceFreq) : formatter.formatFA(ifaceFreq);
 
             // Always send to display
             m_radioManager->sendToDisplay(ifaceCmd);
@@ -786,15 +697,13 @@ void EncoderHandler::task(const bool movementDetected)
             const std::string_view response(ifaceCmd);
 
             // Check and route to USB CDC0 if AI mode is enabled
-            if (radio::ForwardingPolicy::shouldForwardToUsbCdc0(response, state, static_cast<uint64_t>(currentTime)))
-            {
+            if (radio::ForwardingPolicy::shouldForwardToUsbCdc0(response, state, static_cast<uint64_t>(currentTime))) {
                 ENCODER_LOGD("Encoder: routing frequency update to USB0: %s", ifaceCmd);
                 m_radioManager->sendToSource(radio::CommandSource::UsbCdc0, response);
             }
 
             // Check and route to USB CDC1 if AI mode is enabled
-            if (radio::ForwardingPolicy::shouldForwardToUsbCdc1(response, state, static_cast<uint64_t>(currentTime)))
-            {
+            if (radio::ForwardingPolicy::shouldForwardToUsbCdc1(response, state, static_cast<uint64_t>(currentTime))) {
                 ENCODER_LOGD("Encoder: routing frequency update to USB1: %s", ifaceCmd);
                 m_radioManager->sendToSource(radio::CommandSource::UsbCdc1, response);
             }
@@ -818,20 +727,16 @@ bool EncoderHandler::isValidFrequency(const uint64_t frequency, uint64_t current
 #endif
 
     const auto &state = m_radioManager->getState();
-    if (state.transverter.load(std::memory_order_relaxed))
-    {
+    if (state.transverter.load(std::memory_order_relaxed)) {
         const uint64_t off = state.transverterOffsetHz.load(std::memory_order_relaxed);
         const bool plus = state.transverterOffsetPlus.load(std::memory_order_relaxed);
-        if (off > 0)
-        {
+        if (off > 0) {
             // Auto-derive range from current display frequency using the active VFO
             uint64_t currentBase = currentVfoBaseFreq;
-            if (currentBase > 0)
-            {
+            if (currentBase > 0) {
                 uint64_t currentDisplayFreq =
                     plus ? (currentBase + off) : (currentBase > off ? currentBase - off : 0ULL);
-                if (currentDisplayFreq > 0)
-                {
+                if (currentDisplayFreq > 0) {
                     // Use current display frequency as center, with ±2 MHz range
                     const uint64_t rangeHz = 2000000; // 2 MHz
                     minHz = (currentDisplayFreq > rangeHz) ? (currentDisplayFreq - rangeHz) : 1000000;
@@ -854,20 +759,16 @@ uint64_t EncoderHandler::clampToValidFrequency(const uint64_t frequency, uint64_
 #endif
 
     const auto &state = m_radioManager->getState();
-    if (state.transverter.load(std::memory_order_relaxed))
-    {
+    if (state.transverter.load(std::memory_order_relaxed)) {
         const uint64_t off = state.transverterOffsetHz.load(std::memory_order_relaxed);
         const bool plus = state.transverterOffsetPlus.load(std::memory_order_relaxed);
-        if (off > 0)
-        {
+        if (off > 0) {
             // Auto-derive range from current display frequency using the active VFO
             uint64_t currentBase = currentVfoBaseFreq;
-            if (currentBase > 0)
-            {
+            if (currentBase > 0) {
                 uint64_t currentDisplayFreq =
                     plus ? (currentBase + off) : (currentBase > off ? currentBase - off : 0ULL);
-                if (currentDisplayFreq > 0)
-                {
+                if (currentDisplayFreq > 0) {
                     // Use current display frequency as center, with ±2 MHz range
                     const uint64_t rangeHz = 2000000; // 2 MHz
                     minHz = (currentDisplayFreq > rangeHz) ? (currentDisplayFreq - rangeHz) : 1000000;
@@ -877,10 +778,8 @@ uint64_t EncoderHandler::clampToValidFrequency(const uint64_t frequency, uint64_
         }
     }
 
-    if (frequency < minHz)
-        return minHz;
-    if (frequency > maxHz)
-        return maxHz;
+    if (frequency < minHz) return minHz;
+    if (frequency > maxHz) return maxHz;
     return frequency;
 }
 
@@ -891,12 +790,9 @@ int EncoderHandler::pickKenwoodStepHz(bool fine, Mode mode) const
     // AM/FM: 100 Hz normal, 10 Hz with [FINE]
     const bool isAM = (mode == Mode::AM);
     const bool isFM = (mode == Mode::FM);
-    if (fine)
-    {
+    if (fine) {
         return (isAM || isFM) ? 10 : 1; // [FINE] mode: AM/FM=10Hz, others=1Hz
-    }
-    else
-    {
+    } else {
         return (isAM || isFM) ? 100 : 10; // Normal mode: AM/FM=100Hz, others=10Hz
     }
 }
@@ -909,21 +805,17 @@ int EncoderHandler::updateAccelBandDiscrete(float rps, int64_t /*nowUs*/)
 
     uint8_t newBand = 0;
     // Determine new band based on speed
-    for (int i = 3; i >= 0; --i)
-    {
-        if (rps >= thresholds[i])
-        {
+    for (int i = 3; i >= 0; --i) {
+        if (rps >= thresholds[i]) {
             newBand = i + 1;
             break;
         }
     }
 
     // Apply hysteresis for downshift to prevent oscillation
-    if (newBand < m_accelBand)
-    {
+    if (newBand < m_accelBand) {
         const float downThreshold = thresholds[m_accelBand - 1] * (1.0f - hyst);
-        if (rps > downThreshold)
-        {
+        if (rps > downThreshold) {
             newBand = m_accelBand; // Stay in current band
         }
     }
@@ -936,16 +828,12 @@ int32_t EncoderHandler::selectStepDiscrete(bool fine, Mode mode) const
 {
     const bool isAM = (mode == Mode::AM);
     const bool isFM = (mode == Mode::FM);
-    if (fine)
-        return (isAM || isFM) ? 10 : 1;
+    if (fine) return (isAM || isFM) ? 10 : 1;
 
-    if (isAM || isFM)
-    {
+    if (isAM || isFM) {
         static const int amfmStep[5] = {100, 250, 500, 1000, 2500};
         return amfmStep[std::min<int>(m_accelBand, 4)];
-    }
-    else
-    {
+    } else {
         static const int ssbStep[5] = {10, 25, 50, 100, 250};
         return ssbStep[std::min<int>(m_accelBand, 4)];
     }
@@ -953,8 +841,7 @@ int32_t EncoderHandler::selectStepDiscrete(bool fine, Mode mode) const
 
 uint64_t EncoderHandler::snapToStepGrid(uint64_t frequency, int32_t stepSize) const
 {
-    if (stepSize <= 1)
-        return frequency;
+    if (stepSize <= 1) return frequency;
     const uint64_t s = (uint64_t)stepSize;
     const uint64_t rem = frequency % s;
     const uint64_t half = s / 2;

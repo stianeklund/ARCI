@@ -2,25 +2,14 @@
 #include "esp_log.h"
 #include "esp_timer.h"
 
-static const char* TAG = "SimpleQuadratureEncoder";
+static const char *TAG = "SimpleQuadratureEncoder";
 
-SimpleQuadratureEncoder::SimpleQuadratureEncoder(gpio_num_t pinA, gpio_num_t pinB, gpio_num_t pinSW, uint32_t glitchFilterNs)
-    : m_pinA(pinA)
-    , m_pinB(pinB)
-    , m_pinSW(pinSW)
-    , m_glitchFilterNs(glitchFilterNs)
-    , m_count(0)
-    , m_hasChange(false)
-    , m_lastSwitchState(false)
-    , m_rotationCallback(nullptr)
-    , m_switchCallback(nullptr)
-    , m_taskHandle(nullptr)
-    , m_filterA(nullptr)
-    , m_filterB(nullptr)
-    , m_filterSW(nullptr)
-    , m_lastSwitchTime(0)
-{
-}
+SimpleQuadratureEncoder::SimpleQuadratureEncoder(gpio_num_t pinA, gpio_num_t pinB, gpio_num_t pinSW,
+                                                 uint32_t glitchFilterNs)
+    : m_pinA(pinA), m_pinB(pinB), m_pinSW(pinSW), m_glitchFilterNs(glitchFilterNs), m_count(0), m_hasChange(false),
+      m_lastSwitchState(false), m_rotationCallback(nullptr), m_switchCallback(nullptr), m_taskHandle(nullptr),
+      m_filterA(nullptr), m_filterB(nullptr), m_filterSW(nullptr), m_lastSwitchTime(0)
+{}
 
 SimpleQuadratureEncoder::~SimpleQuadratureEncoder()
 {
@@ -54,7 +43,7 @@ esp_err_t SimpleQuadratureEncoder::initialize()
     gpio_config_t io_conf = {};
     io_conf.pin_bit_mask = (1ULL << m_pinA) | (1ULL << m_pinB);
     io_conf.mode = GPIO_MODE_INPUT;
-    io_conf.pull_up_en = GPIO_PULLUP_ENABLE;    // Enable internal pull-ups (KY-040 also has external 10k)
+    io_conf.pull_up_en = GPIO_PULLUP_ENABLE; // Enable internal pull-ups (KY-040 also has external 10k)
     io_conf.pull_down_en = GPIO_PULLDOWN_DISABLE;
     io_conf.intr_type = GPIO_INTR_ANYEDGE;
 
@@ -106,7 +95,7 @@ esp_err_t SimpleQuadratureEncoder::initialize()
         gpio_config_t sw_conf = {};
         sw_conf.pin_bit_mask = (1ULL << m_pinSW);
         sw_conf.mode = GPIO_MODE_INPUT;
-        sw_conf.pull_up_en = GPIO_PULLUP_ENABLE;    // Enable internal pull-up (KY-040 also has external 10k)
+        sw_conf.pull_up_en = GPIO_PULLUP_ENABLE; // Enable internal pull-up (KY-040 also has external 10k)
         sw_conf.pull_down_en = GPIO_PULLDOWN_DISABLE;
         sw_conf.intr_type = GPIO_INTR_ANYEDGE;
 
@@ -183,14 +172,11 @@ esp_err_t SimpleQuadratureEncoder::initialize()
     }
 
     // Create processing task
-    BaseType_t task_ret = xTaskCreate(
-        encoderTask,
-        "simple_enc_task",
-        4096,  // Increased stack size for callback execution
-        this,
-        10,   // High priority for encoder responsiveness
-        &m_taskHandle
-    );
+    BaseType_t task_ret = xTaskCreate(encoderTask, "simple_enc_task",
+                                      4096, // Increased stack size for callback execution
+                                      this,
+                                      10, // High priority for encoder responsiveness
+                                      &m_taskHandle);
 
     if (task_ret != pdPASS) {
         ESP_LOGE(TAG, "Failed to create encoder task");
@@ -226,9 +212,9 @@ void SimpleQuadratureEncoder::resetCount()
     m_count.store(0);
 }
 
-void IRAM_ATTR SimpleQuadratureEncoder::encoderISR(void* arg)
+void IRAM_ATTR SimpleQuadratureEncoder::encoderISR(void *arg)
 {
-    auto* encoder = static_cast<SimpleQuadratureEncoder*>(arg);
+    auto *encoder = static_cast<SimpleQuadratureEncoder *>(arg);
 
     // Track ISR fires for diagnostics
     encoder->m_isrFireCount.fetch_add(1, std::memory_order_relaxed);
@@ -237,8 +223,7 @@ void IRAM_ATTR SimpleQuadratureEncoder::encoderISR(void* arg)
     // press. The filter still follows the pins during the lockout (see DetentFilter).
     const uint64_t nowUs = esp_timer_get_time();
     const uint64_t lastSwitchPress = encoder->m_lastSwitchPressTime.load(std::memory_order_relaxed);
-    const bool lockedOut =
-        lastSwitchPress > 0 && (nowUs - lastSwitchPress) < (SWITCH_ROTATION_LOCKOUT_MS * 1000ULL);
+    const bool lockedOut = lastSwitchPress > 0 && (nowUs - lastSwitchPress) < (SWITCH_ROTATION_LOCKOUT_MS * 1000ULL);
 
     const uint8_t pinA = gpio_get_level(encoder->m_pinA);
     const uint8_t pinB = gpio_get_level(encoder->m_pinB);
@@ -253,9 +238,9 @@ void IRAM_ATTR SimpleQuadratureEncoder::encoderISR(void* arg)
     }
 }
 
-void IRAM_ATTR SimpleQuadratureEncoder::switchISR(void* arg)
+void IRAM_ATTR SimpleQuadratureEncoder::switchISR(void *arg)
 {
-    auto* encoder = static_cast<SimpleQuadratureEncoder*>(arg);
+    auto *encoder = static_cast<SimpleQuadratureEncoder *>(arg);
 
     // Read switch state (active low)
     const bool pressed = gpio_get_level(encoder->m_pinSW) == 0;
@@ -284,9 +269,9 @@ void IRAM_ATTR SimpleQuadratureEncoder::switchISR(void* arg)
     }
 }
 
-void SimpleQuadratureEncoder::encoderTask(void* param)
+void SimpleQuadratureEncoder::encoderTask(void *param)
 {
-    auto* encoder = static_cast<SimpleQuadratureEncoder*>(param);
+    auto *encoder = static_cast<SimpleQuadratureEncoder *>(param);
 
     int32_t lastCount = 0;
     bool lastSwitchState = encoder->m_lastSwitchState.load();
@@ -339,8 +324,7 @@ void SimpleQuadratureEncoder::encoderTask(void* param)
             const int levelSW = encoder->m_pinSW != GPIO_NUM_NC ? gpio_get_level(encoder->m_pinSW) : -1;
 
             ESP_LOGD(TAG, "Heartbeat: count=%ld, ISR=%lu, valid=%lu, reject=%lu | GPIO: A=%d B=%d SW=%d",
-                     encoder->m_count.load(), isrFires, validTrans, rejectedTrans,
-                     levelA, levelB, levelSW);
+                     encoder->m_count.load(), isrFires, validTrans, rejectedTrans, levelA, levelB, levelSW);
 
             // Reset counters for next interval
             encoder->m_isrFireCount.store(0);

@@ -29,16 +29,16 @@ public:
     ModeCommandHandler();
 
     // ICommandHandler interface
-    bool handleCommand(const RadioCommand &command,
-                       ISerialChannel &radioSerial,
-                       ISerialChannel &usbSerial,
+    bool handleCommand(const RadioCommand &command, ISerialChannel &radioSerial, ISerialChannel &usbSerial,
                        RadioManager &radioManager) override;
 
 private:
     // Performance: Jump table for O(1) command dispatch
-    using HandlerFunc = bool (ModeCommandHandler::*)(const RadioCommand&, ISerialChannel&, ISerialChannel&, RadioManager&) const;
-    using SimpleHandlerFunc = bool (ModeCommandHandler::*)(const RadioCommand&, ISerialChannel&, RadioManager&) const;
-    
+    using HandlerFunc = bool (ModeCommandHandler::*)(const RadioCommand &, ISerialChannel &, ISerialChannel &,
+                                                     RadioManager &) const;
+    using SimpleHandlerFunc = bool (ModeCommandHandler::*)(const RadioCommand &, ISerialChannel &,
+                                                           RadioManager &) const;
+
     static constexpr size_t COMMAND_TABLE_SIZE = 8;
     struct CommandEntry {
         std::string_view command;
@@ -46,49 +46,46 @@ private:
         SimpleHandlerFunc simpleHandler;
         bool usesUSB;
     };
-    
+
 
     /**
      * @brief Handle MD (Mode) command
      */
-    bool handleMD(const RadioCommand& command, ISerialChannel& radioSerial,
-                  ISerialChannel& usbSerial, RadioManager& radioManager) const;
+    bool handleMD(const RadioCommand &command, ISerialChannel &radioSerial, ISerialChannel &usbSerial,
+                  RadioManager &radioManager) const;
 
     /**
      * @brief Handle DA (Data Mode) command
      */
-    bool handleDA(const RadioCommand& command, ISerialChannel& radioSerial,
-                  ISerialChannel& usbSerial, RadioManager& radioManager) const;
+    bool handleDA(const RadioCommand &command, ISerialChannel &radioSerial, ISerialChannel &usbSerial,
+                  RadioManager &radioManager) const;
 
     /**
      * @brief Handle MK (Mode Key) command - NEW
      */
-    bool handleMK(const RadioCommand& command, ISerialChannel& radioSerial,
-                  ISerialChannel& usbSerial, RadioManager& radioManager) const;
+    bool handleMK(const RadioCommand &command, ISerialChannel &radioSerial, ISerialChannel &usbSerial,
+                  RadioManager &radioManager) const;
 
     /**
      * @brief Handle AS (Auto Mode) command - NEW
      */
-    bool handleAS(const RadioCommand &command, ISerialChannel &radioSerial,
-                  ISerialChannel &usbSerial, RadioManager &radioManager) const;
+    bool handleAS(const RadioCommand &command, ISerialChannel &radioSerial, ISerialChannel &usbSerial,
+                  RadioManager &radioManager) const;
 
     /**
      * @brief Handle an AS set: spec-checked, stored, and sent rebuilt from its fields
      */
-    bool handleASSet(const RadioCommand &command, ISerialChannel &radioSerial,
-                     RadioManager &radioManager) const;
+    bool handleASSet(const RadioCommand &command, ISerialChannel &radioSerial, RadioManager &radioManager) const;
 
     /**
      * @brief Handle BU (Band Up) command - MOVED from MiscCommandHandler
      */
-    bool handleBU(const RadioCommand& command, ISerialChannel& radioSerial,
-                  RadioManager& radioManager) const;
+    bool handleBU(const RadioCommand &command, ISerialChannel &radioSerial, RadioManager &radioManager) const;
 
     /**
      * @brief Handle BD (Band Down) command - MOVED from MiscCommandHandler
      */
-    bool handleBD(const RadioCommand& command, ISerialChannel& radioSerial,
-                  RadioManager& radioManager) const;
+    bool handleBD(const RadioCommand &command, ISerialChannel &radioSerial, RadioManager &radioManager) const;
 
     /**
      * @brief Validate mode value is within acceptable range
@@ -135,15 +132,15 @@ private:
 
     static constexpr int MIN_MODE = 1;
     static constexpr int MAX_MODE = 9;
-    
+
     // Band constants - per TS-590SG specification (BD/BU commands)
     static constexpr int MIN_BAND = 0;
     static constexpr int MAX_BAND = 10;
-    
-    static constexpr const char* TAG = "ModeCommandHandler";
-    
+
+    static constexpr const char *TAG = "ModeCommandHandler";
+
     // Helper functions
-    int parseNumericValue(const RadioCommand& command) const;
+    int parseNumericValue(const RadioCommand &command) const;
 };
 
 } // namespace radio

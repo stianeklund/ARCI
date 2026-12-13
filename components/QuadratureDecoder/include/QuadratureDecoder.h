@@ -84,10 +84,11 @@ static constexpr int8_t TRANSITION_TABLE[16] = {
  * }
  * @endcode
  */
-constexpr inline int8_t decode(const uint8_t oldState, const uint8_t newState) {
+constexpr inline int8_t decode(const uint8_t oldState, const uint8_t newState)
+{
     // Validate state range (0-3)
     if (oldState > 3 || newState > 3) {
-        return 0;  // Invalid state, no movement
+        return 0; // Invalid state, no movement
     }
 
     // Lookup table index: combine old state (bits 3-2) with new state (bits 1-0)
@@ -101,13 +102,19 @@ constexpr inline int8_t decode(const uint8_t oldState, const uint8_t newState) {
  * @param state Encoder state (0-3)
  * @return State description string
  */
-constexpr inline const char* stateName(const uint8_t state) {
+constexpr inline const char *stateName(const uint8_t state)
+{
     switch (state) {
-        case 0: return "00_LOW_LOW";
-        case 1: return "01_LOW_HIGH";
-        case 2: return "10_HIGH_LOW";
-        case 3: return "11_HIGH_HIGH";
-        default: return "INVALID";
+    case 0:
+        return "00_LOW_LOW";
+    case 1:
+        return "01_LOW_HIGH";
+    case 2:
+        return "10_HIGH_LOW";
+    case 3:
+        return "11_HIGH_HIGH";
+    default:
+        return "INVALID";
     }
 }
 
