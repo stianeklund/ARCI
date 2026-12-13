@@ -1,6 +1,7 @@
 #include "sdkconfig.h"
 #ifdef CONFIG_RUN_UNIT_TESTS
 
+#include <algorithm>
 #include <string>
 #include <vector>
 #include "../../RadioCore/include/RadioManager.h"
@@ -134,7 +135,9 @@ void test_mode_button_data_mode_toggle() {
     keyTap(kProc, 3000);
     TEST_ASSERT_EQUAL(0, radioManager->getDataMode());
     TEST_ASSERT_FALSE(radioManager->getState().processor.load());
-    TEST_ASSERT_EQUAL_STRING("DA0;", mockRadioSerial->sentMessages.back().c_str());
+    // Not back(): with AI mode unknown the dispatcher follows the set with a DA; read.
+    const auto &sent = mockRadioSerial->sentMessages;
+    TEST_ASSERT_TRUE(std::find(sent.begin(), sent.end(), "DA0;") != sent.end());
 }
 
 void test_band_button_sequence() {
