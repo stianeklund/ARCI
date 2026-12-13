@@ -6,8 +6,6 @@
 #include "tinyusb_default_config.h"
 #include "tinyusb_cdc_acm.h"
 #include "tusb.h"
-#include "../../include/pin_definitions.h"
-#include "sdkconfig.h"
 #include "esp_timer.h"
 #include <cstdint>
 #include <cstring>
@@ -44,7 +42,6 @@ private:
 } // namespace
 
 bool UsbCdc::m_initialized = false;
-bool UsbCdc::m_control_pins_initialized = false;
 bool UsbCdc::m_host_dtr[2] = {false, false};
 UsbCdc::RxCallback UsbCdc::m_rx_callback = nullptr;
 uint8_t UsbCdc::m_tx_buf[2][UsbCdc::TX_BUFFER_SIZE] = {};
@@ -91,9 +88,6 @@ static void cdc_line_state_callback(int itf, cdcacm_event_t *event) {
         bool dtr = event->line_state_changed_data.dtr;
         bool rts = event->line_state_changed_data.rts;
         ESP_LOGD("UsbCdc", "CDC%d line state: DTR=%d, RTS=%d", itf, dtr, rts);
-
-        // Mirror only DTR to a physical pin; RTS/CTS handling removed
-        UsbCdc::setDTR(dtr);
         UsbCdc::onLineStateChanged(static_cast<uint8_t>(itf), dtr);
     }
 }
@@ -111,12 +105,10 @@ static void tinyusb_device_event_handler(tinyusb_event_t *event, void *arg) {
     switch (event->id) {
         case TINYUSB_EVENT_ATTACHED:
             ESP_LOGI("UsbCdc", "USB device mounted");
-            UsbCdc::setDTR(true);
             UsbCdc::onBusStateChanged();
             break;
         case TINYUSB_EVENT_DETACHED:
             ESP_LOGI("UsbCdc", "USB device unmounted");
-            UsbCdc::setDTR(false);
             UsbCdc::onBusStateChanged();
             break;
         default:
@@ -229,13 +221,6 @@ esp_err_t UsbCdc::init() {
     }
 
     ESP_LOGI(TAG, "Registered all callbacks for both CDC instances");
-
-    // Initialize the DTR mirror pin
-    err = initControlPins();
-    if (err != ESP_OK) {
-        ESP_LOGE(TAG, "Failed to initialize control pins: %s", esp_err_to_name(err));
-        return err;
-    }
 
     // Initialize TX mutexes
     for (auto &m : m_tx_mutex) {
@@ -516,57 +501,6 @@ void UsbCdc::txDrainTimerCallback(void* arg) {
         const uint32_t doubled = m_tx_drain_interval_us[instance] * 2;
         m_tx_drain_interval_us[instance] = (doubled > kTxDrainRetryMaxUs) ? kTxDrainRetryMaxUs : doubled;
     }
-}
-
-esp_err_t UsbCdc::initControlPins() {
-    if (m_control_pins_initialized) {
-        ESP_LOGW(TAG, "Control pins already initialized");
-        return ESP_OK;
-    }
-
-#if defined(CONFIG_IDF_TARGET_ESP32S3)
-    ESP_LOGI(TAG, "Initializing USB CDC control pin (DTR: %d)", PIN_USB_DTR);
-
-    // Configure DTR as output (Data Terminal Ready)
-    gpio_config_t dtr_config = {
-        .pin_bit_mask = 1ULL << PIN_USB_DTR,
-        .mode = GPIO_MODE_OUTPUT,
-        .pull_up_en = GPIO_PULLUP_DISABLE,
-        .pull_down_en = GPIO_PULLDOWN_DISABLE,
-        .intr_type = GPIO_INTR_DISABLE,
-    };
-    esp_err_t err = gpio_config(&dtr_config);
-    if (err != ESP_OK) {
-        ESP_LOGE(TAG, "Failed to configure DTR pin: %s", esp_err_to_name(err));
-        return err;
-    }
-
-    // Initialize DTR to inactive state (low)
-    gpio_set_level(static_cast<gpio_num_t>(PIN_USB_DTR), 0);
-
-    m_control_pins_initialized = true;
-    ESP_LOGI(TAG, "USB CDC control pins initialized successfully");
-#else
-    ESP_LOGW(TAG, "Control pins only supported on ESP32-S3");
-#endif
-
-    return ESP_OK;
-}
-
-esp_err_t UsbCdc::setDTR(bool state) {
-    if (!m_control_pins_initialized) {
-        ESP_LOGE(TAG, "Control pins not initialized");
-        return ESP_ERR_INVALID_STATE;
-    }
-
-#if defined(CONFIG_IDF_TARGET_ESP32S3)
-    ESP_LOGD(TAG, "Setting DTR to %s", state ? "HIGH" : "LOW");
-    gpio_set_level(static_cast<gpio_num_t>(PIN_USB_DTR), state ? 1 : 0);
-    return ESP_OK;
-#else
-    ESP_LOGW(TAG, "DTR control only supported on ESP32-S3");
-    return ESP_ERR_NOT_SUPPORTED;
-#endif
 }
 
 bool UsbCdc::isConnected() { return tud_mounted() && tud_cdc_n_connected(0); }
