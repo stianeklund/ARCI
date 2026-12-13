@@ -1031,6 +1031,35 @@ void test_lock_key_toggles_while_held_and_unlocks_when_locked()
     TEST_ASSERT_FALSE_MESSAGE(panelLock.load(), "ENT is the unlock key and passes the lock");
 }
 
+static size_t usbFrameCount(const std::string_view frame)
+{
+    return static_cast<size_t>(
+        std::count(mockUsbSerial->sentMessages.begin(), mockUsbSerial->sentMessages.end(), std::string{frame}));
+}
+
+void test_lock_key_announces_lk_to_ai_clients()
+{
+    constexpr auto kEnt = TCA8418Handler::MatrixKey::KEY_0x31;
+    resetPanelFixture();
+    auto &state = radioManager->getState();
+    const uint8_t savedAi = state.usbCdc0AiMode.load();
+    state.usbCdc0AiMode.store(2);
+    mockUsbSerial->sentMessages.clear();
+
+    // A lock change is announced to an AI2 client as LK10;/LK00;, once per change
+    keyHoldUntilPoll(kEnt, 84000);
+    buttonHandler->testApplyKey(kEnt, true, 84700);
+    TEST_ASSERT_EQUAL_UINT32(1, usbFrameCount("LK10;"));
+
+    keyHoldUntilPoll(kEnt, 85000);
+    buttonHandler->testApplyKey(kEnt, true, 85700);
+    TEST_ASSERT_EQUAL_UINT32(1, usbFrameCount("LK00;"));
+    TEST_ASSERT_FALSE(radioSentFrameWithPrefix("LK"));
+
+    state.usbCdc0AiMode.store(savedAi);
+    resetPanelFixture();
+}
+
 void test_locked_panel_blocks_long_press_popup()
 {
     constexpr auto kNotch = TCA8418Handler::MatrixKey::KEY_0x1A;
@@ -1243,6 +1272,7 @@ extern "C" void run_button_handler_tests(void)
     // Key binding table: same behaviour for every key code of a function, one gate
     RUN_TEST(test_long_press_popup_opens_while_key_held);
     RUN_TEST(test_lock_key_toggles_while_held_and_unlocks_when_locked);
+    RUN_TEST(test_lock_key_announces_lk_to_ai_clients);
     RUN_TEST(test_locked_panel_blocks_long_press_popup);
     RUN_TEST(test_power_long_press_passes_interface_off_and_lock);
     RUN_TEST(test_key_up_keys_act_once_on_key_up);

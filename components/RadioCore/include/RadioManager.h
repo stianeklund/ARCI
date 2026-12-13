@@ -309,6 +309,14 @@ public:
     // Send frames to a specific local interface (CDC0/CDC1/Display/Panel)
     void sendToSource(CommandSource src, std::string_view frames) const;
 
+    // Send a state-change frame to every interface that would hear it as AI output
+    // (per ForwardingPolicy) and to the display, never back to the interface it came from.
+    void routeToAIInterfaces(std::string_view frame, CommandSource origin) const;
+
+    // ARCI panel lock: CAT LK and ENT long-press. A change is announced as LK10;/LK00;
+    // to AI interfaces other than its origin; setting the current state announces nothing.
+    void setPanelLock(bool locked, CommandSource origin);
+
     /**
          * @brief Send a raw CAT command directly to the radio (outside dispatcher)
          *

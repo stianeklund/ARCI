@@ -193,6 +193,60 @@ void RadioManager::sendToSource(CommandSource src, std::string_view frames) cons
     }
 }
 
+void RadioManager::routeToAIInterfaces(const std::string_view frame, const CommandSource origin) const
+{
+    if (frame.empty()) [[unlikely]] {
+        return;
+    }
+
+    const uint64_t currentTime = esp_timer_get_time();
+
+    // Never echo back to the origin (avoids loops); other AI interfaces are kept in sync
+
+    // Check and route to USB CDC0 if AI mode is enabled and not the origin
+    if (origin != CommandSource::UsbCdc0 && ForwardingPolicy::shouldForwardToUsbCdc0(frame, getState(), currentTime)) {
+        ESP_LOGD(RadioManager::TAG, "Routing AI update to USB0: %.*s", static_cast<int>(frame.size()), frame.data());
+        sendToSource(CommandSource::UsbCdc0, frame);
+    }
+
+    // Check and route to USB CDC1 if AI mode is enabled and not the origin
+    if (origin != CommandSource::UsbCdc1 && ForwardingPolicy::shouldForwardToUsbCdc1(frame, getState(), currentTime)) {
+        ESP_LOGD(RadioManager::TAG, "Routing AI update to USB1: %.*s", static_cast<int>(frame.size()), frame.data());
+        sendToSource(CommandSource::UsbCdc1, frame);
+    }
+
+    // Check and route to TCP0 if AI mode is enabled and not the origin
+    if (origin != CommandSource::Tcp0 && ForwardingPolicy::shouldForwardToTcp0(frame, getState(), currentTime)) {
+        ESP_LOGD(RadioManager::TAG, "Routing AI update to TCP0: %.*s", static_cast<int>(frame.size()), frame.data());
+        sendToSource(CommandSource::Tcp0, frame);
+    }
+
+    // Check and route to TCP1 if AI mode is enabled and not the origin
+    if (origin != CommandSource::Tcp1 && ForwardingPolicy::shouldForwardToTcp1(frame, getState(), currentTime)) {
+        ESP_LOGD(RadioManager::TAG, "Routing AI update to TCP1: %.*s", static_cast<int>(frame.size()), frame.data());
+        sendToSource(CommandSource::Tcp1, frame);
+    }
+
+    // Always send to display for UI updates (unless display is the origin)
+    if (origin != CommandSource::Display) {
+        ESP_LOGD(RadioManager::TAG, "Routing AI update to Display: %.*s", static_cast<int>(frame.size()), frame.data());
+        sendToDisplay(frame);
+    }
+}
+
+
+void RadioManager::setPanelLock(const bool locked, const CommandSource origin)
+{
+    if (state_.panelLock.exchange(locked, std::memory_order_relaxed) == locked) {
+        return;
+    }
+    ESP_LOGI(RadioManager::TAG, "Panel %s (source %d)", locked ? "LOCKED" : "UNLOCKED", static_cast<int>(origin));
+    // The manual does not say whether the radio sends LK as auto-information. A real
+    // TS-590SG is expected to report its own lock-button changes, so ARCI announces
+    // a change of its panel lock the same way.
+    routeToAIInterfaces(locked ? "LK10;" : "LK00;", origin);
+}
+
 
 void RadioManager::sendRawRadioCommand(std::string_view command) const
 {
