@@ -1,0 +1,150 @@
+/**
+ * @file test_panel_ui_controller.cpp
+ * @brief PanelUiController: pure popup/filter helpers and the UIState lock (R6).
+ */
+
+#include <memory>
+#include <string>
+#include "unity.h"
+#include "test_hooks.h"
+#include "../../SerialHandler/mock/include/MockSerialHandler.h"
+#include "PanelUiController.h"
+#include "RadioManager.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
+#include "freertos/task.h"
+
+using radio::PanelUiController;
+using radio::UIControl;
+
+namespace {
+    struct UiFixture {
+        UiFixture()
+            : radioSerial(std::make_unique<MockSerialHandler>()),
+              usbSerial(std::make_unique<MockSerialHandler>()),
+              rm(std::make_unique<radio::RadioManager>(*radioSerial, *usbSerial)) {
+            auto &state = rm->getState();
+            state.powerOn.store(true);
+            state.keepAlive.store(true);
+        }
+
+        bool radioSent(const char *frame) const {
+            for (const auto &msg : radioSerial->sentMessages) {
+                if (msg == frame) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        std::unique_ptr<MockSerialHandler> radioSerial;
+        std::unique_ptr<MockSerialHandler> usbSerial;
+        std::unique_ptr<radio::RadioManager> rm;
+    };
+
+    void test_stepped_value_clamps_to_range() {
+        TEST_ASSERT_EQUAL(55, PanelUiController::steppedValue(50, 1, 5, 5, 100));
+        TEST_ASSERT_EQUAL(100, PanelUiController::steppedValue(98, 1, 5, 5, 100));
+        TEST_ASSERT_EQUAL(5, PanelUiController::steppedValue(10, -3, 5, 5, 100));
+        TEST_ASSERT_EQUAL(-9999, PanelUiController::steppedValue(-9990, -5, 10, -9999, 9999));
+    }
+
+    void test_bandwidth_tables_step_and_clamp() {
+        TEST_ASSERT_EQUAL(600, PanelUiController::stepCwBandwidthHz(500, 1));
+        TEST_ASSERT_EQUAL(2500, PanelUiController::stepCwBandwidthHz(2000, 5));
+        TEST_ASSERT_EQUAL(50, PanelUiController::stepCwBandwidthHz(80, -4));
+        TEST_ASSERT_EQUAL_MESSAGE(80, PanelUiController::stepCwBandwidthHz(0, 1), "unknown width counts as the first entry");
+        TEST_ASSERT_EQUAL(1000, PanelUiController::stepFskBandwidthHz(500, 1));
+        TEST_ASSERT_EQUAL(250, PanelUiController::stepFskBandwidthHz(1500, -9));
+    }
+
+    void test_popup_frames() {
+        TEST_ASSERT_EQUAL_STRING("UIPC050;", PanelUiController::popupFrame(UIControl::Power, 50).c_str());
+        TEST_ASSERT_EQUAL_STRING("UIML007;", PanelUiController::popupFrame(UIControl::CarrierLevel, 7).c_str());
+        TEST_ASSERT_TRUE(PanelUiController::popupFrame(UIControl::AfGain, 10).empty());
+    }
+
+    // PL carries both processor levels: adjusting one sends the other's cached value,
+    // read in the same critical section.
+    void test_proc_level_adjust_sends_both_levels() {
+        UiFixture f;
+        auto &state = f.rm->getState();
+        state.speechProcessorOutLevel.store(40);
+        f.rm->enterUIMode(UIControl::ProcInputLevel, 50, 0, 100, 1);
+        f.radioSerial->sentMessages.clear();
+        TEST_ASSERT_EQUAL(51, f.rm->adjustUIValue(1));
+        TEST_ASSERT_TRUE(f.radioSent("PL051040;"));
+        f.rm->exitUIMode(false);
+    }
+
+    // R6: a writer that holds the dispatch lock (as UICommandHandler does when the
+    // display changes the popup) switches the popup from CarrierLevel 0-20 step 1 to
+    // Power 5-100 step 5, one field at a time. A detent during that switch must wait
+    // for it. Before R6 adjustUIValue read the new control with the old value, range
+    // and step and sent PC006;.
+    struct SwitchArgs {
+        radio::RadioManager *rm;
+        SemaphoreHandle_t locked;
+        SemaphoreHandle_t done;
+    };
+
+    void switchPopupUnderLock(void *arg) {
+        auto *args = static_cast<SwitchArgs *>(arg);
+        {
+            const auto lock = args->rm->lockDispatch();
+            auto &ui = args->rm->getState().uiState;
+            ui.activeControl.store(static_cast<uint8_t>(UIControl::Power));
+            xSemaphoreGive(args->locked);
+            vTaskDelay(pdMS_TO_TICKS(100));
+            ui.currentValue.store(50);
+            ui.minValue.store(5);
+            ui.maxValue.store(100);
+            ui.stepSize.store(5);
+        }
+        xSemaphoreGive(args->done);
+        vTaskDelete(nullptr);
+    }
+
+    void test_detent_waits_for_a_popup_switch_under_the_lock() {
+        UiFixture f;
+        f.rm->enterUIMode(UIControl::CarrierLevel, 5, 0, 20, 1);
+        f.radioSerial->sentMessages.clear();
+
+        SwitchArgs args{f.rm.get(), xSemaphoreCreateBinary(), xSemaphoreCreateBinary()};
+        TEST_ASSERT_NOT_NULL(args.locked);
+        TEST_ASSERT_NOT_NULL(args.done);
+        TEST_ASSERT_EQUAL(pdPASS, xTaskCreate(switchPopupUnderLock, "ui_switch", 4096, &args,
+                                              uxTaskPriorityGet(nullptr) + 1, nullptr));
+        TEST_ASSERT_EQUAL(pdTRUE, xSemaphoreTake(args.locked, pdMS_TO_TICKS(1000)));
+
+        const int value = f.rm->adjustUIValue(1);
+
+        TEST_ASSERT_EQUAL(pdTRUE, xSemaphoreTake(args.done, pdMS_TO_TICKS(3000)));
+        TEST_ASSERT_EQUAL_MESSAGE(55, value, "the detent must see the whole Power popup, not a mix");
+        TEST_ASSERT_TRUE(f.radioSent("PC055;"));
+        TEST_ASSERT_FALSE(f.radioSent("PC006;"));
+
+        f.rm->exitUIMode(false);
+        vSemaphoreDelete(args.locked);
+        vSemaphoreDelete(args.done);
+    }
+
+    void test_ui_timeout_dismisses_without_applying() {
+        UiFixture f;
+        f.rm->enterUIMode(UIControl::CarrierLevel, 5, 0, 20, 1, 1000);
+        f.radioSerial->sentMessages.clear();
+        vTaskDelay(pdMS_TO_TICKS(10));
+        f.rm->checkUITimeout();
+        TEST_ASSERT_FALSE(f.rm->isUIModeActive());
+        TEST_ASSERT_TRUE_MESSAGE(f.radioSerial->sentMessages.empty(), "a timed-out popup applies nothing");
+    }
+} // namespace
+
+extern "C" void run_panel_ui_controller_tests(void) {
+    RUN_TEST(test_stepped_value_clamps_to_range);
+    RUN_TEST(test_bandwidth_tables_step_and_clamp);
+    RUN_TEST(test_popup_frames);
+    RUN_TEST(test_proc_level_adjust_sends_both_levels);
+    RUN_TEST(test_detent_waits_for_a_popup_switch_under_the_lock);
+    RUN_TEST(test_ui_timeout_dismisses_without_applying);
+}

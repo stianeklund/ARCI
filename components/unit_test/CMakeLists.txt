@@ -7,6 +7,8 @@ idf_component_register(
          "../RadioCore/test/test_radio_tx_scheduler.cpp"
          "../RadioCore/test/test_power_session.cpp"
          "../RadioCore/test/test_band_tuner_policy.cpp"
+         "../RadioCore/test/test_display_sink.cpp"
+         "../RadioCore/test/test_panel_ui_controller.cpp"
          "../RadioCore/test/CATTestUtils.cpp"
          "../CatParser/test/test_cat_parser.cpp"
          "../CatParser/test/test_cat_parser_utils.cpp"

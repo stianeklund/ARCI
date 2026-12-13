@@ -93,7 +93,8 @@ namespace radio
         bool handleUIKS(const RadioCommand &cmd, RadioManager &rm) const;
         bool handleUIFF(const RadioCommand &cmd, RadioManager &rm) const;
 
-        // Helper to send UI command to display only
+        // Sends a UI frame to the display only (RadioManager::sendToDisplay: dropped while
+        // UIDE0). The UIDE answer uses RadioManager::sendDisplayCommsReply instead.
         static void sendToDisplayOnly(const std::string &cmd, RadioManager &rm);
 
         // Validation helpers

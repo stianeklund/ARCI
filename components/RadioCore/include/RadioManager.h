@@ -6,6 +6,7 @@
 #include <memory>
 #include <optional>
 #include <string_view>
+#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "rtos_mutex.h"
@@ -19,6 +20,9 @@
 #include "BandTunerPolicy.h"
 #include "TxSafetyMonitor.h"
 #include "QueryOriginRouter.h"
+#include "DisplaySink.h"
+#include "PanelUiController.h"
+#include "TransmitToggle.h"
 
 class NvsManager;
 
@@ -63,6 +67,7 @@ namespace radio
         Xit,         // XT
         Vox,         // VX
         TxAtu,       // AC (TX-AT in/thru; RX-AT cannot be set)
+        Transmit,    // MOX: RX; while transmitting, else TX0; (transmitToggleFrame, R15)
     };
 
     // Targets for atomic multi-state button cycles (M3 follow-up): read-current-and-
@@ -267,24 +272,25 @@ namespace radio
          */
         void recordEncoderActivity();
 
-        /**
-         * @brief Signal user activity to wake display and verify state
-         * Call this from input handler entry points when physical input detected.
-         * If display is asleep, sends UIPS1 wake immediately. If awake, sends UIPS; query every 15s to verify state.
-         */
-        void signalUserActivity();
+        // === DISPLAY (DisplaySink: the one path to the display UART, honours UIDE0) ===
 
-        /**
-         * @brief Update display awake state (called when UIPS response received)
-         * @param awake true if display is awake, false if screensaver active
-         */
-        void setDisplayAwake(bool awake);
+        // Physical panel input: wakes a sleeping display, else re-queries its state
+        // every 15 s (DisplaySink::signalUserActivity).
+        void signalUserActivity() { displaySink_.signalUserActivity(esp_timer_get_time()); }
+        // UIPS / UIPT answers from the display.
+        void setDisplayAwake(const bool awake) { displaySink_.setAwake(awake); }
+        void setDisplayScreensaverTimeout(const uint8_t minutes) { displaySink_.setScreensaverTimeout(minutes); }
 
-        /**
-         * @brief Update display screensaver timeout (called when UIPT response received)
-         * @param minutes Screensaver timeout in minutes (0 = disabled)
-         */
-        void setDisplayScreensaverTimeout(uint8_t minutes);
+        // The display UART. Set at boot; nullptr detaches (tests).
+        void setDisplaySerial(ISerialChannel *display) { displaySink_.attach(display); }
+        // The gated display channel. The display CATHandler replies through it, so an
+        // answer to a display query honours UIDE0 like every other display write.
+        ISerialChannel &displayChannel() const { return displaySink_; }
+        // Every display write: dropped while UIDE0; a frame that does not arrive rolls
+        // back its display dedup slot.
+        void sendToDisplay(const std::string_view frames) const { (void)displaySink_.sendMessage(frames); }
+        // The UIDE answer only: reaches the display whatever UIDE says.
+        void sendDisplayCommsReply(const std::string_view frame) const { (void)displaySink_.sendCommsControl(frame); }
 
         /**
          * @brief Set callback function to handle power state changes
@@ -297,22 +303,6 @@ namespace radio
          * @param response The response string to send
          */
         void sendDirectResponse(std::string_view response) const;
-
-        // Optional display serial for mirroring local SET commands
-        void setDisplaySerial(ISerialChannel *display);
-        ISerialChannel *getDisplaySerial() const;
-        void sendToDisplay(std::string_view frames) const;
-
-        /**
-         * @brief Undo the display dedup commit for a frame that failed to reach the display
-         *
-         * sendToDisplay() calls this itself on a failed send. Exposed publicly so callers
-         * that write to displaySerial_ directly (e.g. main.cpp's radio_task, which mirrors
-         * radio Answers to the display outside of sendToDisplay) can report the same
-         * failure and keep dedup state consistent with what was actually delivered.
-         * @param frames The frame that failed to be delivered to the display
-         */
-        void onDisplayForwardFailed(std::string_view frames) const;
 
         // Optional TCP CAT bridges for network clients
         void setTcp0Bridge(tcp_cat_bridge::TcpCatBridge *bridge);
@@ -456,7 +446,18 @@ namespace radio
         // dispatches the inverted absolute command while holding dispatchMutex_, so the
         // read and dispatch are one critical section (fixes M3 TOCTOU). Returns the
         // dispatch outcome; LockTimeout if the lock could not be acquired in time.
-        DispatchOutcome dispatchToggle(CATHandler &handler, ToggleTarget target) const;
+        // permission matters for Transmit only: EndOwnOnly may end a TX owned by the
+        // handler's source and nothing else (Unhandled when nothing is sent).
+        DispatchOutcome dispatchToggle(CATHandler &handler, ToggleTarget target,
+                                       TogglePermission permission = TogglePermission::Full) const;
+
+        // Holds the dispatch lock for a read-compute-dispatch that spans several calls
+        // (R6): a panel key handler, an encoder detent, a PanelUiController method. The
+        // lock is recursive, so dispatchMessage() and the other locked methods re-enter
+        // it. Waits up to 2 s; on timeout it logs and returns a lock that owns nothing.
+        // Never hold it across a wait for a radio answer: radio_task needs the lock to
+        // process that answer.
+        [[nodiscard]] RtosUniqueLock<RtosRecursiveMutex> lockDispatch() const;
 
         // Atomically advance a multi-state radio setting to its next value: reads the
         // current cached value and dispatches the advanced absolute command while holding
@@ -617,44 +618,18 @@ namespace radio
          */
         void toggleSplit(bool copyVfoBeforeEnable = true) const;
 
-        /**
-         * @brief Set AF gain level
-         */
-        void setAfGain(int gain) const;
+        // === PANEL ADJUSTMENTS (PanelUiController, panel handler, under the dispatch lock) ===
 
-        /**
-         * @brief Set RF gain level
-         */
-        void setRfGain(int gain) const;
-
-        /**
-         * @brief Adjust filter width (mode-aware: FW for CW/FSK/FM, SH/SL for SSB/AM)
-         * @param delta Positive=wider, negative=narrower
-         */
-        void setFilterWidth(int delta) const;
-
-        /**
-         * @brief Set IF shift value (CW/CW-R only)
-         * @param valueHz IF shift in Hz (0-9999)
-         */
-        void setIfShift(int valueHz);
-
-        /**
-         * @brief Reset IF shift to center (0 Hz)
-         */
-        void resetIfShift() const;
-
-        /**
-         * @brief Adjust high cut frequency (SH command)
-         * @param delta Positive=increase, negative=decrease
-         */
-        void setHighCut(int delta) const;
-
-        /**
-         * @brief Adjust low cut frequency (SL command)
-         * @param delta Positive=increase, negative=decrease
-         */
-        void setLowCut(int delta) const;
+        void setAfGain(const int gain) const { panelUi_.setAfGain(gain); }
+        void setRfGain(const int gain) const { panelUi_.setRfGain(gain); }
+        // FW: CW/FSK bandwidth table step, FM normal/narrow. delta > 0 is wider.
+        void setFilterWidth(const int delta) const { panelUi_.setFilterWidth(delta); }
+        // CW/CW-R only: IS to valueHz (0-9999) and the IF-shift popup.
+        void setIfShift(const int valueHz) { panelUi_.setIfShift(valueHz); }
+        void resetIfShift() const { panelUi_.resetIfShift(); }
+        // SH / SL index by delta.
+        void setHighCut(const int delta) const { panelUi_.setHighCut(delta); }
+        void setLowCut(const int delta) const { panelUi_.setLowCut(delta); }
 
         /**
          * @brief Set data mode (dispatches DA through the local CAT handler; used by tests)
@@ -678,49 +653,22 @@ namespace radio
          */
         bool getPreamp() const { return state_.preAmplifier; }
 
-        // === UI MODE METHODS (Panel-Display Interaction) ===
+        // === UI POPUPS (PanelUiController; UIState is guarded by the dispatch lock) ===
 
-        /**
-         * @brief Enter UI adjustment mode for a specific control
-         * @param control The UI control type to adjust (Power, CarrierLevel, etc.)
-         * @param initialValue Starting value for the control
-         * @param minValue Minimum allowed value
-         * @param maxValue Maximum allowed value
-         * @param stepSize Step size for encoder adjustments
-         * @param timeoutUs Timeout in microseconds (0 = use default)
-         */
-        void enterUIMode(UIControl control, int initialValue, int minValue, int maxValue, int stepSize = 1,
-                         uint64_t timeoutUs = 0);
-
-        /**
-         * @brief Exit UI mode and optionally apply the value
-         * @param applyValue If true, send the actual CAT command to the radio
-         */
-        void exitUIMode(bool applyValue = true);
-
-        /**
-         * @brief Check if UI mode is currently active
-         */
+        // Opens the value popup for control. timeoutUs 0: the default timeout.
+        void enterUIMode(const UIControl control, const int initialValue, const int minValue, const int maxValue,
+                         const int stepSize = 1, const uint64_t timeoutUs = 0)
+        {
+            panelUi_.enter(control, initialValue, minValue, maxValue, stepSize, timeoutUs);
+        }
+        // Closes the popup; applyValue sends the value of the confirm-applied controls.
+        void exitUIMode(const bool applyValue = true) { panelUi_.exit(applyValue); }
+        // Lock-free hint for routing input; the UI methods re-check under the lock.
         bool isUIModeActive() const { return state_.uiState.isActive(); }
-
-        /**
-         * @brief Adjust UI value by delta (for encoder turns)
-         * @param delta Amount to change (+/- based on encoder direction)
-         * @return The new clamped value
-         */
-        int adjustUIValue(int delta);
-
-        /**
-         * @brief Send a UI command to the display (UIPC, UIML, UIMN, etc.)
-         * @param command The formatted UI command string
-         */
-        void sendUICommand(std::string_view command) const;
-
-        /**
-         * @brief Check and auto-dismiss UI if timed out
-         * Should be called periodically (e.g., from button/encoder poll task)
-         */
-        void checkUITimeout();
+        // One encoder move; returns the new clamped value (0 when no popup is open).
+        int adjustUIValue(const int delta) { return panelUi_.adjust(delta); }
+        // Dismisses an idle popup past its timeout. Polled by buttonTask.
+        void checkUITimeout() { panelUi_.checkTimeout(esp_timer_get_time()); }
 
     private:
         // Core components
@@ -744,7 +692,10 @@ namespace radio
         // mutable: routeMatchedAnswerWithSource() is const (BaseCommandHandler calls it
         // through a const RadioManager&) but consumes a slot. The router is atomics only.
         mutable QueryOriginRouter queryOrigins_;
-        ISerialChannel *displaySerial_ = nullptr; // Optional mirror sink for SET commands
+        // The one path to the display UART. mutable: the const send forwarders write.
+        mutable DisplaySink displaySink_;
+        // Owns UIState (see PanelUiController). mutable: the const adjustment forwarders.
+        mutable PanelUiController panelUi_;
         ISerialChannel *usbCdc1Serial_ = nullptr; // Optional second CDC output (CDC1)
         tcp_cat_bridge::TcpCatBridge *tcp0Bridge_ = nullptr; // Optional TCP port 0 bridge
         tcp_cat_bridge::TcpCatBridge *tcp1Bridge_ = nullptr; // Optional TCP port 1 bridge

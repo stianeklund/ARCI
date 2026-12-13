@@ -1040,6 +1040,78 @@ void test_vox_long_press_sends_four_digit_delay() {
     TEST_ASSERT_FALSE(radioSentFrameWithPrefix("VX"));
 }
 
+// ---------------------------------------------------------------------------
+// R15: the MOX short press is decided under the dispatch lock (ToggleTarget::Transmit).
+// ---------------------------------------------------------------------------
+void test_transmit_toggle_frame_truth_table() {
+    using radio::TogglePermission;
+    using radio::transmitToggleFrame;
+    // Transmitting: RX; with full permission, or when the caller's source owns the TX.
+    TEST_ASSERT_EQUAL_STRING("RX;", transmitToggleFrame(true, false, TogglePermission::Full));
+    TEST_ASSERT_EQUAL_STRING("RX;", transmitToggleFrame(true, true, TogglePermission::EndOwnOnly));
+    TEST_ASSERT_NULL(transmitToggleFrame(true, false, TogglePermission::EndOwnOnly));
+    // Receiving: TX0; only with full permission.
+    TEST_ASSERT_EQUAL_STRING("TX0;", transmitToggleFrame(false, false, TogglePermission::Full));
+    TEST_ASSERT_NULL(transmitToggleFrame(false, true, TogglePermission::EndOwnOnly));
+    TEST_ASSERT_NULL(transmitToggleFrame(false, false, TogglePermission::EndOwnOnly));
+}
+
+// The toggle reads isTx and the TX owner at dispatch time, not a value read earlier.
+void test_dispatch_toggle_transmit_reads_live_tx_state() {
+    resetMoxFixture();
+    auto &state = radioManager->getState();
+    auto &panel = radioManager->getPanelCATHandler();
+
+    TEST_ASSERT_EQUAL(radio::DispatchOutcome::Handled,
+                      radioManager->dispatchToggle(panel, radio::ToggleTarget::Transmit));
+    TEST_ASSERT_TRUE(radioSentFrame("TX0;"));
+
+    // TX owned by a CAT client: a locked panel cannot end it, an unlocked one can.
+    state.isTx.store(true);
+    state.txOwner.store(static_cast<int>(radio::CommandSource::UsbCdc0));
+    clearMessages();
+    TEST_ASSERT_EQUAL(radio::DispatchOutcome::Unhandled,
+                      radioManager->dispatchToggle(panel, radio::ToggleTarget::Transmit,
+                                                   radio::TogglePermission::EndOwnOnly));
+    TEST_ASSERT_FALSE(radioSentFrame("RX;"));
+    TEST_ASSERT_FALSE(radioSentFrame("TX0;"));
+    radioManager->dispatchToggle(panel, radio::ToggleTarget::Transmit);
+    TEST_ASSERT_TRUE(radioSentFrame("RX;"));
+
+    // Not transmitting and locked: nothing.
+    state.isTx.store(false);
+    state.txOwner.store(-1);
+    clearMessages();
+    TEST_ASSERT_EQUAL(radio::DispatchOutcome::Unhandled,
+                      radioManager->dispatchToggle(panel, radio::ToggleTarget::Transmit,
+                                                   radio::TogglePermission::EndOwnOnly));
+    TEST_ASSERT_FALSE(radioSentFrameWithPrefix("TX"));
+
+    radioManager->getLocalCATHandler().parseMessage("RX;");
+    clearMessages();
+}
+
+// R9: the POWER short press toggles the backlight through the display sink.
+void test_power_short_press_backlight_honours_uide0() {
+    constexpr auto kPower = TCA8418Handler::MatrixKey::KEY_0x0C;
+    resetPanelFixture();
+    MockSerialHandler display;
+    radioManager->setDisplaySerial(&display);
+    auto &state = radioManager->getState();
+
+    state.displayCommunicationEnabled.store(false);
+    keyTap(kPower, 89000);
+    TEST_ASSERT_TRUE_MESSAGE(display.sentMessages.empty(), "UIDE0: no UIBL reaches the display");
+
+    state.displayCommunicationEnabled.store(true);
+    keyTap(kPower, 89500);
+    TEST_ASSERT_FALSE(display.sentMessages.empty());
+    TEST_ASSERT_EQUAL_STRING_LEN("UIBL", display.sentMessages.back().c_str(), 4);
+
+    radioManager->setDisplaySerial(nullptr);
+    resetPanelFixture();
+}
+
 extern "C" void run_button_handler_tests(void) {
     buttonHandlerSetUp();
     ESP_LOGI("ButtonHandlerTests", "RUNNING TESTS..");
@@ -1110,6 +1182,11 @@ extern "C" void run_button_handler_tests(void) {
     RUN_TEST(test_power_long_press_passes_interface_off_and_lock);
     RUN_TEST(test_key_up_keys_act_once_on_key_up);
     RUN_TEST(test_vox_long_press_sends_four_digit_delay);
+
+    // R15 MOX toggle under the dispatch lock; R9 backlight through the display sink
+    RUN_TEST(test_transmit_toggle_frame_truth_table);
+    RUN_TEST(test_dispatch_toggle_transmit_reads_live_tx_state);
+    RUN_TEST(test_power_short_press_backlight_honours_uide0);
     buttonHandlerTearDown();
 }
 

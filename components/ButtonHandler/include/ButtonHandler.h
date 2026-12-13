@@ -22,7 +22,7 @@ namespace radio {
  *
  * TCA #1 carries the left and right panel keys, TCA #2 carries F1-F6. Each key
  * is one row of a constexpr table in ButtonHandler.cpp: kPanelKeys (handler,
- * trigger, gate) or kFunctionKeys (macro slots). The keypad callbacks only
+ * trigger, gate, scope) or kFunctionKeys (macro slots). The keypad callbacks only
  * enqueue events; buttonTask applies them and runs the actions.
  */
 class ButtonHandler {
@@ -61,11 +61,20 @@ private:
         None,  // POWER works with the interface off and the panel locked (it turns them on)
     };
 
+    // Whether a panel key's handler runs inside the dispatch lock (R6).
+    enum class Scope : uint8_t {
+        Dispatch, // RadioManager::lockDispatch() spans the handler: its state reads (UIState,
+                  // mode, notch, TX) and its dispatches are one critical section
+        Unlocked, // the handler waits on radio answers (transverter macro), which
+                  // radio_task can only process while the lock is free
+    };
+
     struct KeyBinding {
         MatrixKey key;
         KeyHandler handler;
         Trigger trigger;
         Gate gate;
+        Scope scope;
     };
 
     enum class KeyMatrix : uint8_t {
@@ -109,6 +118,9 @@ private:
     // Periodic long-press pass over held TCA #1 keys. nowMs must be taken after the
     // event queue was drained, so every key still marked held was held at nowMs.
     void pollHeldButtons(int64_t nowMs);
+
+    // Runs the binding's handler in its scope.
+    void runBinding(const KeyBinding &binding, MatrixButton &button);
 
     // Panel input gate: interface on, and panel unlocked (LOCK key always passes).
     // Gates actions only; button state is always updated.
