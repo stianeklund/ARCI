@@ -779,12 +779,13 @@ namespace radio
         if (command.type == CommandType::Answer)
         {
             const int delay = parseLevel(command);
-            if (isValidVoxDelay(delay))
+            if (!isValidVoxDelay(delay))
             {
-                radioManager.getState().voxDelay = delay;
-                radioManager.getState().commandCache.update("VD", esp_timer_get_time());
+                ESP_LOGW(TAG, "VD answer with invalid delay '%s', not forwarding", command.originalMessage.c_str());
+                return true;
             }
-            // Use unified routing for VD answers
+            radioManager.getState().voxDelay = delay;
+            radioManager.getState().commandCache.update("VD", esp_timer_get_time());
             routeAnswerResponse(command, formatResponse4D("VD", delay), usbSerial, radioManager);
             return true;
         }

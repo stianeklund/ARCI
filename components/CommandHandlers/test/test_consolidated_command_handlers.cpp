@@ -2076,9 +2076,22 @@ void test_c1_sq_set_uses_spec_shape() {
     TEST_ASSERT_TRUE(c1Sent(*mockRadioSerial, "SQ0255;"));
 
     mockRadioSerial->clearSentMessages();
-    testRadioManager->getLocalCATHandler().parseMessage("SQ0256;");  // P2 > 255
-    testRadioManager->getLocalCATHandler().parseMessage("SQ1050;");  // P1 must be 0
+    testRadioManager->getLocalCATHandler().parseMessage("SQ0256;");   // P2 > 255
+    testRadioManager->getLocalCATHandler().parseMessage("SQ1050;");   // P1 must be 0
+    testRadioManager->getLocalCATHandler().parseMessage("SQ050;");    // P2 must be 3 digits
+    testRadioManager->getLocalCATHandler().parseMessage("SQ00050;");  // too long
+    testRadioManager->getLocalCATHandler().parseMessage("SQ50;");     // the old parser took this as 50
+    testRadioManager->getLocalCATHandler().parseMessage("SQ0-00;");   // signed P2
     TEST_ASSERT_FALSE(c1SentPrefix(*mockRadioSerial, "SQ"));
+}
+
+// AGP1P2P2P2: a signed P2 must not parse as 0 (which would mute AF gain).
+void test_c1_ag_set_rejects_signed_level() {
+    c1Reset();
+    testRadioManager->getLocalCATHandler().parseMessage("AG0-00;");
+    TEST_ASSERT_FALSE(c1SentPrefix(*mockRadioSerial, "AG"));
+    testRadioManager->getLocalCATHandler().parseMessage("AG0100;");
+    TEST_ASSERT_TRUE(c1Sent(*mockRadioSerial, "AG0100;"));
 }
 
 // P1b: KY0; (spec Set 2 "KY0;") stops keying as KY0; -- not "KY 0;".
@@ -2214,6 +2227,7 @@ void test_c1_mg_ml_spec_ranges() {
 void run_audit_ws_c1_tests() {
     RUN_TEST(test_c1_sq_read_forwards_and_routes_answer);
     RUN_TEST(test_c1_sq_set_uses_spec_shape);
+    RUN_TEST(test_c1_ag_set_rejects_signed_level);
     RUN_TEST(test_c1_ky_stop_is_ky0);
     RUN_TEST(test_c1_ky_text_not_truncated);
     RUN_TEST(test_c1_vg_uses_single_three_digit_field);
@@ -2379,6 +2393,19 @@ void test_p2_vd_read_cache_or_forward() {
     TEST_ASSERT_FALSE(p2SentPrefix(*mockRadioSerial, "VD"));
 }
 
+// A malformed VD answer must not be forwarded as a fabricated (clamped) VD0000;. It
+// leaves the query pending, so the radio's next valid answer still reaches the client.
+void test_p2_vd_invalid_answer_not_forwarded() {
+    p2Reset();
+    testRadioManager->getLocalCATHandler().parseMessage("VD;");
+    testRadioManager->getRemoteCATHandler().parseMessage("VDXXXX;");
+    testRadioManager->getRemoteCATHandler().parseMessage("VD9999;");
+    TEST_ASSERT_FALSE(p2SentPrefix(*mockUsbSerial, "VD"));
+
+    testRadioManager->getRemoteCATHandler().parseMessage("VD0450;");
+    TEST_ASSERT_TRUE(p2Sent(*mockUsbSerial, "VD0450;"));
+}
+
 void test_p2_qr_set() {
     p2ExpectForwarded("QR12;", "QR12;");
     TEST_ASSERT_TRUE(testRadioManager->getState().quickMemoryEnabled.load());
@@ -2434,6 +2461,7 @@ void run_w2_p2_spec_set_tests() {
     RUN_TEST(test_p2_sd_set_spec_range);
     RUN_TEST(test_p2_vd_set);
     RUN_TEST(test_p2_vd_read_cache_or_forward);
+    RUN_TEST(test_p2_vd_invalid_answer_not_forwarded);
     RUN_TEST(test_p2_qr_set);
     RUN_TEST(test_p2_qr_read_cache_or_forward);
     RUN_TEST(test_p2_mk_set);
