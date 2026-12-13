@@ -1,4 +1,5 @@
 #include "TransmitterCommandHandler.h"
+#include "CatSetFrame.h"
 #include <charconv>
 #include "ForwardingPolicy.h"
 #include "RadioManager.h"
@@ -746,39 +747,29 @@ namespace radio
     bool TransmitterCommandHandler::handleVD(const RadioCommand &command, ISerialChannel &radioSerial,
                                              ISerialChannel &usbSerial, RadioManager &radioManager)
     {
-        // VD: VOX delay time
+        // VD: VOX delay, VDP1P1P1P1; 0000-3000 ms
         if (isQuery(command))
         {
-            if (shouldSendToRadio(command))
-            {
-                if (command.isCatClient())
-                {
-                    radioManager.getState().queryTracker.recordQuery("VD", esp_timer_get_time());
-                }
-                sendToRadio(radioSerial, buildCommand("VD"));
-            }
-            else
-            {
-                // Return default VOX delay
-                auto response = formatResponse4D("VD", 500); // 500ms default
-                respondToSource(command, response, usbSerial, radioManager);
-            }
-            return true;
+            return handleLocalQueryStandard(command, radioSerial, usbSerial, radioManager, "VD", TTL_STATUS,
+                                            [](const RadioState &st)
+                                            { return formatResponse4D("VD", st.voxDelay.load()); });
         }
 
         if (isSet(command))
         {
-            int delay = parseLevel(command);
-            if (!isValidVoxDelay(delay))
+            const auto fields = cat::spec::parseSet(command.originalMessage);
+            const auto frame = fields ? cat::spec::formatSet(*fields) : std::nullopt;
+            if (!frame)
             {
-                ESP_LOGW(TAG, "Invalid VD VOX delay: %d", delay);
+                ESP_LOGW(TAG, "VD set rejected by spec: %s", command.originalMessage.c_str());
                 return false;
             }
+            const int delay = static_cast<int>(fields->number(0));
+            radioManager.getState().voxDelay = delay;
 
             if (shouldSendToRadio(command))
             {
-                auto cmdStr = formatResponse4D("VD", delay);
-                sendToRadio(radioSerial, cmdStr);
+                sendToRadio(radioSerial, frame->view());
             }
 
             ESP_LOGD(TAG, "Set VOX delay to %d ms", delay);
@@ -787,10 +778,14 @@ namespace radio
 
         if (command.type == CommandType::Answer)
         {
+            const int delay = parseLevel(command);
+            if (isValidVoxDelay(delay))
+            {
+                radioManager.getState().voxDelay = delay;
+                radioManager.getState().commandCache.update("VD", esp_timer_get_time());
+            }
             // Use unified routing for VD answers
-            int delay = parseLevel(command);
-            auto response = formatResponse4D("VD", delay);
-            routeAnswerResponse(command, response, usbSerial, radioManager);
+            routeAnswerResponse(command, formatResponse4D("VD", delay), usbSerial, radioManager);
             return true;
         }
 

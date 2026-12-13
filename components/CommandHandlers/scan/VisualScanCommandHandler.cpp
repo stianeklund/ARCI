@@ -1,4 +1,5 @@
 #include "VisualScanCommandHandler.h"
+#include "CatSetFrame.h"
 #include "RadioManager.h"
 #include "esp_log.h"
 
@@ -27,53 +28,22 @@ bool VisualScanCommandHandler::handleVS(const RadioCommand& command,
                                         ISerialChannel& radioSerial,
                                         ISerialChannel& usbSerial,
                                         RadioManager& radioManager) {
-    // VS - Dispatch based on first parameter character (0..4), works for query/set/answer
-    const std::string paramStr = getStringParam(command, 0, "");
-    if (!paramStr.empty()) {
-        
-        // Handle VS0X format (e.g., "01" -> VS0 with status 1)
-        if (paramStr.length() >= 2 && paramStr[0] == '0') {
-            return handleVS0(command, radioSerial, usbSerial, radioManager);
-        }
-        
-        // Handle single digit dispatch for other VS commands
-        switch (paramStr[0]) {
-            case '0': return handleVS0(command, radioSerial, usbSerial, radioManager);
-            case '1': 
-                // Special case: if this is an Answer and looks like VS0 status, route to VS0
-                if (command.type == CommandType::Answer && paramStr.length() == 1) {
-                    return handleVS0(command, radioSerial, usbSerial, radioManager);
-                }
-                return handleVS1(command, radioSerial, usbSerial, radioManager);
-            case '2': 
-                // Special case: if this is an Answer and looks like VS0 status, route to VS0
-                if (command.type == CommandType::Answer && paramStr.length() == 1) {
-                    return handleVS0(command, radioSerial, usbSerial, radioManager);
-                }
-                return handleVS2(command, radioSerial, usbSerial, radioManager);
-            case '3': 
-                // For VS3, this could be either VS0 status 3 or VS3 command
-                if (command.type == CommandType::Answer && paramStr.length() == 1) {
-                    return handleVS0(command, radioSerial, usbSerial, radioManager);
-                }
-                return handleVS3(command, radioSerial, usbSerial, radioManager);
-            case '4': return handleVS4(command, radioSerial, usbSerial, radioManager);
-            default: 
-                break;
-        }
+    // The spec splits VS into VS0..VS4 by the selector digit after the prefix.
+    const std::string_view frame = command.originalMessage;
+    const char selector = frame.size() > 3 ? frame[2] : ';';
+    switch (selector) {
+        case '0': return handleVS0(command, radioSerial, usbSerial, radioManager);
+        case '1': return handleVS1(command, radioSerial, usbSerial, radioManager);
+        case '2': return handleVS2(command, radioSerial, usbSerial, radioManager);
+        case '3': return handleVS3(command, radioSerial, usbSerial, radioManager);
+        case '4': return handleVS4(command, radioSerial, usbSerial, radioManager);
+        default: break;
     }
-    // If no specific subcommand detected, treat as general VS answer/forward
     if (command.type == CommandType::Answer) {
         routeAnswerResponse(command, command.originalMessage, usbSerial, radioManager);
         return true;
     }
-    if (shouldSendToRadio(command)) {
-        if (command.isCatClient()) {
-            radioManager.getState().queryTracker.recordQuery("VS", esp_timer_get_time());
-        }
-        sendToRadio(radioSerial, command.originalMessage);
-        return true;
-    }
+    ESP_LOGW(TAG, "Not a spec VS frame: %s", command.originalMessage.c_str());
     return false;
 }
 
@@ -96,18 +66,17 @@ bool VisualScanCommandHandler::handleVS0(const RadioCommand& command,
     }
 
     if (isSet(command)) {
-        int status = parseVS0Status(command);
-        if (status < VS0_OFF || status > VS0_RESTART) {
-            ESP_LOGW(TAG, "Invalid VS0 status: %d", status);
+        const auto fields = cat::spec::parseSet(command.originalMessage);
+        const auto frame = fields ? cat::spec::formatSet(*fields) : std::nullopt;
+        if (!frame) {
+            ESP_LOGW(TAG, "VS0 set rejected by spec: %s", command.originalMessage.c_str());
             return false;
         }
-
-        // Update local state
+        const int status = static_cast<int>(fields->number(0));  // 0-3 per spec
         radioManager.getState().visualScanStatus = status;
 
         if (shouldSendToRadio(command)) {
-            std::string cmdStr = buildCommand("VS0", std::to_string(status));
-            sendToRadio(radioSerial, cmdStr);
+            sendToRadio(radioSerial, frame->view());
         }
 
         const char* statusStr[] = {"OFF", "ON", "Pause", "Restart"};
@@ -136,31 +105,22 @@ bool VisualScanCommandHandler::handleVS1(const RadioCommand& command,
                                         ISerialChannel& radioSerial,
                                         ISerialChannel& usbSerial,
                                         RadioManager& radioManager) {
-    // VS1 - Set Visual Scan center frequency (set only)
+    // VS1 - Set Visual Scan center frequency (set only): VS1 + 11-digit frequency in Hz
     if (isSet(command)) {
-        uint64_t centerFreq = parseVS1Frequency(command);
-        if (centerFreq == 0) {
-            ESP_LOGW(TAG, "Invalid frequency in VS1 command");
+        const auto fields = cat::spec::parseSet(command.originalMessage);
+        const auto frame = fields ? cat::spec::formatSet(*fields) : std::nullopt;
+        // A zero centre frequency is outside every band; the radio would answer ?;.
+        if (!frame || fields->number(0) == 0) {
+            ESP_LOGW(TAG, "VS1 set rejected: %s", command.originalMessage.c_str());
             return false;
         }
 
         if (shouldSendToRadio(command)) {
-            // Format: VS1 + 11 digit frequency in Hz, zero padded
-            std::string cmdStr;
-            cmdStr.reserve(16);
-            cmdStr.append("VS1");
-            constexpr uint64_t divisors[] = {
-                10000000000ULL, 1000000000ULL, 100000000ULL, 10000000ULL, 1000000ULL,
-                100000ULL, 10000ULL, 1000ULL, 100ULL, 10ULL, 1ULL
-            };
-            for (uint64_t div : divisors) {
-                cmdStr.push_back('0' + static_cast<char>((centerFreq / div) % 10));
-            }
-            cmdStr.push_back(';');
-            sendToRadio(radioSerial, cmdStr);
+            sendToRadio(radioSerial, frame->view());
         }
 
-        ESP_LOGD(TAG, "Visual scan center frequency set to %llu Hz", centerFreq);
+        ESP_LOGD(TAG, "Visual scan center frequency set to %llu Hz",
+                 static_cast<unsigned long long>(fields->number(0)));
         return true;
     }
 
@@ -171,19 +131,20 @@ bool VisualScanCommandHandler::handleVS2(const RadioCommand& command,
                                         ISerialChannel& radioSerial,
                                         ISerialChannel& usbSerial,
                                         RadioManager& radioManager) {
-    // VS2 - Set Visual Scan span (set only)
+    // VS2 - Set Visual Scan span (set only): VS2P1; with P1 0-6
     if (isSet(command)) {
-        int span = parseVS2Span(command);
-        if (span < VS2_MIN_SPAN || span > VS2_MAX_SPAN) {
-            ESP_LOGW(TAG, "Invalid span in VS2 command: %d", span);
+        const auto fields = cat::spec::parseSet(command.originalMessage);
+        const auto frame = fields ? cat::spec::formatSet(*fields) : std::nullopt;
+        if (!frame) {
+            ESP_LOGW(TAG, "VS2 set rejected by spec: %s", command.originalMessage.c_str());
             return false;
         }
 
         if (shouldSendToRadio(command)) {
-            std::string cmdStr = buildCommand("VS2", std::to_string(span));
-            sendToRadio(radioSerial, cmdStr);
+            sendToRadio(radioSerial, frame->view());
         }
 
+        const int span = static_cast<int>(fields->number(0));
         const char* spanStr[] = {"20kHz", "50kHz", "100kHz", "200kHz", "500kHz", "1MHz", "2MHz"};
         ESP_LOGD(TAG, "Visual scan span set to %s (%d)", spanStr[span], span);
         return true;
@@ -212,9 +173,9 @@ bool VisualScanCommandHandler::handleVS3(const RadioCommand& command,
     }
 
     if (command.type == CommandType::Answer) {
-        // Route VS3 answer responses - use the full command string from radio
-        std::string fullResponse = buildCommand("VS3", getStringParam(command, 0, ""));
-        routeAnswerResponse(command, fullResponse, usbSerial, radioManager);
+        // The 34-digit answer is routed from originalMessage: the selector is already
+        // part of it, and a ParamValue would truncate it to 15 characters.
+        routeAnswerResponse(command, command.originalMessage, usbSerial, radioManager);
         return true;
     }
 
@@ -241,9 +202,8 @@ bool VisualScanCommandHandler::handleVS4(const RadioCommand& command,
     }
 
     if (command.type == CommandType::Answer) {
-        // Route VS4 answer responses - use the full command string from radio
-        std::string fullResponse = buildCommand("VS4", getStringParam(command, 0, ""));
-        routeAnswerResponse(command, fullResponse, usbSerial, radioManager);
+        // Routed from originalMessage, which already carries the selector (see VS3).
+        routeAnswerResponse(command, command.originalMessage, usbSerial, radioManager);
         return true;
     }
 
@@ -273,28 +233,6 @@ int VisualScanCommandHandler::parseVS0Status(const RadioCommand& command) const 
     }
     
     // Fallback to regular int parsing
-    return getIntParam(command, 0, -1);
-}
-
-uint64_t VisualScanCommandHandler::parseVS1Frequency(const RadioCommand& command) const {
-    // VS1 takes an 11-digit frequency in Hz
-    std::string params = getStringParam(command, 0, "");
-    if (params.size() < 11) {
-        return 0;
-    }
-    
-    // Convert string to uint64_t manually without exceptions
-    uint64_t result = 0;
-    for (char c : params) {
-        if (c < '0' || c > '9') {
-            return 0; // Invalid character
-        }
-        result = result * 10 + (c - '0');
-    }
-    return result;
-}
-
-int VisualScanCommandHandler::parseVS2Span(const RadioCommand& command) const {
     return getIntParam(command, 0, -1);
 }
 

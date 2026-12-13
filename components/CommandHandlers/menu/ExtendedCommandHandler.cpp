@@ -1,4 +1,5 @@
 #include "ExtendedCommandHandler.h"
+#include "CatSetFrame.h"
 #include "RadioManager.h"
 #include "esp_log.h"
 #include "esp_timer.h"
@@ -207,34 +208,13 @@ namespace radio {
         }
 
         if (isSet(command)) {
-            // EX read format (EX[menu]0000;) has params but empty value — the parser
-            // classifies it as Set because it has params from a local source.
-            // Treat empty-value Set as a read query so responses get forwarded.
-            if (value.empty()) {
-                if (command.isCatClient()) {
-                    std::string cacheKey;
-                    cacheKey.reserve(2 + menuNumber.size());
-                    cacheKey += "EX";
-                    cacheKey.append(menuNumber.data(), menuNumber.size());
-
-                    std::string_view currentValue = menuState.getValue(menuNumber);
-                    if (!currentValue.empty()) {
-                        std::string response = formatEXResponse(menuNumber, currentValue);
-                        respondToSource(command, response, usbSerial, radioManager);
-                    }
-                    const uint64_t nowUs = esp_timer_get_time();
-                    radioManager.getState().queryTracker.recordQuery("EX", nowUs);
-                    radioManager.noteQueryOrigin("EX", command.source, nowUs);
-                    sendToRadio(radioSerial, command.originalMessage);
-                } else if (shouldSendToRadio(command)) {
-                    const uint64_t nowUs = esp_timer_get_time();
-                    radioManager.getState().queryTracker.recordQuery("EX", nowUs);
-                    radioManager.noteQueryOrigin("EX", command.source, nowUs);
-                    sendToRadio(radioSerial, command.originalMessage);
-                }
-                return true;
+            // Spec shape first (menu 000-099, "0000", 1-8 value characters; EX...0000;
+            // alone is the read form), then the per-menu values ARCI knows.
+            const auto frame = cat::spec::formatSet("EX", {menuNumber, "0000", value});
+            if (!frame) {
+                ESP_LOGW(TAG_EX, "EX set rejected by spec: %s", command.originalMessage.c_str());
+                return false;
             }
-
             if (!isValidParameterValue(*menuItem, value)) {
                 ESP_LOGW(TAG_EX, "Invalid value '%.*s' for EX menu %.*s (%s)",
                          int(value.size()), value.data(),
@@ -264,8 +244,7 @@ namespace radio {
                      int(value.size()), value.data());
 
             if (shouldSendToRadio(command)) {
-                std::string cmdStr = formatEXResponse(menuNumber, value); // takes string_view
-                sendToRadio(radioSerial, cmdStr);
+                sendToRadio(radioSerial, frame->view());
             }
             return true;
         }

@@ -70,8 +70,8 @@ public:
     static constexpr int MAX_CW_SPEED = 60;    // 60 WPM maximum
     static constexpr int DEFAULT_CW_SPEED = 20; // 20 WPM default
     
-    static constexpr int MIN_BREAK_IN_DELAY = 15;   // 15ms minimum
-    static constexpr int MAX_BREAK_IN_DELAY = 3000; // 3000ms maximum
+    static constexpr int MIN_BREAK_IN_DELAY = 0;    // 0 = full break-in (spec SD P1 0000-1000)
+    static constexpr int MAX_BREAK_IN_DELAY = 1000; // 1000ms maximum
     static constexpr int DEFAULT_BREAK_IN_DELAY = 100; // 100ms default
     
     static constexpr int MIN_DECODER_THRESHOLD = 1;  // Minimum threshold

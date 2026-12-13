@@ -1,4 +1,5 @@
 #include "MemoryCommandHandler.h"
+#include "CatSetFrame.h"
 #include "BaseCommandHandler.h"
 #include "RadioManager.h"
 #include "RadioState.h"
@@ -319,43 +320,26 @@ bool MemoryCommandHandler::handleQR(const RadioCommand &command,
     auto &state = radioManager.getState();
 
     if (isQuery(command)) {
-        // Return current status from state to USB
-        // The test expects a 40-character format: QR + 38 zeros + ;
-        // This appears to be memory data format rather than quick memory status
-        std::string response = "QR00000000000000000000000000000000000000;";
-        respondToSource(command, response, usbSerial, radioManager);
-        return true;
+        return handleLocalQueryStandard(command, radioSerial, usbSerial, radioManager, "QR", TTL_STATUS,
+                                        [](const RadioState &st) {
+                                            return buildCommand("QR", std::to_string(st.quickMemoryEnabled ? 1 : 0) +
+                                                                          std::to_string(st.quickMemoryChannel.load()));
+                                        });
     }
 
     if (isSet(command)) {
-        // Expect string param with at least 2 digits
-        std::string param = getStringParam(command, 0, "");
-        int on = -1;
-        int ch = 0;
-        if (param.size() >= 2 && std::isdigit(static_cast<unsigned char>(param[0])) && std::isdigit(
-                static_cast<unsigned char>(param[1]))) {
-            on = param[0] - '0';
-            ch = param[1] - '0';
-        } else {
-            // Fallback if parser provided int: interpret 0..19, tens=on, ones=ch
-            int v = getIntParam(command, 0, -1);
-            if (v >= 0) {
-                on = v / 10;
-                ch = v % 10;
-            }
-        }
-        if (on < 0 || on > 1 || ch < 0 || ch > 9) {
-            ESP_LOGW(MemoryCommandHandler::TAG, "Invalid QR parameters: on=%d ch=%d", on, ch);
+        // QRP1P2; P1 = quick memory off/on, P2 = channel 0-9
+        const auto fields = cat::spec::parseSet(command.originalMessage);
+        const auto frame = fields ? cat::spec::formatSet(*fields) : std::nullopt;
+        if (!frame) {
+            ESP_LOGW(MemoryCommandHandler::TAG, "QR set rejected by spec: %s", command.originalMessage.c_str());
             return false;
         }
-        // Update state
-        state.quickMemoryEnabled = on == 1;
-        state.quickMemoryChannel = static_cast<uint8_t>(ch);
+        state.quickMemoryEnabled = fields->number(0) == 1;
+        state.quickMemoryChannel = static_cast<uint8_t>(fields->number(1));
 
         if (shouldSendToRadio(command)) {
-            std::string params = std::to_string(on) + std::to_string(ch);
-            std::string cmdStr = buildCommand("QR", params);
-            sendToRadio(radioSerial, cmdStr);
+            sendToRadio(radioSerial, frame->view());
         }
         return true;
     }
@@ -370,9 +354,10 @@ bool MemoryCommandHandler::handleQR(const RadioCommand &command,
             on = param[0] - '0';
             ch = param[1] - '0';
         }
-        if (on >= 0) {
+        if (on == 0 || on == 1) {
             state.quickMemoryEnabled = on == 1;
             state.quickMemoryChannel = static_cast<uint8_t>(std::max(0, std::min(9, ch)));
+            state.commandCache.update("QR", esp_timer_get_time());
         }
         // Use unified routing for QR answers
         std::string response = buildCommand("QR", std::to_string(on >= 0 ? on : 0) + std::to_string(ch));

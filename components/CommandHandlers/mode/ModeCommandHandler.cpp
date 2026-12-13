@@ -1,4 +1,5 @@
 #include "ModeCommandHandler.h"
+#include "CatSetFrame.h"
 #include <array>
 #include <string_view>
 #include "RadioManager.h"
@@ -262,28 +263,20 @@ namespace radio
 
         if (isSet(command))
         {
-            // Update local state if a numeric parameter is provided
-            if (!command.paramsEmpty())
+            // MKP1; P1 = mode key 0-4
+            const auto fields = cat::spec::parseSet(command.originalMessage);
+            const auto frame = fields ? cat::spec::formatSet(*fields) : std::nullopt;
+            if (!frame)
             {
-                if (const int key = getIntParam(command, 0, -1); key >= 0)
-                {
-                    radioManager.getState().modeKey = key;
-
-                    // Update cache timestamp when state changes
-                    const uint64_t currentTime = esp_timer_get_time();
-                    radioManager.getState().commandCache.update("MK", currentTime);
-                }
+                ESP_LOGW(TAG, "MK set rejected by spec: %s", command.originalMessage.c_str());
+                return false;
             }
+            radioManager.getState().modeKey = static_cast<int>(fields->number(0));
+            radioManager.getState().commandCache.update("MK", esp_timer_get_time());
 
-            // Forward to radio if needed
             if (shouldSendToRadio(command))
             {
-                std::string cmdStr = buildCommand("MK");
-                if (!command.paramsEmpty())
-                {
-                    cmdStr = buildCommand("MK", getStringParam(command, 0));
-                }
-                sendToRadio(radioSerial, cmdStr);
+                sendToRadio(radioSerial, frame->view());
             }
             return true;
         }
@@ -323,7 +316,7 @@ namespace radio
     {
         // AS: Auto Mode channel entry
         // Format: ASP1P2P2P3P3P3P3P3P3P3P3P3P3P3P4P5;
-        // P1=0 (const), P2=channel (00-31), P3=freq (11 digits), P4=mode (1-9), P5=data (0-1)
+        // P1=0 (const), P2=channel (00-31), P3=freq (11 digits), P4=mode (MD values), P5=data (0-1)
 
         if (isQuery(command))
         {
@@ -346,30 +339,7 @@ namespace radio
 
         if (isSet(command))
         {
-            // AS command with multi-parameter parsing
-            if (command.paramSize() == 5)
-            {
-                // SET command: AS<P1><P2P2><P3...><P4><P5>;
-                return handleASSet(command, radioSerial, usbSerial, radioManager);
-            }
-            if (command.paramSize() == 2)
-            {
-                // QUERY command: AS<P1><P2P2>; - read format has params so parser classifies as Set.
-                // Forward to radio and record query so response gets forwarded in AI0 mode.
-                if (shouldSendToRadio(command))
-                {
-                    if (command.isCatClient())
-                    {
-                        radioManager.getState().queryTracker.recordQuery("AS", esp_timer_get_time());
-                    }
-                    const std::string params = getStringParam(command, 0) + getStringParam(command, 1);
-                    const std::string cmdStr = buildCommand("AS", params);
-                    sendToRadio(radioSerial, cmdStr);
-                }
-                return true;
-            }
-            ESP_LOGW(TAG, "AS command needs 2 (query) or 5 (set) parameters, got: %zu", command.paramSize());
-            return false;
+            return handleASSet(command, radioSerial, radioManager);
         }
 
         if (command.type == CommandType::Answer)
@@ -383,72 +353,37 @@ namespace radio
     }
 
     bool ModeCommandHandler::handleASSet(const RadioCommand &command, ISerialChannel &radioSerial,
-                                         ISerialChannel &usbSerial, RadioManager &radioManager) const
+                                         RadioManager &radioManager) const
     {
-        // P1: const (should be "0")
-        const std::string p1 = getStringParam(command, 0);
-        if (p1 != "0")
+        // ASP1P2P2P3...P3P4P5; P1 "0", P2 channel 00-31, P3 11-digit frequency,
+        // P4 mode (MD values), P5 data 0/1. Reads (AS000-AS031) never get here.
+        const auto fields = cat::spec::parseSet(command.originalMessage);
+        const auto frame = fields ? cat::spec::formatSet(*fields) : std::nullopt;
+        if (!frame)
         {
-            ESP_LOGW(TAG, "AS command P1 must be 0, got: %s", p1.c_str());
+            ESP_LOGW(TAG, "AS set rejected by spec: %s", command.originalMessage.c_str());
             return false;
         }
+        static_assert(cat::spec::findCommand("AS")->params[1].max <
+                          static_cast<int>(std::tuple_size_v<decltype(RadioState::autoModeChannels)>),
+                      "every spec AS channel indexes autoModeChannels");
+        const auto channel = static_cast<size_t>(fields->number(1));
+        const auto frequency = static_cast<uint64_t>(fields->number(2));
+        const auto mode = static_cast<int>(fields->number(3));
+        const bool dataMode = fields->number(4) == 1;
 
-        // P2: channel (00-31)
-        const auto channelOpt = cat::ParserUtils::parseNumber<int>(getStringParam(command, 1));
-        if (!channelOpt || *channelOpt < 0 || *channelOpt > 31)
-        {
-            ESP_LOGW(TAG, "AS command invalid channel: '%s'", getStringParam(command, 1).c_str());
-            return false;
-        }
-        const int channel = *channelOpt;
+        auto &autoChannel = radioManager.getState().autoModeChannels[channel];
+        autoChannel.frequency.store(frequency);
+        autoChannel.mode.store(mode);
+        autoChannel.dataMode.store(dataMode);
 
-        // P3: frequency (11 digits in Hz)
-        const auto frequencyOpt = cat::ParserUtils::parseNumber<uint64_t>(getStringParam(command, 2));
-        if (!frequencyOpt)
-        {
-            ESP_LOGW(TAG, "AS command invalid frequency: '%s'", getStringParam(command, 2).c_str());
-            return false;
-        }
-        const uint64_t frequency = *frequencyOpt;
-
-        // P4: mode (1-9)
-        const auto modeOpt = cat::ParserUtils::parseNumber<int>(getStringParam(command, 3));
-        if (!modeOpt || !isValidMode(*modeOpt))
-        {
-            ESP_LOGW(TAG, "AS command invalid mode: '%s'", getStringParam(command, 3).c_str());
-            return false;
-        }
-        const int mode = *modeOpt;
-
-        // P5: data mode flag (0-1)
-        const auto dataModeOpt = cat::ParserUtils::parseNumber<int>(getStringParam(command, 4));
-        if (!dataModeOpt || *dataModeOpt < 0 || *dataModeOpt > 1)
-        {
-            ESP_LOGW(TAG, "AS command invalid data mode: '%s'", getStringParam(command, 4).c_str());
-            return false;
-        }
-        const int dataMode = *dataModeOpt;
-
-        // Update state directly for auto mode channels
-        auto &state = radioManager.getState();
-        if (channel < 32)
-        {
-            state.autoModeChannels[channel].frequency.store(frequency);
-            state.autoModeChannels[channel].mode.store(mode);
-            state.autoModeChannels[channel].dataMode.store(dataMode == 1);
-        }
-
-        // Forward to radio if from local source
         if (shouldSendToRadio(command))
         {
-            const std::string params = p1 + getStringParam(command, 1) + getStringParam(command, 2) +
-                getStringParam(command, 3) + getStringParam(command, 4);
-            const std::string cmdStr = buildCommand("AS", params);
-            sendToRadio(radioSerial, cmdStr);
+            sendToRadio(radioSerial, frame->view());
         }
 
-        ESP_LOGD(TAG, "AS command: channel=%d, freq=%llu, mode=%d, data=%d", channel, frequency, mode, dataMode);
-
+        ESP_LOGD(TAG, "AS command: channel=%u, freq=%llu, mode=%d, data=%d", static_cast<unsigned>(channel),
+                 frequency, mode, dataMode ? 1 : 0);
         return true;
     }
 

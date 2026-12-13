@@ -61,18 +61,12 @@ private:
     
     // Helper functions
     int parseVS0Status(const RadioCommand& command) const;
-    uint64_t parseVS1Frequency(const RadioCommand& command) const;
-    int parseVS2Span(const RadioCommand& command) const;
     
     // Constants for VS0 (Visual Scan status)
     static constexpr int VS0_OFF = 0;
     static constexpr int VS0_ON = 1;
     static constexpr int VS0_PAUSE = 2;
     static constexpr int VS0_RESTART = 3;
-    
-    // Constants for VS2 (Visual Scan span)
-    static constexpr int VS2_MIN_SPAN = 0;
-    static constexpr int VS2_MAX_SPAN = 6;
 };
 
 } // namespace radio

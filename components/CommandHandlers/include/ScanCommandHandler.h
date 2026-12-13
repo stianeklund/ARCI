@@ -42,16 +42,12 @@ private:
                          ISerialChannel& usbSerial,
                          RadioManager& radioManager);
 
-    /// Shared SS/SU flow: forward reads with query origin, validate + forward sets,
-    /// route answers. Frames are taken from originalMessage verbatim.
+    /// Shared SS/SU flow: forward reads with query origin, send sets rebuilt from
+    /// their spec-checked fields, route answers.
     static bool handleForwardedEntry(const RadioCommand& command,
                                      ISerialChannel& radioSerial,
                                      ISerialChannel& usbSerial,
-                                     RadioManager& radioManager,
-                                     bool (*isValidSet)(std::string_view));
-
-    static bool isValidScanGroupSet(std::string_view params);
-    static bool isValidSlowScanSet(std::string_view params);
+                                     RadioManager& radioManager);
 };
 
 } // namespace radio

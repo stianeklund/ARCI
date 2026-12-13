@@ -46,6 +46,10 @@ ESP_LOGI(TAG, "Parsed: %zu, Errors: %zu", stats.totalMessagesParsed, stats.parse
   `tools/gen_cat_spec.py` generates from `spec/ts590sg_cat_commands_v3.json`
   (do not edit it by hand; `--check` verifies it is current)
 - `CatReadForms.h`: parameterised-read classification, derived from the spec table
+- `CatSetFrame.h`: `parseSet(frame)` / `validateSet(frame)` cut a Set frame into its
+  spec-checked fields; `formatSet(key, {values...})` (or `formatSet(parsedFields)`)
+  rebuilds it in a fixed buffer. Handlers send the rebuilt frame, never the client's
+  bytes; a Set the spec rejects is answered `?;`
 
 ## Testing
 

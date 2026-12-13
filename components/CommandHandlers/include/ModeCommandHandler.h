@@ -73,10 +73,10 @@ private:
                   ISerialChannel &usbSerial, RadioManager &radioManager) const;
 
     /**
-     * @brief Handle AS SET operation (5-parameter variant)
+     * @brief Handle an AS set: spec-checked, stored, and sent rebuilt from its fields
      */
     bool handleASSet(const RadioCommand &command, ISerialChannel &radioSerial,
-                     ISerialChannel &usbSerial, RadioManager &radioManager) const;
+                     RadioManager &radioManager) const;
 
     /**
      * @brief Handle BU (Band Up) command - MOVED from MiscCommandHandler

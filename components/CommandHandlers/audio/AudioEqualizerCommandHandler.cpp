@@ -1,4 +1,5 @@
 #include "AudioEqualizerCommandHandler.h"
+#include "CatSpec.h"
 #include "RadioManager.h"
 #include "esp_log.h"
 
@@ -45,14 +46,7 @@ namespace radio {
         }
 
         if (isSet(command)) {
-            if (!isValidEqSetting(cat::ParserUtils::getParameters(command.originalMessage))) {
-                ESP_LOGW(TAG, "Invalid EQ set: %s", command.originalMessage.c_str());
-                return false;
-            }
-            if (shouldSendToRadio(command)) {
-                sendToRadio(radioSerial, command.originalMessage);
-            }
-            return true;
+            return forwardSpecSet(command, radioSerial);
         }
 
         if (command.type == CommandType::Answer) {
@@ -68,8 +62,8 @@ namespace radio {
                                                            ISerialChannel &usbSerial,
                                                            RadioManager &radioManager) {
         // UR (RX) / UT (TX) - 18-band user equalizer, 2 digits per band (00-30).
-        // The 36-digit band block is read from originalMessage: a ParamValue only
-        // holds 15 characters.
+        // Frames are checked against the spec from originalMessage: a ParamValue only
+        // holds 15 characters of the 36-digit band block.
         if (isQuery(command)) {
             if (shouldSendToRadio(command)) {
                 radioManager.getState().queryTracker.recordQuery(command.command, esp_timer_get_time());
@@ -86,51 +80,19 @@ namespace radio {
             return true;
         }
 
-        const std::string_view bands = cat::ParserUtils::getParameters(command.originalMessage);
-        const bool valid = isValidBandLevels(bands);
-
         if (isSet(command)) {
-            if (!valid) {
-                ESP_LOGW(TAG, "Invalid %s band data (%zu chars): %s",
-                         command.command.c_str(), bands.size(), command.originalMessage.c_str());
-                return false;
-            }
-            if (shouldSendToRadio(command)) {
-                sendToRadio(radioSerial, command.originalMessage);
-            }
-            return true;
+            return forwardSpecSet(command, radioSerial);
         }
 
         if (command.type == CommandType::Answer) {
-            if (valid) {
+            if (cat::spec::validate(command.originalMessage, cat::spec::FrameKind::Answer)) {
                 routeAnswerResponse(command, command.originalMessage, usbSerial, radioManager);
             } else {
-                ESP_LOGW(TAG, "Dropping malformed %s answer (%zu chars)", command.command.c_str(), bands.size());
+                ESP_LOGW(TAG, "Dropping malformed answer: %s", command.originalMessage.c_str());
             }
             return true;
         }
 
         return false;
-    }
-
-    bool AudioEqualizerCommandHandler::isValidEqSetting(const std::string_view params) {
-        const auto inRange = [](const char c, const char max) { return c >= '0' && c <= max; };
-        return params.size() == 3 &&
-               inRange(params[0], MAX_EQ_TARGET) &&
-               inRange(params[1], MAX_EQ_MODE) &&
-               inRange(params[2], MAX_EQ_CURVE);
-    }
-
-    bool AudioEqualizerCommandHandler::isValidBandLevels(const std::string_view bands) {
-        if (bands.size() != static_cast<size_t>(EQ_BAND_COUNT) * 2) {
-            return false;
-        }
-        for (size_t i = 0; i < bands.size(); i += 2) {
-            const auto level = cat::ParserUtils::parseNumber<unsigned>(bands.substr(i, 2));
-            if (!level || *level > MAX_EQ_BAND_LEVEL) {
-                return false;
-            }
-        }
-        return true;
     }
 } // namespace radio

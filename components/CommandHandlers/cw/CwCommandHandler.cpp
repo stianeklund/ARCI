@@ -1,4 +1,5 @@
 #include "CwCommandHandler.h"
+#include "CatSetFrame.h"
 #include "RadioManager.h"
 #include "esp_log.h"
 #include <cctype>
@@ -110,12 +111,14 @@ bool CwCommandHandler::handleSD(const RadioCommand& command,
     }
     
     if (isSet(command)) {
-        int delay = parseDelay(command);
-        if (!isValidDelay(delay)) {
-            ESP_LOGW(TAG, "Invalid SD break-in delay: %d", delay);
+        const auto fields = cat::spec::parseSet(command.originalMessage);
+        const auto frame = fields ? cat::spec::formatSet(*fields) : std::nullopt;
+        if (!frame) {
+            ESP_LOGW(TAG, "SD set rejected by spec: %s", command.originalMessage.c_str());
             return false;
         }
-        
+        const int delay = static_cast<int>(fields->number(0));
+
         // Update local state
         radioManager.getState().cwBreakInDelay = delay;
         
@@ -124,7 +127,7 @@ bool CwCommandHandler::handleSD(const RadioCommand& command,
         radioManager.getState().commandCache.update("SD", currentTime);
         
         if (shouldSendToRadio(command)) {
-            sendToRadio(radioSerial, formatResponse4D("SD", delay));
+            sendToRadio(radioSerial, frame->view());
         }
 
         ESP_LOGD(TAG, "Set CW break-in delay to %d ms", delay);
@@ -487,6 +490,9 @@ bool CwCommandHandler::isValidSpeed(int speed) const {
 }
 
 bool CwCommandHandler::isValidDelay(int delay) const {
+    static_assert(cat::spec::findCommand("SD")->params[0].min == MIN_BREAK_IN_DELAY &&
+                      cat::spec::findCommand("SD")->params[0].max == MAX_BREAK_IN_DELAY,
+                  "SD range follows the spec");
     return delay >= MIN_BREAK_IN_DELAY && delay <= MAX_BREAK_IN_DELAY;
 }
 

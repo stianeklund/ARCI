@@ -1,4 +1,5 @@
 #include "BaseCommandHandler.h"
+#include "CatSetFrame.h"
 #include "DisplayLatencyProfiler.h"
 #include "DropLogThrottle.h"
 #include "RadioManager.h"
@@ -75,6 +76,20 @@ namespace radio {
             }
         }
         return result;
+    }
+
+    bool BaseCommandHandler::forwardSpecSet(const RadioCommand &command, ISerialChannel &radioSerial) {
+        const auto fields = cat::spec::parseSet(command.originalMessage);
+        const auto frame = fields ? cat::spec::formatSet(*fields) : std::nullopt;
+        if (!frame) {
+            ESP_LOGW(BaseCommandHandler::TAG, "%s set rejected by spec: %s", command.command.c_str(),
+                     command.originalMessage.c_str());
+            return false;
+        }
+        if (command.shouldSendToRadio()) {
+            sendToRadio(radioSerial, frame->view());
+        }
+        return true;
     }
 
     void BaseCommandHandler::sendToUSB(ISerialChannel &usbSerial, const std::string_view responseStr) {
