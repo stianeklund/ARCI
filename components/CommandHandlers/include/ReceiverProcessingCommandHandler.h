@@ -86,6 +86,7 @@ private:
     bool isValidFilterBandwidth(int bandwidth) const;
     bool isValidNotchFrequency(int frequency) const;
     static std::string formatNotchFrame(int mode, int bandwidth);
+    static void setNoiseReductionMode(RadioState& state, int nrMode);
 
     // Constants
     static constexpr int MIN_IF_SHIFT = 0;      // Hz (per TS-590SG spec: 0-9999)
