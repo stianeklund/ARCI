@@ -3,6 +3,7 @@
 #include "rtos_mutex.h"
 #include <cstddef>
 #include <functional>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -81,6 +82,10 @@ struct ExtendedMenuState {
          * @return number of populated entries
          */
     size_t snapshot(SnapshotValues &out) const;
+
+    // Locked numeric read, safe from any task (unlike getValue). nullopt when the
+    // menu has no value yet or the value is not a decimal number.
+    std::optional<int> intValue(std::string_view menuNumber) const;
 };
 
 } // namespace radio

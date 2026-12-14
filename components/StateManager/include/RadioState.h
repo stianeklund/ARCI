@@ -5,6 +5,7 @@
 #include <atomic>
 #include <string>
 #include <string_view>
+#include "ArciSettings.h"
 #include "CatPortSessions.h"
 #include "PanelActivity.h"
 #include "PendingVfoSet.h"
@@ -52,6 +53,9 @@ struct RadioState {
 
     PanelActivity panelActivity;
 
+    // Settings only ARCI has; everything else here mirrors the radio
+    ArciSettings arci;
+
     // AI modes and RIT/XIT
     // Physical radio AI mode as last reported (0, 2 or 4). AI_MODE_UNKNOWN until the
     // radio answers AI; so the first collector enforcement is not a false mismatch.
@@ -88,26 +92,15 @@ struct RadioState {
     std::atomic<int> bandNumber{0};       // Current band number (0-10); shared source of truth for band up/down buttons
     std::atomic<uint8_t> mainAntenna{0};  // Main antenna (0=ANT1, 1=ANT2)
     std::atomic<bool> transverter{false}; // Transverter mode
-    std::atomic<bool> transverterOffsetEnabled{
-        false}; // Controls whether to translate FA/FB/IF for display/USB using XO offset
     std::atomic<bool> transverterOffsetPlus{true}; // Transverter offset direction (true=plus, false=minus)
     std::atomic<uint64_t> transverterOffsetHz{0};  // Transverter offset frequency in Hz
 
-    // Transverter-related menu settings (accessed by MacroManager for state comparison)
-    std::atomic<int> drvConnectorMode{0};    // EX085: DRV connector output function (0=DRO, 1=ANT)
-    std::atomic<int> hfLinearAmpControl{0};  // EX059: HF linear amplifier control (should be 3 for transverter)
-    std::atomic<int> vhfLinearAmpControl{0}; // EX060: 50 MHz linear amplifier control (should be 3 for transverter)
-    std::atomic<bool> rxAnt{false};          // RX antenna setting
-    std::atomic<bool> drvOut{false};         // Drive output setting
-    std::atomic<bool> attenuator{false};     // Attenuator on/off
-    std::atomic<bool> rxAtIn{false};         // RX ATU in/thru
-    std::atomic<bool> txAtIn{false};         // TX ATU in/thru
-    std::atomic<bool> atTuning{false};       // ATU tuning active
-    // ARCI extension: bands with an explicitly configured ATU state and the
-    // corresponding IN bits. Bit positions follow bandNumber (0=1.8 MHz,
-    // ... 9=50 MHz, 10=general coverage).
-    std::atomic<uint16_t> tunerConfiguredBands{0};
-    std::atomic<uint16_t> tunerEnabledBands{0};
+    std::atomic<bool> rxAnt{false};      // RX antenna setting
+    std::atomic<bool> drvOut{false};     // Drive output setting
+    std::atomic<bool> attenuator{false}; // Attenuator on/off
+    std::atomic<bool> rxAtIn{false};     // RX ATU in/thru
+    std::atomic<bool> txAtIn{false};     // TX ATU in/thru
+    std::atomic<bool> atTuning{false};   // ATU tuning active
 
     // Memory and channel (atomic for thread safety)
     std::atomic<uint16_t> memoryChannel{0}; // Current memory channel
@@ -141,13 +134,9 @@ struct RadioState {
     std::atomic<uint8_t> quickMemoryChannel{0};  // Quick memory channel 0-9
 
     // Various settings (atomic: written under dispatch, read/written by Button/Encoder/UI paths)
-    std::atomic<int> carrierLevel{0}; // Carrier level
-    std::atomic<int> voxDelay{0};     // VOX delay in ms (VD)
-    std::atomic<int> ifFilter{0};     // IF Filter
-    // Auto IF-filter follow on split+CW (UIFF). UI-synced with the display, session-only:
-    // deliberately NOT NVS-persisted here (the display owns persistence), so it resets to
-    // false on boot. Drives RadioManager::applyAutoFilterPolicy().
-    std::atomic<bool> autoFilterBSplitCw{false};
+    std::atomic<int> carrierLevel{0};         // Carrier level
+    std::atomic<int> voxDelay{0};             // VOX delay in ms (VD)
+    std::atomic<int> ifFilter{0};             // IF Filter
     std::atomic<int> dspFilterBandwidth{0};   // DSP filter bandwidth (FW command for CW/FSK/FM)
     std::atomic<int> agcMode{0};              // AGC mode (0=OFF, 1=Slow, 2=Fast, 3=Restore)
     std::atomic<int> previousAgcMode{2};      // Previous non-OFF AGC mode for GC3 restore (default: Fast)

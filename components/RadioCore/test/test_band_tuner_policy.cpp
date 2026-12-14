@@ -94,8 +94,8 @@ void test_ac_answers_request_deferred_save_only_on_change()
 
     rm.getRemoteCATHandler().parseMessage("AC010;"); // TX-AT IN: first preference
     TEST_ASSERT_EQUAL_UINT32(1, f.saveRequests());
-    TEST_ASSERT_EQUAL_UINT16(TWENTY_METERS, state.tunerConfiguredBands.load());
-    TEST_ASSERT_EQUAL_UINT16(TWENTY_METERS, state.tunerEnabledBands.load());
+    TEST_ASSERT_EQUAL_UINT16(TWENTY_METERS, state.arci.tunerConfiguredBands.load());
+    TEST_ASSERT_EQUAL_UINT16(TWENTY_METERS, state.arci.tunerEnabledBands.load());
 
     rm.getRemoteCATHandler().parseMessage("AC110;"); // RX-AT changed only
     rm.getRemoteCATHandler().parseMessage("AC111;"); // tuning with TX-AT IN
@@ -103,15 +103,15 @@ void test_ac_answers_request_deferred_save_only_on_change()
 
     rm.getRemoteCATHandler().parseMessage("AC001;"); // tune start with TX-AT THRU: no preference
     TEST_ASSERT_EQUAL_UINT32(1, f.saveRequests());
-    TEST_ASSERT_EQUAL_UINT16(TWENTY_METERS, state.tunerEnabledBands.load());
+    TEST_ASSERT_EQUAL_UINT16(TWENTY_METERS, state.arci.tunerEnabledBands.load());
 
     // Burst of flips: one request each, the masks end at the last answer.
     rm.getRemoteCATHandler().parseMessage("AC000;");
     rm.getRemoteCATHandler().parseMessage("AC010;");
     rm.getRemoteCATHandler().parseMessage("AC000;");
     TEST_ASSERT_EQUAL_UINT32(4, f.saveRequests());
-    TEST_ASSERT_EQUAL_UINT16(TWENTY_METERS, state.tunerConfiguredBands.load());
-    TEST_ASSERT_EQUAL_UINT16(0, state.tunerEnabledBands.load());
+    TEST_ASSERT_EQUAL_UINT16(TWENTY_METERS, state.arci.tunerConfiguredBands.load());
+    TEST_ASSERT_EQUAL_UINT16(0, state.arci.tunerEnabledBands.load());
 }
 
 void test_band_follows_vfo_a()

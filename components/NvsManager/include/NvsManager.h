@@ -3,6 +3,7 @@
 #include <cstdint>
 #include "sdkconfig.h"
 #include "esp_err.h"
+#include "nvs.h"
 #include "RadioManager.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -61,6 +62,21 @@ public:
      * Reads the blob and populates RadioManager's ExtendedMenuState.
      */
     esp_err_t loadExtendedMenu();
+
+    // Layout version of the radio_state namespace, stored under SCHEMA_VERSION_KEY.
+    // 1 (no key): wrote the transverter and EX059/060/085 mirrors, never read back.
+    // 2: those six keys are retired; the boot sync re-reads them from the radio.
+    static constexpr uint8_t RADIO_STATE_SCHEMA_VERSION = 2;
+    static constexpr const char *SCHEMA_VERSION_KEY = "schema_ver";
+
+    /**
+     * @brief Bring an open radio_state handle up to RADIO_STATE_SCHEMA_VERSION
+     *
+     * Erases the keys retired since the stored version, once, then stores the new
+     * version. Does not commit. Public so the migration can be tested on a scratch
+     * namespace.
+     */
+    static esp_err_t migrateRadioStateSchema(nvs_handle_t handle);
 
 private:
     static void onPowerStateChange(bool powerOn, bool oldState);

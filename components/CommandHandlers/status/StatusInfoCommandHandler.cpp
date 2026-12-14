@@ -135,7 +135,7 @@ bool StatusInfoCommandHandler::handleCommand(const RadioCommand &command, ISeria
                 }
 
                 // Apply transverter offset for display if enabled (controlled by UIXD1/UIXD0)
-                const bool offsetEnabled = state.transverterOffsetEnabled.load(std::memory_order_relaxed);
+                const bool offsetEnabled = state.arci.transverterOffsetEnabled.load(std::memory_order_relaxed);
                 const bool transverterOn = state.transverter.load(std::memory_order_relaxed);
                 if (offsetEnabled && transverterOn) {
                     const uint64_t offset = state.transverterOffsetHz.load(std::memory_order_relaxed);
@@ -819,7 +819,7 @@ std::string StatusInfoCommandHandler::formatIFResponse(const RadioState &state)
 
     // Apply transverter offset for display if enabled (controlled by UIXD1/UIXD0)
     // NOTE: This mirrors RadioManager::baseToDisplayFrequency() logic - keep in sync
-    const bool offsetEnabledIF = state.transverterOffsetEnabled.load(std::memory_order_relaxed);
+    const bool offsetEnabledIF = state.arci.transverterOffsetEnabled.load(std::memory_order_relaxed);
     const bool transverterOnIF = state.transverter.load(std::memory_order_relaxed);
     const uint64_t offsetHzIF = state.transverterOffsetHz.load(std::memory_order_relaxed);
     const bool offsetActive = offsetEnabledIF && transverterOnIF && offsetHzIF > 0;
