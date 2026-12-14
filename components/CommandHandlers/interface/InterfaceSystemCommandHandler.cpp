@@ -273,7 +273,7 @@ bool InterfaceSystemCommandHandler::handlePS(const RadioCommand &cmd, ISerialCha
                 const int powerValue = (cachedState == On) ? PS_ON : PS_OFF;
                 const std::string response = formatPSResponse(powerValue);
                 // Refresh PS cache timestamp since we just served a valid answer
-                rm.getState().commandCache.update("PS", esp_timer_get_time());
+                rm.getState().commandCache.record("PS", esp_timer_get_time());
                 respondToSource(cmd, response, usbSerial, rm);
             } else {
                 // Cache is stale, query the radio
@@ -300,7 +300,7 @@ bool InterfaceSystemCommandHandler::handlePS(const RadioCommand &cmd, ISerialCha
 
             ESP_LOGD(TAG, "RRC PS query -> %s", response.c_str());
             // Refresh PS cache timestamp based on local state we reported
-            rm.getState().commandCache.update("PS", esp_timer_get_time());
+            rm.getState().commandCache.record("PS", esp_timer_get_time());
             sendToRadio(radioSerial, response);
         } else {
             // Display or other local surfaces: no defaulting; let higher layers decide if needed

@@ -222,7 +222,7 @@ bool StatusInfoCommandHandler::handleCommand(const RadioCommand &command, ISeria
 
             // Update cache to prevent unnecessary polling
             const uint64_t currentTime = esp_timer_get_time();
-            radioManager.getState().commandCache.update("XI", currentTime);
+            radioManager.getState().commandCache.record("XI", currentTime);
 
             ESP_LOGD(TAG, "*** XI ANSWER RECEIVED: '%s' - CACHE UPDATED ***", command.originalMessage.c_str());
 
@@ -319,7 +319,7 @@ bool StatusInfoCommandHandler::handleSM(const RadioCommand &command, ISerialChan
         }
 
         // Always update cache timestamp when we receive answer from radio
-        radioManager.getState().commandCache.update("SM", esp_timer_get_time());
+        radioManager.getState().commandCache.record("SM", esp_timer_get_time());
 
         // Use unified routing for SM answers
         routeAnswerResponse(command, command.originalMessage, usbSerial, radioManager);
@@ -343,7 +343,7 @@ bool StatusInfoCommandHandler::handleRM(const RadioCommand &command, ISerialChan
 
         // Update cache timestamp when state changes
         uint64_t currentTime = esp_timer_get_time();
-        radioManager.getState().commandCache.update("RM", currentTime);
+        radioManager.getState().commandCache.record("RM", currentTime);
 
         // Forward set to radio if local
         if (shouldSendToRadio(command)) {
@@ -440,7 +440,7 @@ bool StatusInfoCommandHandler::handleRM(const RadioCommand &command, ISerialChan
 
         // Update cache timestamp for AI mode compatibility
         uint64_t currentTime = esp_timer_get_time();
-        radioManager.getState().commandCache.update("RM", currentTime);
+        radioManager.getState().commandCache.record("RM", currentTime);
 
         // Use unified routing for RM answers
         routeAnswerResponse(command, command.originalMessage, usbSerial, radioManager);
@@ -702,7 +702,7 @@ bool StatusInfoCommandHandler::handleIF(const RadioCommand &command, ISerialChan
 
         // Update cache timestamp when IF answer is received
         uint64_t currentTime = esp_timer_get_time();
-        radioManager.getState().commandCache.update("IF", currentTime);
+        radioManager.getState().commandCache.record("IF", currentTime);
 
         // Handle transverter offset before routing using centralized helper
         std::string responseMessage = command.originalMessage;

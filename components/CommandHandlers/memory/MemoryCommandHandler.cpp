@@ -72,7 +72,7 @@ bool MemoryCommandHandler::handleMC(const RadioCommand &command, ISerialChannel 
 
         // Update local state
         state.memoryChannel.store(static_cast<uint16_t>(memChannel.channel));
-        state.commandCache.update("MC", esp_timer_get_time());
+        state.commandCache.record("MC", esp_timer_get_time());
         ESP_LOGD(MemoryCommandHandler::TAG, "Set memory channel to %d", memChannel.channel);
 
         // Forward to radio if from local source
@@ -93,7 +93,7 @@ bool MemoryCommandHandler::handleMC(const RadioCommand &command, ISerialChannel 
         auto memChannel = parseMemoryChannel(command);
         if (memChannel.valid && memChannel.channel >= MIN_MEMORY_CHANNEL && memChannel.channel <= MAX_MEMORY_CHANNEL) {
             state.memoryChannel.store(static_cast<uint16_t>(memChannel.channel));
-            state.commandCache.update("MC", esp_timer_get_time());
+            state.commandCache.record("MC", esp_timer_get_time());
             ESP_LOGD(MemoryCommandHandler::TAG, "Updated memory channel from radio: %d", memChannel.channel);
         }
 
@@ -353,7 +353,7 @@ bool MemoryCommandHandler::handleQR(const RadioCommand &command, ISerialChannel 
         if (on == 0 || on == 1) {
             state.quickMemoryEnabled = on == 1;
             state.quickMemoryChannel = static_cast<uint8_t>(std::max(0, std::min(9, ch)));
-            state.commandCache.update("QR", esp_timer_get_time());
+            state.commandCache.record("QR", esp_timer_get_time());
         }
         // Use unified routing for QR answers
         std::string response = buildCommand("QR", std::to_string(on >= 0 ? on : 0) + std::to_string(ch));

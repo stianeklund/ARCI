@@ -44,7 +44,7 @@ bool AntennaCommandHandler::handleAC(const RadioCommand &command, ISerialChannel
         // value; only P2 and P3 are applied by an AC Set command.
         state.txAtIn = txAt == 1;
         state.atTuning = tuning == 1;
-        state.commandCache.update("AC", esp_timer_get_time());
+        state.commandCache.record("AC", esp_timer_get_time());
 
         // Starting a tune with TX-AT IN (AC111) also enables the tuner for this
         // band. Do not treat AC001 as a request to save THRU: its zero TX-AT bit
@@ -77,7 +77,7 @@ bool AntennaCommandHandler::handleAC(const RadioCommand &command, ISerialChannel
             state.rxAtIn = params.rxAt == 1;
             state.txAtIn = params.txAt == 1;
             state.atTuning = params.tuning == 1;
-            state.commandCache.update("AC", esp_timer_get_time());
+            state.commandCache.record("AC", esp_timer_get_time());
             if (params.tuning == 0 || params.txAt == 1) {
                 radioManager.setCurrentBandTunerEnabled(params.txAt == 1);
             }
@@ -127,7 +127,7 @@ bool AntennaCommandHandler::handleAN(const RadioCommand &command, ISerialChannel
         if (drvOut != 9) {
             state.drvOut.store(drvOut == 1, std::memory_order_relaxed);
         }
-        state.commandCache.update("AN", esp_timer_get_time());
+        state.commandCache.record("AN", esp_timer_get_time());
 
         ESP_LOGD(TAG, "Set AN: MainAnt=%d, RxAnt=%d, DrvOut=%d", mainAnt, rxAnt, drvOut);
 
@@ -158,7 +158,7 @@ bool AntennaCommandHandler::handleAN(const RadioCommand &command, ISerialChannel
             if (drvOut != 9) {
                 state.drvOut.store(drvOut == 1, std::memory_order_relaxed);
             }
-            state.commandCache.update("AN", esp_timer_get_time());
+            state.commandCache.record("AN", esp_timer_get_time());
             ESP_LOGD(TAG, "Updated AN from radio");
         }
 

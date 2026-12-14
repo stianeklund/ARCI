@@ -22,6 +22,7 @@ idf_component_register(
          "../SerialHandler/mock/MockSerialHandler.cpp"
          "../TransmitControl/test/test_transmit_control.cpp"
          "../CatPorts/test/test_cat_ports.cpp"
+         "../StateManager/test/test_query_bookkeeping.cpp"
     INCLUDE_DIRS "include"
                  "../ButtonHandler/include"
                  "../SerialHandler/mock/include"

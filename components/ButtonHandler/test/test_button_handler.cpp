@@ -1189,7 +1189,6 @@ void test_power_short_press_backlight_honours_uide0()
     resetPanelFixture();
     MockSerialHandler display;
     radioManager->setDisplaySerial(&display);
-    auto &state = radioManager->getState();
 
     radioManager->setDisplayCommunicationEnabled(false);
     keyTap(kPower, 89000);

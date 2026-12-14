@@ -232,7 +232,7 @@ bool ExtendedCommandHandler::handleCommand(const RadioCommand &command, ISerialC
         cacheKey.reserve(2 + menuNumber.size());
         cacheKey += "EX";
         cacheKey.append(menuNumber.data(), menuNumber.size());
-        radioManager.getState().commandCache.update(cacheKey, now);
+        radioManager.getState().commandCache.record(cacheKey, now);
 
         ESP_LOGD(TAG_EX, "Set EX menu %.*s (%s) to '%.*s'", int(menuNumber.size()), menuNumber.data(),
                  menuItem->function.data(), int(value.size()), value.data());
@@ -260,7 +260,7 @@ bool ExtendedCommandHandler::handleCommand(const RadioCommand &command, ISerialC
         cacheKey.reserve(2 + menuNumber.size());
         cacheKey += "EX";
         cacheKey.append(menuNumber.data(), menuNumber.size());
-        radioManager.getState().commandCache.update(cacheKey, now);
+        radioManager.getState().commandCache.record(cacheKey, now);
 
         ESP_LOGD(TAG_EX, "Updated EX menu %.*s (%s) from radio: '%.*s'", int(menuNumber.size()), menuNumber.data(),
                  menuItem->function.data(), int(value.size()), value.data());

@@ -838,8 +838,8 @@ static void startStoppedTcpBridges()
                              radio::aiModeValue(s.catPorts.aiMode(CatPort::Display)));
 
                     [[maybe_unused]] const uint64_t tuningStopUs = s.panelActivity.vfoKnobStopUs.load();
-                    [[maybe_unused]] const uint64_t pendingAUs = s.vfoAPendingTime.load();
-                    [[maybe_unused]] const uint64_t pendingBUs = s.vfoBPendingTime.load();
+                    [[maybe_unused]] const uint64_t pendingAUs = s.pendingVfoA.sinceUs.load();
+                    [[maybe_unused]] const uint64_t pendingBUs = s.pendingVfoB.sinceUs.load();
                     [[maybe_unused]] const auto ageMs = [nowUs](uint64_t timestampUs) -> uint64_t {
                         return timestampUs > 0 && nowUs >= timestampUs ? (nowUs - timestampUs) / 1000ULL : 0ULL;
                     };
@@ -847,8 +847,8 @@ static void startStoppedTcpBridges()
                              "DisplaySync: knobActive=%d stopAge=%llums pendingA=%d/%llums pendingB=%d/%llums "
                              "txFail(radio=%lu display=%lu) heapFree=%u largest=%u",
                              s.panelActivity.vfoKnobActive.load(), static_cast<unsigned long long>(ageMs(tuningStopUs)),
-                             s.vfoAFrequencyPending.load(), static_cast<unsigned long long>(ageMs(pendingAUs)),
-                             s.vfoBFrequencyPending.load(), static_cast<unsigned long long>(ageMs(pendingBUs)),
+                             s.pendingVfoA.pending.load(), static_cast<unsigned long long>(ageMs(pendingAUs)),
+                             s.pendingVfoB.pending.load(), static_cast<unsigned long long>(ageMs(pendingBUs)),
                              static_cast<unsigned long>(radioSerial.getSendFailureCount()),
                              static_cast<unsigned long>(displaySerial.getSendFailureCount()),
                              static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_8BIT)),
