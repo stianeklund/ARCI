@@ -37,7 +37,7 @@ void test_display_sink_gates_on_uide0()
     TEST_ASSERT_EQUAL(ESP_OK, f.sink->sendMessage("FA00014150000;"));
     TEST_ASSERT_EQUAL(1, f.uart.sentMessages.size());
 
-    f.state->displayCommunicationEnabled.store(false);
+    f.sink->setCommunicationEnabled(false);
     f.uart.clearSentMessages();
     TEST_ASSERT_EQUAL(ESP_ERR_INVALID_STATE, f.sink->sendMessage("FA00014150000;"));
     TEST_ASSERT_TRUE(f.uart.sentMessages.empty());
@@ -64,7 +64,7 @@ void test_display_sink_gated_frame_rolls_back_dedup()
     SinkFixture f;
     auto &fwd = f.state->catPorts[radio::CatPort::Display].forward;
     fwd.lastFAMessage.store(14150000);
-    f.state->displayCommunicationEnabled.store(false);
+    f.sink->setCommunicationEnabled(false);
     (void)f.sink->sendMessage("FA00014150000;");
     TEST_ASSERT_TRUE(fwd.lastFAMessage.load() == UINT64_MAX);
 }
@@ -72,7 +72,7 @@ void test_display_sink_gated_frame_rolls_back_dedup()
 void test_display_sink_user_activity_wakes_then_queries()
 {
     SinkFixture f;
-    f.state->displayAwake.store(false);
+    f.sink->setAwake(false);
 
     f.sink->signalUserActivity(1'000'000);
     TEST_ASSERT_EQUAL(2, f.uart.sentMessages.size());
@@ -132,10 +132,8 @@ const DisplayPath kDisplayPaths[] = {
          rm.updatePowerState(true);
      }},
     {"signalUserActivity UIPS",
-     [](radio::RadioManager &rm, int) {
-         rm.getState().lastUipsSendTime.store(0);
-         rm.signalUserActivity();
-     }},
+     // Rounds 60 s apart, beyond the UIPS query interval: only UIDE0 can stop the second.
+     [](radio::RadioManager &rm, const int round) { rm.signalUserActivity((round + 1) * 60'000'000ULL); }},
     {"UI popup frames",
      [](radio::RadioManager &rm, int) {
          rm.enterUIMode(radio::UIControl::CarrierLevel, 5, 0, 20, 1);
@@ -169,7 +167,7 @@ void test_uide0_blocks_every_display_write_path()
     }
 
     f.rm->getLocalCATHandler().parseMessage("UIDE0;");
-    TEST_ASSERT_FALSE(f.rm->getState().displayCommunicationEnabled.load());
+    TEST_ASSERT_FALSE(f.rm->displayCommunicationEnabled());
     TEST_ASSERT_EQUAL_STRING("UIDE0;", display.sentMessages.back().c_str());
 
     // UIDE0: nothing reaches the display.

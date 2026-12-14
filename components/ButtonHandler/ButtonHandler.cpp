@@ -186,7 +186,7 @@ constexpr int kOffsetLimitHz = 9999;
 void runOffsetKey(RadioManager &radioManager, MatrixButton &button, const OffsetKey &offset)
 {
     auto &panelHandler = radioManager.getPanelCATHandler();
-    const auto &uiState = radioManager.getState().uiState;
+    const auto &uiState = radioManager.uiState();
 
     if (button.wasLongPressed()) {
         if (uiState.isActive() && uiState.getActiveControl() == radio::UIControl::RitXitOffset) {
@@ -699,7 +699,7 @@ void ButtonHandler::handleTransverterButton(MatrixButton &)
 
 void ButtonHandler::handleSpeechProcessorButton(MatrixButton &button)
 {
-    const auto &uiState = m_radioManager.getState().uiState;
+    const auto &uiState = m_radioManager.uiState();
     const auto activeCtrl = uiState.getActiveControl();
 
     // CW/CW-R: repurpose PROC as CW carrier-level (CG) adjustment. The speech processor is
@@ -776,7 +776,7 @@ void ButtonHandler::handleRfAttenuatorButton(MatrixButton &)
 void ButtonHandler::handleNotchButton(MatrixButton &button)
 {
     auto &state = m_radioManager.getState();
-    const auto &uiState = state.uiState;
+    const auto &uiState = m_radioManager.uiState();
     const bool notchPopupOpen = uiState.isActive() && uiState.getActiveControl() == radio::UIControl::NotchFrequency;
     const auto openNotchPopup = [this, &state] {
         const int frequency = std::clamp(static_cast<int>(state.manualNotchFrequency), 0, 127);
@@ -933,7 +933,7 @@ void ButtonHandler::handleClearButton(MatrixButton &)
     sendPanelCommand("RC;");
     m_radioManager.getState().ritXitOffset.store(0);
 
-    const auto &uiState = m_radioManager.getState().uiState;
+    const auto &uiState = m_radioManager.uiState();
     if (uiState.isActive() && uiState.getActiveControl() == radio::UIControl::RitXitOffset) {
         m_radioManager.enterUIMode(radio::UIControl::RitXitOffset, 0, -kOffsetLimitHz, kOffsetLimitHz, 10);
     }
@@ -941,7 +941,7 @@ void ButtonHandler::handleClearButton(MatrixButton &)
 
 void ButtonHandler::handleNoiseReductionButton(MatrixButton &button)
 {
-    const auto &uiState = m_radioManager.getState().uiState;
+    const auto &uiState = m_radioManager.uiState();
     const auto activeCtrl = uiState.getActiveControl();
     const bool nrPopupOpen =
         uiState.isActive() && (activeCtrl == radio::UIControl::NrLevel || activeCtrl == radio::UIControl::Nr2Speed);
@@ -1060,7 +1060,7 @@ void ButtonHandler::handleModeButton(MatrixButton &button)
 
 void ButtonHandler::handleNoiseBlankerButton(MatrixButton &button)
 {
-    const auto &uiState = m_radioManager.getState().uiState;
+    const auto &uiState = m_radioManager.uiState();
     const bool nbPopupOpen = uiState.isActive() && uiState.getActiveControl() == radio::UIControl::NbLevel;
     const auto openNbPopup = [this] {
         // NL range 001-010

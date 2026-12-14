@@ -115,7 +115,7 @@ void PanelUiController::enter(const UIControl control, const int initialValue, c
     }
 
     // ReSharper disable once CppUseStructuredBinding
-    auto &ui = state_.uiState;
+    auto &ui = uiState_;
     const uint64_t now = esp_timer_get_time();
     const uint64_t timeout = timeoutUs > 0 ? timeoutUs : UIState::UI_TIMEOUT_DEFAULT_US;
 
@@ -143,7 +143,7 @@ void PanelUiController::exit(const bool applyValue)
         return;
     }
 
-    auto &ui = state_.uiState;
+    auto &ui = uiState_;
     if (!ui.isActive()) {
         return;
     }
@@ -190,7 +190,7 @@ int PanelUiController::adjust(const int delta)
         return 0;
     }
 
-    auto &ui = state_.uiState;
+    auto &ui = uiState_;
     if (!ui.isActive()) {
         return 0;
     }
@@ -284,7 +284,7 @@ int PanelUiController::adjust(const int delta)
 void PanelUiController::checkTimeout(const uint64_t nowUs)
 {
     // Polled every 50 ms: skip the lock while no popup is open.
-    if (!state_.uiState.isActive()) {
+    if (!uiState_.isActive()) {
         return;
     }
 
@@ -292,7 +292,7 @@ void PanelUiController::checkTimeout(const uint64_t nowUs)
     if (!lock.owns_lock()) {
         return;
     }
-    if (state_.uiState.isTimedOut(nowUs)) {
+    if (uiState_.isTimedOut(nowUs)) {
         ESP_LOGI(TAG, "UI mode timed out - dismissing without applying");
         exit(false);
     }
@@ -368,7 +368,7 @@ void PanelUiController::setIfShift(const int valueHz)
     dispatchPanel(cmd);
 
     // Transient IF-shift popup: refresh it while open, else open it with a short timeout.
-    if (auto &ui = state_.uiState; ui.isActive() && ui.getActiveControl() == UIControl::IfShift) {
+    if (auto &ui = uiState_; ui.isActive() && ui.getActiveControl() == UIControl::IfShift) {
         ui.currentValue.store(static_cast<int16_t>(value));
         ui.lastUpdateTime.store(esp_timer_get_time());
         showOnDisplay(UICommandHandler::formatUIIS(value));

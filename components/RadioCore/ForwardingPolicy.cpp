@@ -121,8 +121,8 @@ bool ForwardingPolicy::shouldForwardTo(const CatPort port, const std::string_vie
     if (port == CatPort::Display && (prefix == "IF" || prefix == "FA" || prefix == "FB")) {
         constexpr uint64_t TUNING_DEBOUNCE_US =
             150000; // 150ms (post-last-edge settle; vfoKnobActive still gates during the turn)
-        const bool vfoKnobActive = state.vfoKnobActive.load();
-        const uint64_t lastEncoderActivity = state.lastEncoderActivityTime.load();
+        const bool vfoKnobActive = state.panelActivity.vfoKnobActive.load();
+        const uint64_t lastEncoderActivity = state.panelActivity.lastEncoderUs.load();
         const bool withinDebounce = lastEncoderActivity > 0 && (currentTime - lastEncoderActivity) < TUNING_DEBOUNCE_US;
 
         if (vfoKnobActive || withinDebounce) {
