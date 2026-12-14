@@ -282,7 +282,7 @@ void test_parseLocalRequest_MD()
     testRadioManager->getRemoteCATHandler().parseMessage("MD2;");
 
     // Check mode was updated
-    TEST_ASSERT_EQUAL(2, testRadioManager->getCurrentMode());
+    TEST_ASSERT_EQUAL(2, testRadioManager->getState().vfo.mode.load());
     tearDownTestRadioManager();
 }
 
@@ -364,10 +364,10 @@ void test_data_mode_functions()
 
     // Test data mode setting
     testRadioManager->setDataMode(1);
-    TEST_ASSERT_EQUAL(1, testRadioManager->getDataMode());
+    TEST_ASSERT_EQUAL(1, testRadioManager->getState().vfo.dataMode.load());
 
     testRadioManager->setDataMode(0);
-    TEST_ASSERT_EQUAL(0, testRadioManager->getDataMode());
+    TEST_ASSERT_EQUAL(0, testRadioManager->getState().vfo.dataMode.load());
     tearDownTestRadioManager();
 }
 
@@ -825,7 +825,7 @@ void test_DA_data_mode_commands()
 
     // Simulate response
     testRadioManager->getRemoteCATHandler().parseMessage("DA1;");
-    TEST_ASSERT_EQUAL(1, testRadioManager->getDataMode());
+    TEST_ASSERT_EQUAL(1, testRadioManager->getState().vfo.dataMode.load());
 
     tearDownTestRadioManager();
 }
@@ -1352,7 +1352,7 @@ void test_processor_and_data_modes_are_mutually_exclusive()
     mockRadioSerial.sentMessages.clear();
 
     testRadioManager->getLocalCATHandler().parseMessage("DA1;");
-    TEST_ASSERT_EQUAL(1, testRadioManager->getDataMode());
+    TEST_ASSERT_EQUAL(1, testRadioManager->getState().vfo.dataMode.load());
     TEST_ASSERT_FALSE(testRadioManager->getState().tx.processor.load());
 
     bool sawProcessorOff = false;
@@ -1367,7 +1367,7 @@ void test_processor_and_data_modes_are_mutually_exclusive()
     mockRadioSerial.sentMessages.clear();
     testRadioManager->getLocalCATHandler().parseMessage("PR1;");
     TEST_ASSERT_TRUE(testRadioManager->getState().tx.processor.load());
-    TEST_ASSERT_EQUAL(0, testRadioManager->getDataMode());
+    TEST_ASSERT_EQUAL(0, testRadioManager->getState().vfo.dataMode.load());
 
     bool sawDataOff = false;
     bool sawProcessorOnAfterDataOff = false;

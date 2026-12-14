@@ -288,7 +288,7 @@ bool ModeCommandHandler::handleAS(const RadioCommand &command, ISerialChannel &r
     }
 
     if (isSet(command)) {
-        return handleASSet(command, radioSerial, radioManager);
+        return handleASSet(command, radioSerial);
     }
 
     if (command.type == CommandType::Answer) {
@@ -300,8 +300,7 @@ bool ModeCommandHandler::handleAS(const RadioCommand &command, ISerialChannel &r
     return false;
 }
 
-bool ModeCommandHandler::handleASSet(const RadioCommand &command, ISerialChannel &radioSerial,
-                                     RadioManager &radioManager) const
+bool ModeCommandHandler::handleASSet(const RadioCommand &command, ISerialChannel &radioSerial) const
 {
     // ASP1P2P2P3...P3P4P5; P1 "0", P2 channel 00-31, P3 11-digit frequency,
     // P4 mode (MD values), P5 data 0/1. Reads (AS000-AS031) never get here.
@@ -311,18 +310,10 @@ bool ModeCommandHandler::handleASSet(const RadioCommand &command, ISerialChannel
         ESP_LOGW(TAG, "AS set rejected by spec: %s", command.originalMessage.c_str());
         return false;
     }
-    static_assert(cat::spec::findCommand("AS")->params[1].max <
-                      static_cast<int>(std::tuple_size_v<decltype(MemoryMirror::autoModeChannels)>),
-                  "every spec AS channel indexes autoModeChannels");
     const auto channel = static_cast<size_t>(fields->number(1));
     const auto frequency = static_cast<uint64_t>(fields->number(2));
     const auto mode = static_cast<int>(fields->number(3));
     const bool dataMode = fields->number(4) == 1;
-
-    auto &autoChannel = radioManager.getState().memory.autoModeChannels[channel];
-    autoChannel.frequency.store(frequency);
-    autoChannel.mode.store(mode);
-    autoChannel.dataMode.store(dataMode);
 
     if (shouldSendToRadio(command)) {
         sendToRadio(radioSerial, frame->view());

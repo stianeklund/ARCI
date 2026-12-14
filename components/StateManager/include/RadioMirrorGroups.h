@@ -7,15 +7,6 @@
 
 namespace radio {
 
-/**
-     * @brief Represents a single channel in the Auto Mode memory map
-     */
-struct AutoModeChannel {
-    std::atomic<uint64_t> frequency{0};
-    std::atomic<int8_t> mode{-1};
-    std::atomic<bool> dataMode{false};
-};
-
 // VFO frequencies, mode, VFO selection, split and RIT/XIT (FA/FB/MD/DA/FR/FT/SP/RT/XT/RU/FS/TS/BD)
 struct VfoMirror {
     std::atomic<uint64_t> vfoAFrequency{0};
@@ -104,14 +95,12 @@ struct MeterMirror {
     std::atomic<int> meterAlc{0};      // ALC meter value
 };
 
-// Memory channels, quick memory, scan and Auto Mode (MC/QR/SC/VS/AS)
+// Memory channels, quick memory and scan (MC/QR/SC)
 struct MemoryMirror {
     std::atomic<uint16_t> memoryChannel{0};      // Current memory channel
     std::atomic<bool> quickMemoryEnabled{false}; // Quick memory enabled
     std::atomic<uint8_t> quickMemoryChannel{0};  // Quick memory channel 0-9
     std::atomic<uint8_t> scanStatus{0};          // Scan status
-    std::atomic<int> visualScanStatus{0};        // Visual Scan status (0=OFF, 1=ON, 2=Pause)
-    std::array<AutoModeChannel, 32> autoModeChannels;
 };
 
 } // namespace radio

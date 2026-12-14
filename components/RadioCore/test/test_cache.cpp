@@ -433,7 +433,7 @@ void test_cache_with_all_modes()
     for (int mode = 1; mode <= 9; mode++) {
         std::string modeCmd = "MD" + std::to_string(mode) + ";";
         testRadioManager->getRemoteCATHandler().parseMessage(modeCmd);
-        TEST_ASSERT_EQUAL(mode, testRadioManager->getCurrentMode());
+        TEST_ASSERT_EQUAL(mode, testRadioManager->getState().vfo.mode.load());
     }
 
     tearDown_Cache();

@@ -167,9 +167,6 @@ void test_radioCATHandler_parseRemoteResponse_VS()
     // Test VS01 command - Visual Scan status response from radio
     radioCatHandler->parseMessage("VS01;");
 
-    // Check that Visual Scan status was set to 1 (ON)
-    TEST_ASSERT_EQUAL(1, radioManager->getState().memory.visualScanStatus);
-
     // Test complex VS3 command - should be forwarded to USB
     radioCatHandler->parseMessage("VS30000500000000005050000000051000002;");
 
