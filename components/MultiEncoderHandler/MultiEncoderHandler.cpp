@@ -337,7 +337,13 @@ void MultiEncoderHandler::configureDefaultCallbacks()
         // R6: one detent is one critical section. The cached values read below (gain,
         // IF shift, mode, the UI popup) and the frames dispatched from them cannot be
         // split by a CAT set or by a button/display change to the popup.
+        // A lock timeout (logged) means dispatch is stuck: drop the detent rather than
+        // adjust from unlocked reads and wait on every dispatch.
         const auto dispatchScope = m_radioManager->lockDispatch();
+        if (!dispatchScope.owns_lock()) {
+            ESP_LOGW(TAG, "Encoder %d detent dropped - dispatch lock unavailable", static_cast<int>(encoderId));
+            return;
+        }
         auto &state = m_radioManager->getState();
 
         switch (encoderId) {
@@ -466,8 +472,14 @@ void MultiEncoderHandler::configureDefaultCallbacks()
         // Signal user activity to wake display (debounced UIPS1)
         m_radioManager->signalUserActivity();
 
-        // R6: the switch action and the state it reads are one critical section.
+        // R6: the switch action and the state it reads are one critical section. On a
+        // lock timeout (logged) the press is dropped, so e.g. the AF mute latch cannot
+        // flip without its AG frame reaching the radio.
         const auto dispatchScope = m_radioManager->lockDispatch();
+        if (!dispatchScope.owns_lock()) {
+            ESP_LOGW(TAG, "Encoder %d switch dropped - dispatch lock unavailable", static_cast<int>(encoderId));
+            return;
+        }
         auto &state = m_radioManager->getState();
 
         switch (encoderId) {

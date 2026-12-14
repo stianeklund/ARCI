@@ -13,6 +13,7 @@
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "RadioMacroManager.h"
 #include "../../SerialHandler/mock/include/MockSerialHandler.h"
@@ -973,6 +974,77 @@ void test_visual_scan_blocks_band_vfo_and_tx_keys()
     TEST_ASSERT_TRUE_MESSAGE(bandAfterScan, "BND+ works again once the scan is off");
 }
 
+// Holds the dispatch lock from its own task, as a stuck dispatch would. The lock is
+// recursive, so the test task could not be locked out by holding it itself.
+struct DispatchLockHolder {
+    SemaphoreHandle_t held = xSemaphoreCreateBinary();
+    SemaphoreHandle_t release = xSemaphoreCreateBinary();
+    SemaphoreHandle_t done = xSemaphoreCreateBinary();
+
+    static void run(void *arg)
+    {
+        auto *self = static_cast<DispatchLockHolder *>(arg);
+        {
+            const auto lock = radioManager->lockDispatch();
+            xSemaphoreGive(self->held);
+            xSemaphoreTake(self->release, portMAX_DELAY);
+        }
+        xSemaphoreGive(self->done);
+        vTaskDelete(nullptr);
+    }
+
+    bool start()
+    {
+        return xTaskCreate(run, "lock_holder", 3072, this, 5, nullptr) == pdPASS &&
+               xSemaphoreTake(held, pdMS_TO_TICKS(1000)) == pdTRUE;
+    }
+
+    void stop()
+    {
+        xSemaphoreGive(release);
+        xSemaphoreTake(done, pdMS_TO_TICKS(1000));
+        vSemaphoreDelete(held);
+        vSemaphoreDelete(release);
+        vSemaphoreDelete(done);
+    }
+};
+
+static size_t radioFrameCountWithPrefix(const char *prefix)
+{
+    const std::string p(prefix);
+    return static_cast<size_t>(std::count_if(mockRadioSerial->sentMessages.begin(), mockRadioSerial->sentMessages.end(),
+                                             [&p](const std::string &msg) { return msg.rfind(p, 0) == 0; }));
+}
+
+// A key pressed while the dispatch lock is stuck (>2 s) is dropped, not run unlocked.
+// CLR shows why: run unlocked, its RC; dispatch times out but it still zeroed the
+// cached RIT/XIT offset, leaving the mirror out of step with the radio. Takes ~2 s.
+void test_key_dropped_while_dispatch_lock_stuck()
+{
+    constexpr auto kClear = TCA8418Handler::MatrixKey::KEY_0x1D;
+    seedBand21MHz();
+    auto &offset = radioManager->getState().vfo.ritXitOffset;
+    offset.store(250);
+
+    DispatchLockHolder holder;
+    const bool holding = holder.start();
+    keyTap(kClear, 70000);
+    const int offsetWhileStuck = offset.load();
+    const size_t framesWhileStuck = radioFrameCountWithPrefix("RC");
+    holder.stop();
+
+    clearMessages();
+    keyTap(kClear, 71000);
+    const size_t framesAfter = radioFrameCountWithPrefix("RC");
+    const int offsetAfter = offset.load();
+
+    TEST_ASSERT_TRUE_MESSAGE(holding, "lock holder task must take the dispatch lock");
+    TEST_ASSERT_EQUAL_INT_MESSAGE(250, offsetWhileStuck, "a dropped CLR must not clear the cached offset");
+    TEST_ASSERT_EQUAL_UINT32(0, framesWhileStuck);
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(1, framesAfter, "CLR works again once the lock is free");
+    TEST_ASSERT_EQUAL_INT(0, offsetAfter);
+}
+
 // ---------------------------------------------------------------------------
 // PanelCycling: pure band and mode stepping rules.
 // ---------------------------------------------------------------------------
@@ -1351,6 +1423,7 @@ extern "C" void run_button_handler_tests(void)
     RUN_TEST(test_band_up_short_press_uses_rx_vfo_band);
     RUN_TEST(test_band_slot_cycle_uses_rx_vfo_band);
     RUN_TEST(test_visual_scan_blocks_band_vfo_and_tx_keys);
+    RUN_TEST(test_key_dropped_while_dispatch_lock_stuck);
 
     // PanelCycling pure helpers
     RUN_TEST(test_panel_next_band_steps_and_wraps);

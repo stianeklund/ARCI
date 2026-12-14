@@ -524,9 +524,16 @@ void ButtonHandler::runBinding(const KeyBinding &binding, MatrixButton &button)
         (this->*binding.handler)(button);
         return;
     }
-    // On a lock timeout (logged) the handler still runs: a MOX release must still try
-    // to send RX;, and each dispatch inside takes the lock on its own.
+    // A lock timeout (logged by lockDispatch) means dispatch has been stuck for >2s.
+    // Running the handler anyway would read state unlocked, update local state, then
+    // wait up to 2s more on every dispatch inside it, so the press is dropped. MOX
+    // still runs: a release after a panel tune must keep trying to send RX;.
     const auto dispatchScope = m_radioManager.lockDispatch();
+    if (!dispatchScope.owns_lock() && binding.gate != Gate::Mox) {
+        ESP_LOGW(TAG, "Key 0x%02X dropped - dispatch lock unavailable", static_cast<unsigned>(binding.key));
+        button.discardEvents();
+        return;
+    }
     (this->*binding.handler)(button);
 }
 
