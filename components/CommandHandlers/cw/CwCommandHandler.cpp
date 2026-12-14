@@ -116,7 +116,7 @@ bool CwCommandHandler::handleSD(const RadioCommand &command, ISerialChannel &rad
 
         // Update cache timestamp when state changes
         uint64_t currentTime = esp_timer_get_time();
-        radioManager.getState().commandCache.update("SD", currentTime);
+        radioManager.getState().commandCache.record("SD", currentTime);
 
         if (shouldSendToRadio(command)) {
             sendToRadio(radioSerial, frame->view());
@@ -134,7 +134,7 @@ bool CwCommandHandler::handleSD(const RadioCommand &command, ISerialChannel &rad
 
             // Update cache timestamp for AI mode compatibility
             uint64_t currentTime = esp_timer_get_time();
-            radioManager.getState().commandCache.update("SD", currentTime);
+            radioManager.getState().commandCache.record("SD", currentTime);
 
             // Use unified routing for SD answers
             routeAnswerResponse(command, formatResponse4D("SD", delay), usbSerial, radioManager);

@@ -92,7 +92,7 @@ bool GainLevelCommandHandler::handleAG(const RadioCommand &command, ISerialChann
 
         // Update local state
         state.afGain.store(gain);
-        state.commandCache.update("AG", esp_timer_get_time());
+        state.commandCache.record("AG", esp_timer_get_time());
         ESP_LOGV(TAG, "Set AF gain to %d", gain);
 
         // Forward to radio if from local source
@@ -147,7 +147,7 @@ bool GainLevelCommandHandler::handleAG(const RadioCommand &command, ISerialChann
         const int gain = parseAfGain(command);
         if (isValidGainValue(gain)) {
             state.afGain.store(gain);
-            state.commandCache.update("AG", esp_timer_get_time());
+            state.commandCache.record("AG", esp_timer_get_time());
             ESP_LOGD(TAG, "Updated AF gain from radio: %d", gain);
         }
 
@@ -176,7 +176,7 @@ bool GainLevelCommandHandler::handleRG(const RadioCommand &command, ISerialChann
 
         // Update local state and cache timestamp
         state.rfGain.store(gain);
-        state.commandCache.update("RG", esp_timer_get_time());
+        state.commandCache.record("RG", esp_timer_get_time());
         ESP_LOGV(TAG, "HandleRG: Set RF gain to %d", gain);
 
         // Forward to radio if from local source
@@ -221,7 +221,7 @@ bool GainLevelCommandHandler::handleRG(const RadioCommand &command, ISerialChann
         const int gain = parseGainValue(command);
         if (isValidGainValue(gain)) {
             state.rfGain.store(gain);
-            state.commandCache.update("RG", esp_timer_get_time());
+            state.commandCache.record("RG", esp_timer_get_time());
             ESP_LOGV(TAG, "Updated RF gain from radio: %d", gain);
         }
 
@@ -261,7 +261,7 @@ bool GainLevelCommandHandler::handleMG(const RadioCommand &command, ISerialChann
 
         // Update cache timestamp when state changes
         const uint64_t currentTime = esp_timer_get_time();
-        radioManager.getState().commandCache.update("MG", currentTime);
+        radioManager.getState().commandCache.record("MG", currentTime);
 
         if (shouldSendToRadio(command)) {
             const auto cmdStr = formatResponse3D("MG", gain);
@@ -280,7 +280,7 @@ bool GainLevelCommandHandler::handleMG(const RadioCommand &command, ISerialChann
 
             // Update cache timestamp for AI mode compatibility
             const uint64_t currentTime = esp_timer_get_time();
-            radioManager.getState().commandCache.update("MG", currentTime);
+            radioManager.getState().commandCache.record("MG", currentTime);
 
             ESP_LOGD(TAG, "Updated microphone gain from radio: %d", gain);
         }
@@ -324,7 +324,7 @@ bool GainLevelCommandHandler::handleCG(const RadioCommand &command, ISerialChann
 
         // Update local state
         radioManager.getState().carrierLevel = level;
-        radioManager.getState().commandCache.update("CG", esp_timer_get_time());
+        radioManager.getState().commandCache.record("CG", esp_timer_get_time());
 
         if (shouldSendToRadio(command)) {
             const auto cmdStr = formatResponse3D("CG", level);
@@ -399,7 +399,7 @@ bool GainLevelCommandHandler::handleML(const RadioCommand &command, ISerialChann
 
         // Update cache timestamp when state changes
         const uint64_t currentTime = esp_timer_get_time();
-        radioManager.getState().commandCache.update("ML", currentTime);
+        radioManager.getState().commandCache.record("ML", currentTime);
 
         if (shouldSendToRadio(command)) {
             const auto cmdStr = formatResponse3D("ML", level);
@@ -418,7 +418,7 @@ bool GainLevelCommandHandler::handleML(const RadioCommand &command, ISerialChann
 
             // Update cache timestamp for AI mode compatibility
             const uint64_t currentTime = esp_timer_get_time();
-            radioManager.getState().commandCache.update("ML", currentTime);
+            radioManager.getState().commandCache.record("ML", currentTime);
 
             ESP_LOGD(TAG, "Updated monitor level from radio: %d", level);
         }
@@ -458,7 +458,7 @@ bool GainLevelCommandHandler::handleVG(const RadioCommand &command, ISerialChann
             return false;
         }
 
-        radioManager.getState().commandCache.update("VG", esp_timer_get_time());
+        radioManager.getState().commandCache.record("VG", esp_timer_get_time());
 
         if (shouldSendToRadio(command)) {
             sendToRadio(radioSerial, formatResponse3D("VG", gain));

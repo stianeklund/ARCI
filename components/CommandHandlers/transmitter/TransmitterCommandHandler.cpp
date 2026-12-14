@@ -101,7 +101,7 @@ bool TransmitterCommandHandler::handlePC(const RadioCommand &command, ISerialCha
         if (isValidPowerLevel(power)) {
             state.transmitPower = power;
             // Update cache timestamp when we receive answer from radio
-            state.commandCache.update("PC", esp_timer_get_time());
+            state.commandCache.record("PC", esp_timer_get_time());
         }
         // Use unified routing for PC answers - preserve original formatting
         routeAnswerResponse(command, command.originalMessage, usbSerial, radioManager);
@@ -219,7 +219,7 @@ bool TransmitterCommandHandler::handleTX(const RadioCommand &command, ISerialCha
             ESP_LOGD(TAG, "Updated TX mode from radio: %d", mode);
 
             // Invalidate IF cache so next query rebuilds with updated TX state
-            state.commandCache.record("IF", 0);
+            state.commandCache.invalidate("IF");
             ESP_LOGD(TAG, "TX ANSWER: Invalidated IF cache to reflect TX state");
         }
 
@@ -333,7 +333,7 @@ bool TransmitterCommandHandler::handleRX(const RadioCommand &command, ISerialCha
             ESP_LOGI(TAG, "RX ANSWER: TX ownership force released due to radio RX answer");
 
             // Invalidate IF cache so next query rebuilds with updated TX/RX state
-            state.commandCache.record("IF", 0);
+            state.commandCache.invalidate("IF");
             ESP_LOGD(TAG, "RX ANSWER: Invalidated IF cache to reflect RX state");
         }
 
@@ -382,7 +382,7 @@ bool TransmitterCommandHandler::handleTP(const RadioCommand &command, ISerialCha
 
         // Update cache timestamp when state changes
         uint64_t currentTime = esp_timer_get_time();
-        radioManager.getState().commandCache.update("TP", currentTime);
+        radioManager.getState().commandCache.record("TP", currentTime);
 
         if (shouldSendToRadio(command)) {
             auto cmdStr = formatResponse3D("TP", power);
@@ -401,7 +401,7 @@ bool TransmitterCommandHandler::handleTP(const RadioCommand &command, ISerialCha
 
             // Update cache timestamp for AI mode compatibility
             uint64_t currentTime = esp_timer_get_time();
-            radioManager.getState().commandCache.update("TP", currentTime);
+            radioManager.getState().commandCache.record("TP", currentTime);
 
             ESP_LOGD(TAG, "Updated tune power from radio: %d", power);
         }
@@ -599,7 +599,7 @@ bool TransmitterCommandHandler::handleVX(const RadioCommand &command, ISerialCha
         }
 
         // Update cache timestamp when we receive answer from radio
-        radioManager.getState().commandCache.update("VX", esp_timer_get_time());
+        radioManager.getState().commandCache.record("VX", esp_timer_get_time());
 
         // Use unified routing for VX answers
         std::string response = buildCommand("VX", std::to_string(voxMode));
@@ -646,7 +646,7 @@ bool TransmitterCommandHandler::handleVD(const RadioCommand &command, ISerialCha
             return true;
         }
         radioManager.getState().voxDelay = delay;
-        radioManager.getState().commandCache.update("VD", esp_timer_get_time());
+        radioManager.getState().commandCache.record("VD", esp_timer_get_time());
         routeAnswerResponse(command, formatResponse4D("VD", delay), usbSerial, radioManager);
         return true;
     }

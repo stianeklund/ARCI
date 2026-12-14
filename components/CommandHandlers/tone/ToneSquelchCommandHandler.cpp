@@ -50,7 +50,7 @@ bool ToneSquelchCommandHandler::handleCommand(const RadioCommand &command, ISeri
             if (toneNumber >= MIN_TONE_NUMBER && toneNumber <= MAX_TONE_NUMBER) {
                 auto &state = radioManager.getState();
                 state.toneFrequency = static_cast<uint8_t>(toneNumber);
-                radioManager.getState().commandCache.update("CN", esp_timer_get_time());
+                radioManager.getState().commandCache.record("CN", esp_timer_get_time());
                 routeAnswerResponse(command, formatResponse2D("CN", toneNumber), usbSerial, radioManager);
             }
             return true;
@@ -121,7 +121,7 @@ bool ToneSquelchCommandHandler::handleTO(const RadioCommand &command, ISerialCha
 
         // Update cache timestamp when state changes
         uint64_t currentTime = esp_timer_get_time();
-        radioManager.getState().commandCache.update("TO", currentTime);
+        radioManager.getState().commandCache.record("TO", currentTime);
 
         if (shouldSendToRadio(command)) {
             std::string cmdStr = buildCommand("TO", std::to_string(toneState));
@@ -141,7 +141,7 @@ bool ToneSquelchCommandHandler::handleTO(const RadioCommand &command, ISerialCha
 
             // Update cache timestamp for AI mode compatibility
             uint64_t currentTime = esp_timer_get_time();
-            radioManager.getState().commandCache.update("TO", currentTime);
+            radioManager.getState().commandCache.record("TO", currentTime);
 
             ESP_LOGD(TAG, "Updated tone state from radio: %d", toneState);
             const std::string response = buildCommand("TO", std::to_string(toneState));
@@ -189,7 +189,7 @@ bool ToneSquelchCommandHandler::handleTN(const RadioCommand &command, ISerialCha
             // Update state from radio response
             auto &state = radioManager.getState();
             state.toneFrequency = static_cast<uint8_t>(toneNumber);
-            radioManager.getState().commandCache.update("TN", esp_timer_get_time());
+            radioManager.getState().commandCache.record("TN", esp_timer_get_time());
             routeAnswerResponse(command, formatResponse2D("TN", toneNumber), usbSerial, radioManager);
         }
         return true;
@@ -270,7 +270,7 @@ bool ToneSquelchCommandHandler::handleSQ(const RadioCommand &cmd, ISerialChannel
 
     if (cmd.type == CommandType::Answer) {
         if (squelchLevel) {
-            rm.getState().commandCache.update("SQ", esp_timer_get_time());
+            rm.getState().commandCache.record("SQ", esp_timer_get_time());
             routeAnswerResponse(cmd, formatResponseSub3D("SQ", 0, *squelchLevel), usbSerial, rm);
         }
         return true;

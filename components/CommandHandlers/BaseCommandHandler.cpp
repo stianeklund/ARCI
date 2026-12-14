@@ -517,7 +517,7 @@ bool BaseCommandHandler::handleLocalQueryStandard(const RadioCommand &command, I
             if (recentRefresh) {
                 ESP_LOGD(BaseCommandHandler::TAG, "Refresh for %.*s already in-flight (last=%llu us); skipping resend",
                          static_cast<int>(key.size()), key.data(),
-                         static_cast<unsigned long long>(state.queryTracker.get(key)));
+                         static_cast<unsigned long long>(state.queryTracker.lastQueryUs(key)));
             } else {
                 ESP_LOGD(BaseCommandHandler::TAG, "Refreshing %.*s (TTL=%llu us) after local request (source=%d)",
                          static_cast<int>(key.size()), key.data(), static_cast<unsigned long long>(ttlUs),

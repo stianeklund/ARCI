@@ -14,7 +14,7 @@ namespace radio {
 // Lightweight per-interface query tracking for AI0 isolation.
 // Only queries from THIS interface are recorded here, so AI0 mode
 // can distinguish "I queried IF" from "the display queried IF".
-// Uses a compact 16-slot table instead of a full CommandTimestampTracker
+// Uses a compact 16-slot table instead of a full CommandTimestampTable
 // because there is one per interface.
 // Slots are found by a linear scan over all SLOTS entries rather than
 // direct cmdHash(cmd) % SLOTS indexing: two prefixes can share the low

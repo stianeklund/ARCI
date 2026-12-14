@@ -10,7 +10,7 @@ The StateManager component provides `RadioState`, a cache-line-optimized struct 
 
 - **Cache-line aligned** - Hot-path fields (VFO frequencies, mode, TX state) grouped in first 64 bytes
 - **Lock-free reads** - Most fields use `std::atomic` with relaxed memory ordering
-- **Command timestamp tracking** - O(1) lookup for TTL-based caching via `CommandTimestampTracker`
+- **Command timestamp tracking** - O(1) lookup for TTL-based caching via `CommandTimestampTable`; query records are described in `QueryBookkeeping.h`
 - **TX ownership management** - Mutual exclusion with timeout protection
 - **UI state tracking** - Panel-display overlay interactions (power slider, etc.)
 
