@@ -498,10 +498,10 @@ void EncoderHandler::task(const bool movementDetected)
         // TS-590: fixed step by mode + [FINE], with optional discrete acceleration bands
         const bool fine = state.fineTune;
         const Mode mode = static_cast<Mode>(state.mode.load());
-        const int32_t radioStepHz = pickKenwoodStepHz(fine, mode); // hardware step size (no acceleration)
-        int32_t cappedStepSize = radioStepHz;                      // default TS-590
+        // Hardware step size without acceleration; with acceleration on it only feeds the log.
+        [[maybe_unused]] const int32_t radioStepHz = pickKenwoodStepHz(fine, mode);
         ENCODER_LOGV("Step calculation: fine=%s, mode=%d, baseStepSize=%ld Hz", fine ? "true" : "false",
-                     static_cast<int>(mode), (long)cappedStepSize);
+                     static_cast<int>(mode), static_cast<long>(radioStepHz));
 #if CONFIG_ENCODER_ACCEL_ENABLE
         // Calculate windowed speed to choose band
         if (m_lastSampleTimeUs == 0) m_lastSampleTimeUs = currentTime - liveGateUs;
@@ -509,9 +509,10 @@ void EncoderHandler::task(const bool movementDetected)
         const float logicalPerSec = (dt > 0) ? (std::abs(delta) * (1000000.0f / (float)dt)) : 0.0f;
         const float rps = logicalPerSec / static_cast<float>(PULSES_PER_REV);
         updateAccelBandDiscrete(rps, currentTime);
-        cappedStepSize = selectStepDiscrete(fine, mode);
+        const int32_t cappedStepSize = selectStepDiscrete(fine, mode);
         m_lastSampleTimeUs = currentTime;
 #else
+        const int32_t cappedStepSize = radioStepHz; // fixed TS-590 step
         (void)timeSinceLastMove;
 #endif
 

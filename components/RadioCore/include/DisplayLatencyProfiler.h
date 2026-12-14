@@ -163,13 +163,13 @@ public:
         const uint32_t usbCount = usbCdc0ForwardCount_.exchange(0, std::memory_order_relaxed);
         const uint32_t encCount = encoderDirectCount_.exchange(0, std::memory_order_relaxed);
 
-        // Suppression breakdown
-        const uint32_t supTuning = suppressIsTuning_.exchange(0, std::memory_order_relaxed);
-        const uint32_t supGrace = suppressGracePeriod_.exchange(0, std::memory_order_relaxed);
-        const uint32_t supDebounce = suppressTuningDebounce_.exchange(0, std::memory_order_relaxed);
-        const uint32_t supDedup = suppressDedup_.exchange(0, std::memory_order_relaxed);
-        const uint32_t supRate = suppressRateLimit_.exchange(0, std::memory_order_relaxed);
-        const uint32_t supPending = suppressPending_.exchange(0, std::memory_order_relaxed);
+        // Suppression breakdown (the exchange is the reset; the values only feed ESP_LOGV)
+        [[maybe_unused]] const uint32_t supTuning = suppressIsTuning_.exchange(0, std::memory_order_relaxed);
+        [[maybe_unused]] const uint32_t supGrace = suppressGracePeriod_.exchange(0, std::memory_order_relaxed);
+        [[maybe_unused]] const uint32_t supDebounce = suppressTuningDebounce_.exchange(0, std::memory_order_relaxed);
+        [[maybe_unused]] const uint32_t supDedup = suppressDedup_.exchange(0, std::memory_order_relaxed);
+        [[maybe_unused]] const uint32_t supRate = suppressRateLimit_.exchange(0, std::memory_order_relaxed);
+        [[maybe_unused]] const uint32_t supPending = suppressPending_.exchange(0, std::memory_order_relaxed);
 
         // Latency stats
         const auto procStats = resetStats(faProcessUs_);
@@ -220,7 +220,8 @@ public:
 
         // Encoder interval stats (only if encoder sends occurred)
         if (encCount > 0 && encIntervalStats.count > 0) {
-            const uint32_t avgEncInterval = static_cast<uint32_t>(encIntervalStats.sum / encIntervalStats.count);
+            [[maybe_unused]] const uint32_t avgEncInterval =
+                static_cast<uint32_t>(encIntervalStats.sum / encIntervalStats.count);
             ESP_LOGV(TAG, "Encoder->Display ms: avg=%lu min=%lu max=%lu count=%lu",
                      static_cast<unsigned long>(avgEncInterval / 1000),
                      static_cast<unsigned long>(encIntervalStats.min / 1000),
@@ -229,9 +230,11 @@ public:
 
         // Radio echo latency stats (only if forwards occurred)
         if (fwdCount > 0) {
-            const uint32_t avgProc = procStats.count > 0 ? static_cast<uint32_t>(procStats.sum / procStats.count) : 0;
-            const uint32_t avgFwd = fwdStats.count > 0 ? static_cast<uint32_t>(fwdStats.sum / fwdStats.count) : 0;
-            const uint32_t avgInterval =
+            [[maybe_unused]] const uint32_t avgProc =
+                procStats.count > 0 ? static_cast<uint32_t>(procStats.sum / procStats.count) : 0;
+            [[maybe_unused]] const uint32_t avgFwd =
+                fwdStats.count > 0 ? static_cast<uint32_t>(fwdStats.sum / fwdStats.count) : 0;
+            [[maybe_unused]] const uint32_t avgInterval =
                 intervalStats.count > 0 ? static_cast<uint32_t>(intervalStats.sum / intervalStats.count) : 0;
 
             ESP_LOGV(TAG, "RadioEcho us: process=%lu fwd=%lu intervalMs(avg=%lu min=%lu max=%lu)",

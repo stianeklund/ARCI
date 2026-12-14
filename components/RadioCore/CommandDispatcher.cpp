@@ -118,7 +118,7 @@ bool CommandDispatcher::registerHandler(CommandHandlerPtr handler)
         return false;
     }
 
-    const std::string_view description = handler->getDescription();
+    [[maybe_unused]] const std::string_view description = handler->getDescription();
     ESP_LOGD(CommandDispatcher::TAG, "Registering handler: %.*s", (int)description.size(), description.data());
 
     handlers_.push_back(std::move(handler));
@@ -281,10 +281,14 @@ bool CommandDispatcher::dispatchCommand(const RadioCommand &command, ::ISerialCh
         const std::string_view lastSource = requester ? RadioCommand::sourceName(*requester) : "Internal";
 
         // Thread-safe: capture stats under lock, then log outside lock
-        uint64_t lastErrorTimeCopy = 0;
-        size_t totalErrors = 0, qErrors = 0, eErrorsCnt = 0, oErrorsCnt = 0;
-        uint64_t avgInterval = 0;
-        size_t bursts = 0;
+        // All but totalErrors are read only by the ESP_LOGV details below.
+        [[maybe_unused]] uint64_t lastErrorTimeCopy = 0;
+        size_t totalErrors = 0;
+        [[maybe_unused]] size_t qErrors = 0;
+        [[maybe_unused]] size_t eErrorsCnt = 0;
+        [[maybe_unused]] size_t oErrorsCnt = 0;
+        [[maybe_unused]] uint64_t avgInterval = 0;
+        [[maybe_unused]] size_t bursts = 0;
         bool highErrorRateStarted = false;
         {
             RtosLockGuard<RtosMutex> lock(statsMutex_);

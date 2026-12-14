@@ -551,7 +551,7 @@ bool StatusInfoCommandHandler::handleIF(const RadioCommand &command, ISerialChan
                             targetVfo = fallbackVfo;
                         }
 
-                        bool updated = false;
+                        [[maybe_unused]] bool updated = false;
                         switch (targetVfo) {
                         case 0:
                             updated = radioManager.updateVfoAFrequency(frequency);

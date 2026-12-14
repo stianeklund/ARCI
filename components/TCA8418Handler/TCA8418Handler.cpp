@@ -309,9 +309,10 @@ void TCA8418Handler::clearPendingInterruptsOnTCA()
                 break;
             }
             // Decode the event to help diagnose hardware issues
-            bool isPress = (eventByte & 0x80) == 0;
+            [[maybe_unused]] const bool isPress = (eventByte & 0x80) == 0;
             uint8_t keyCode = eventByte & 0x7F;
-            uint8_t row = 0, col = 0;
+            [[maybe_unused]] uint8_t row = 0;
+            [[maybe_unused]] uint8_t col = 0;
             if (keyCode > 0) {
                 row = ((keyCode - 1) % m_numRows) + 1;
                 col = ((keyCode - 1) / m_numRows) + 1;
@@ -726,11 +727,10 @@ TCA8418Handler::EventBatch TCA8418Handler::drainEventsToEmpty()
     }
 
     // Drain FIFO completely in one pass
-    bool fifoEmpty = false;
     uint32_t loopCount = 0;
     const uint32_t MAX_DRAIN_LOOPS = 20; // Safety net to prevent infinite loop
 
-    while (!fifoEmpty && loopCount < MAX_DRAIN_LOOPS) {
+    while (loopCount < MAX_DRAIN_LOOPS) {
         uint8_t keyLockEventCounter = 0;
         if (!readRegister(REG_KEY_LCK_EC, keyLockEventCounter)) {
             ESP_LOGE(TAG, "Failed to read event counter during drain");
@@ -740,7 +740,6 @@ TCA8418Handler::EventBatch TCA8418Handler::drainEventsToEmpty()
         uint8_t eventsInFifo = keyLockEventCounter & 0x0F;
 
         if (eventsInFifo == 0) {
-            fifoEmpty = true;
             batch.drained = true;
             break;
         }

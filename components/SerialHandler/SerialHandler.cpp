@@ -108,7 +108,7 @@ std::pair<esp_err_t, std::string> SerialHandler::getMessage()
 
     m_head = (m_head + 1) % QUEUE_CAPACITY;
     m_count--;
-    const size_t remainingCount = m_count;
+    [[maybe_unused]] const size_t remainingCount = m_count;
     portEXIT_CRITICAL(&m_queueSpinlock);
 
     // CAT protocol sanitization moved to CatParser layer (see ParserUtils::sanitizeFrame)
@@ -147,7 +147,7 @@ std::pair<esp_err_t, std::string_view> SerialHandler::getMessageView()
 
     m_head = (m_head + 1) % QUEUE_CAPACITY;
     m_count--;
-    const size_t remainingCount = m_count;
+    [[maybe_unused]] const size_t remainingCount = m_count;
     portEXIT_CRITICAL(&m_queueSpinlock);
 
     // Track worst-case message age (lock-free, relaxed)
@@ -247,7 +247,7 @@ esp_err_t SerialHandler::sendMessage(const std::string_view message)
         return ESP_ERR_NO_MEM;
     }
 
-    int written = 0;
+    [[maybe_unused]] int written = 0;
     if (!message.empty()) {
         const int bw = uart_write_bytes(m_uart_num, message.data(), message.length());
         if (bw != static_cast<int>(message.length())) {
@@ -361,7 +361,7 @@ void SerialHandler::processReceivedData(const uint8_t *data, const size_t len)
                 const size_t lastTxLen = snapshotLastSentFrame(lastTx);
                 if (lastTxLen > 0) {
                     const uint64_t lastTs = lastSentTimestampUs_.load(std::memory_order_relaxed);
-                    const double deltaMs = lastTs ? (esp_timer_get_time() - lastTs) / 1000.0 : -1.0;
+                    [[maybe_unused]] const double deltaMs = lastTs ? (esp_timer_get_time() - lastTs) / 1000.0 : -1.0;
                     ESP_LOGD(TAG, "UART%d last TX: '%s' (%.1f ms ago)", m_uart_num, lastTx, deltaMs);
                 }
             }
@@ -393,8 +393,8 @@ bool SerialHandler::acceptRxByte(const uint8_t byte, const size_t pos) const
             // Carriage return / newline often appear on WAN/TCP bridges; ignore quietly
             ESP_LOGD(TAG, "UART %d: Ignoring CR/LF at pos %zu", m_uart_num, pos);
         } else {
-            const char *device_name = (m_uart_num == UART_NUM_1) ? "Radio" : "Display";
-            ESP_LOGV(TAG, "%s UART %d: Skipping invalid char 0x%02X at pos %zu", device_name, m_uart_num, byte, pos);
+            ESP_LOGV(TAG, "%s UART %d: Skipping invalid char 0x%02X at pos %zu",
+                     (m_uart_num == UART_NUM_1) ? "Radio" : "Display", m_uart_num, byte, pos);
         }
         return false;
     }
@@ -544,7 +544,7 @@ void SerialHandler::clearExpiredMessages()
         cleared++;
     }
 
-    const size_t remainingCount = m_count;
+    [[maybe_unused]] const size_t remainingCount = m_count;
     portEXIT_CRITICAL(&m_queueSpinlock);
 
     if (cleared > 0) {
