@@ -214,14 +214,7 @@ bool ExtendedCommandHandler::handleCommand(const RadioCommand &command, ISerialC
         menuState.setValue(menuNumber, value);
 
         // Dispatch helpers (you already updated these to take string_view)
-        if (menuNumber == "056")
-            handleEX056_UpdateTransverter(value, radioManager, /*isAnswer=*/false);
-        else if (menuNumber == "059")
-            handleEX059_UpdateHfLinear(value, radioManager, /*isAnswer=*/false);
-        else if (menuNumber == "060")
-            handleEX060_UpdateVhfLinear(value, radioManager, /*isAnswer=*/false);
-        else if (menuNumber == "085")
-            handleEX085_UpdateDrvConnector(value, radioManager, /*isAnswer=*/false);
+        if (menuNumber == "056") handleEX056_UpdateTransverter(value, radioManager, /*isAnswer=*/false);
 
         uint64_t now = esp_timer_get_time();
         std::string cacheKey;
@@ -242,14 +235,7 @@ bool ExtendedCommandHandler::handleCommand(const RadioCommand &command, ISerialC
     if (command.type == CommandType::Answer) {
         menuState.setValue(menuNumber, value);
 
-        if (menuNumber == "056")
-            handleEX056_UpdateTransverter(value, radioManager, /*isAnswer=*/true);
-        else if (menuNumber == "059")
-            handleEX059_UpdateHfLinear(value, radioManager, /*isAnswer=*/true);
-        else if (menuNumber == "060")
-            handleEX060_UpdateVhfLinear(value, radioManager, /*isAnswer=*/true);
-        else if (menuNumber == "085")
-            handleEX085_UpdateDrvConnector(value, radioManager, /*isAnswer=*/true);
+        if (menuNumber == "056") handleEX056_UpdateTransverter(value, radioManager, /*isAnswer=*/true);
 
         uint64_t now = esp_timer_get_time();
         std::string cacheKey;
@@ -423,93 +409,6 @@ void ExtendedCommandHandler::handleEX056_UpdateTransverter(const std::string_vie
             ESP_LOGD(TAG_EX, "Transverter disabled via EX056 (value: %.*s)", int(value.size()), value.data());
     } else {
         ESP_LOGW(TAG_EX, "EX056: unsupported value: %.*s", int(value.size()), value.data());
-    }
-}
-
-void ExtendedCommandHandler::handleEX059_UpdateHfLinear(std::string_view value, RadioManager &radioManager,
-                                                        bool isAnswer) const
-{
-    int num{};
-    const char *first = value.data();
-    const char *last = first + value.size();
-    auto res = std::from_chars(first, last, num, 10);
-
-    // reject junk (e.g. empty, non-digits, or trailing chars) and overflow
-    if (res.ec != std::errc{} || res.ptr != last) {
-        ESP_LOGW(TAG_EX, "EX059: invalid value: %.*s", int(value.size()), value.data());
-        return;
-    }
-
-    // (optional) clamp/validate range if the command has limits, e.g.:
-    // num = std::clamp(num, 0, 255);
-
-    const bool changed = radioManager.getState().hfLinearAmpControl.exchange(num, std::memory_order_relaxed) != num;
-
-    if (isAnswer && changed)
-        ESP_LOGI(TAG_EX, "HF Linear Amp Control updated to %d from radio EX059", num);
-    else
-        ESP_LOGD(TAG_EX, "HF Linear Amp Control set to %d via EX059", num);
-}
-
-
-void ExtendedCommandHandler::handleEX060_UpdateVhfLinear(std::string_view value, RadioManager &radioManager,
-                                                         bool isAnswer) const
-{
-    int num{};
-    const char *first = value.data();
-    const char *last = first + value.size();
-    auto res = std::from_chars(first, last, num, 10);
-
-    if (res.ec != std::errc{} || res.ptr != last) {
-        ESP_LOGW(TAG_EX, "EX060: invalid value: %.*s", int(value.size()), value.data());
-        return;
-    }
-
-    const bool changed = radioManager.getState().vhfLinearAmpControl.exchange(num, std::memory_order_relaxed) != num;
-    if (isAnswer && changed)
-        ESP_LOGI(TAG_EX, "VHF Linear Amp Control updated to %d from radio EX060", num);
-    else
-        ESP_LOGD(TAG_EX, "VHF Linear Amp Control set to %d via EX060", num);
-}
-
-void ExtendedCommandHandler::handleEX085_UpdateDrvConnector(const std::string_view value, RadioManager &radioManager,
-                                                            const bool isAnswer) const
-{
-    auto is_digits = [](std::string_view s) {
-        if (s.empty()) return false;
-        return std::ranges::all_of(s, [](const unsigned char ch) { return std::isdigit(ch); });
-    };
-
-    int mode{};
-    bool ok = false;
-    if (is_digits(value)) {
-        const char *first = value.data();
-        const char *last = first + value.size();
-        auto [ptr, ec] = std::from_chars(first, last, mode, 10);
-        ok = (ec == std::errc{} && ptr == last);
-    }
-
-    if (!ok) {
-        ESP_LOGW(TAG_EX, "EX085: invalid value: %.*s", int(value.size()), value.data());
-        return;
-    }
-
-    if (mode == 0) {
-        const bool changed = radioManager.getState().drvConnectorMode.exchange(0) != 0;
-        if (isAnswer && changed)
-            ESP_LOGI(TAG_EX, "DRV Connector updated to DRO mode from radio EX085 (value: %.*s)", int(value.size()),
-                     value.data());
-        else
-            ESP_LOGD(TAG_EX, "DRV Connector set to DRO mode via EX085 (value: %.*s)", int(value.size()), value.data());
-    } else if (mode == 1) {
-        const bool changed = radioManager.getState().drvConnectorMode.exchange(1) != 1;
-        if (isAnswer && changed)
-            ESP_LOGI(TAG_EX, "DRV Connector updated to ANT mode from radio EX085 (value: %.*s)", int(value.size()),
-                     value.data());
-        else
-            ESP_LOGD(TAG_EX, "DRV Connector set to ANT mode via EX085 (value: %.*s)", int(value.size()), value.data());
-    } else {
-        ESP_LOGW(TAG_EX, "EX085: unsupported mode (must be 0 or 1): %.*s", int(value.size()), value.data());
     }
 }
 } // namespace radio

@@ -1,4 +1,5 @@
 #include "ExtendedMenuState.h"
+#include <charconv>
 #include <cstdio>
 #include <cstring>
 
@@ -23,6 +24,22 @@ size_t ExtendedMenuState::snapshot(SnapshotValues &out) const
         }
     }
     return populated;
+}
+
+std::optional<int> ExtendedMenuState::intValue(const std::string_view menuNumber) const
+{
+    RtosLockGuard<RtosMutex> lock(mutex_);
+    const auto it = menuValues.find(menuNumber);
+    if (it == menuValues.end() || it->second.empty()) {
+        return std::nullopt;
+    }
+    const std::string &value = it->second;
+    int parsed = 0;
+    const auto [ptr, ec] = std::from_chars(value.data(), value.data() + value.size(), parsed);
+    if (ec != std::errc{} || ptr != value.data() + value.size()) {
+        return std::nullopt;
+    }
+    return parsed;
 }
 
 } // namespace radio

@@ -54,12 +54,6 @@ private:
 
     // Transverter-related helpers (extracted for clarity and reuse)
     void handleEX056_UpdateTransverter(std::string_view value, RadioManager &radioManager, bool isAnswer) const;
-
-    void handleEX059_UpdateHfLinear(std::string_view value, RadioManager &radioManager, bool isAnswer) const;
-
-    void handleEX060_UpdateVhfLinear(std::string_view value, RadioManager &radioManager, bool isAnswer) const;
-
-    void handleEX085_UpdateDrvConnector(std::string_view value, RadioManager &radioManager, bool isAnswer) const;
 };
 
 static constexpr const char *TAG_EX = "ExtendedCommandHandler";

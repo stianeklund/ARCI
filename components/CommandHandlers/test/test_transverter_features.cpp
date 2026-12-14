@@ -67,9 +67,11 @@ void setUp_transverter_tests()
     testRadioManager->getState().transverter = false;
     testRadioManager->getState().transverterOffsetHz = 0;
     testRadioManager->getState().transverterOffsetPlus = true;
-    testRadioManager->getState().drvConnectorMode = 0;
-    testRadioManager->getState().hfLinearAmpControl = 0;
-    testRadioManager->getState().vhfLinearAmpControl = 0;
+    // Sentinel outside each menu's range, so the parsing tests see the handler's write
+    auto &menu = testRadioManager->getExtendedMenuState();
+    menu.setValue("059", "9");
+    menu.setValue("060", "9");
+    menu.setValue("085", "9");
 }
 
 void tearDown_transverter_tests()
@@ -134,7 +136,7 @@ void test_fa_query_with_transverter_enabled()
     setUp_transverter_tests();
     // Setup: Enable transverter with 116 MHz offset
     testRadioManager->getState().transverter = true;
-    testRadioManager->getState().transverterOffsetEnabled = true;
+    testRadioManager->getState().arci.transverterOffsetEnabled = true;
     testRadioManager->getState().transverterOffsetPlus = true;
     testRadioManager->getState().transverterOffsetHz = 116000000ULL; // 116 MHz
     testRadioManager->updateVfoAFrequency(28360000ULL);              // 28.360 MHz radio frequency
@@ -181,7 +183,7 @@ void test_fa_set_with_transverter_conversion()
     setUp_transverter_tests();
     // Setup: Enable transverter with 116 MHz offset
     testRadioManager->getState().transverter = true;
-    testRadioManager->getState().transverterOffsetEnabled = true;
+    testRadioManager->getState().arci.transverterOffsetEnabled = true;
     testRadioManager->getState().transverterOffsetPlus = true;
     testRadioManager->getState().transverterOffsetHz = 116000000ULL; // 116 MHz
 
@@ -205,7 +207,7 @@ void test_fa_answer_forwarding_with_transverter()
     setUp_transverter_tests();
     // Setup: Enable transverter and record a query
     testRadioManager->getState().transverter = true;
-    testRadioManager->getState().transverterOffsetEnabled = true;
+    testRadioManager->getState().arci.transverterOffsetEnabled = true;
     testRadioManager->getState().transverterOffsetPlus = true;
     testRadioManager->getState().transverterOffsetHz = 116000000ULL; // 116 MHz
     const uint64_t nowUs = esp_timer_get_time();
@@ -229,7 +231,7 @@ void test_fb_transverter_functionality()
     setUp_transverter_tests();
     // Test FB command with same transverter logic as FA
     testRadioManager->getState().transverter = true;
-    testRadioManager->getState().transverterOffsetEnabled = true;
+    testRadioManager->getState().arci.transverterOffsetEnabled = true;
     testRadioManager->getState().transverterOffsetPlus = true;
     testRadioManager->getState().transverterOffsetHz = 116000000ULL;
     testRadioManager->updateVfoBFrequency(28360000ULL);
@@ -254,7 +256,7 @@ void test_transverter_minus_offset()
     setUp_transverter_tests();
     // Test with minus offset direction
     testRadioManager->getState().transverter = true;
-    testRadioManager->getState().transverterOffsetEnabled = true;
+    testRadioManager->getState().arci.transverterOffsetEnabled = true;
     testRadioManager->getState().transverterOffsetPlus = false;     // MINUS direction
     testRadioManager->getState().transverterOffsetHz = 28000000ULL; // 28 MHz offset
     testRadioManager->updateVfoAFrequency(50360000ULL);             // Radio at 50.360 MHz (inside 30 kHz-60 MHz)
@@ -288,7 +290,9 @@ void test_ex085_drv_connector_parsing()
     TEST_ASSERT_TRUE(result);
 
     // Should set DRV connector to DRO mode (0)
-    TEST_ASSERT_EQUAL_INT(0, testRadioManager->getState().drvConnectorMode);
+    const auto stored = testRadioManager->getExtendedMenuState().intValue("085");
+    TEST_ASSERT_TRUE(stored.has_value());
+    TEST_ASSERT_EQUAL_INT(0, *stored);
     tearDown_transverter_tests();
 }
 
@@ -302,7 +306,9 @@ void test_ex085_ant_connector_parsing()
     TEST_ASSERT_TRUE(result);
 
     // Should set DRV connector to ANT mode (1)
-    TEST_ASSERT_EQUAL_INT(1, testRadioManager->getState().drvConnectorMode);
+    const auto stored = testRadioManager->getExtendedMenuState().intValue("085");
+    TEST_ASSERT_TRUE(stored.has_value());
+    TEST_ASSERT_EQUAL_INT(1, *stored);
     tearDown_transverter_tests();
 }
 
@@ -316,7 +322,9 @@ void test_ex059_hf_linear_amp_parsing()
     TEST_ASSERT_TRUE(result);
 
     // Should set HF linear amp control to 3
-    TEST_ASSERT_EQUAL_INT(3, testRadioManager->getState().hfLinearAmpControl);
+    const auto stored = testRadioManager->getExtendedMenuState().intValue("059");
+    TEST_ASSERT_TRUE(stored.has_value());
+    TEST_ASSERT_EQUAL_INT(3, *stored);
     tearDown_transverter_tests();
 }
 
@@ -330,7 +338,9 @@ void test_ex060_vhf_linear_amp_parsing()
     TEST_ASSERT_TRUE(result);
 
     // Should set VHF linear amp control to 3
-    TEST_ASSERT_EQUAL_INT(3, testRadioManager->getState().vhfLinearAmpControl);
+    const auto stored = testRadioManager->getExtendedMenuState().intValue("060");
+    TEST_ASSERT_TRUE(stored.has_value());
+    TEST_ASSERT_EQUAL_INT(3, *stored);
     tearDown_transverter_tests();
 }
 
@@ -347,11 +357,11 @@ void test_uixd_enable_display_offset()
 {
     setUp_transverter_tests();
     // UIXD1; should enable transverter display offset
-    testRadioManager->getState().transverterOffsetEnabled = false;
+    testRadioManager->getState().arci.transverterOffsetEnabled = false;
 
     testRadioManager->getLocalCATHandler().parseMessage("UIXD1;");
 
-    TEST_ASSERT_TRUE(testRadioManager->getState().transverterOffsetEnabled);
+    TEST_ASSERT_TRUE(testRadioManager->getState().arci.transverterOffsetEnabled);
     tearDown_transverter_tests();
 }
 
@@ -359,11 +369,11 @@ void test_uixd_disable_display_offset()
 {
     setUp_transverter_tests();
     // UIXD0; should disable transverter display offset
-    testRadioManager->getState().transverterOffsetEnabled = true;
+    testRadioManager->getState().arci.transverterOffsetEnabled = true;
 
     testRadioManager->getLocalCATHandler().parseMessage("UIXD0;");
 
-    TEST_ASSERT_FALSE(testRadioManager->getState().transverterOffsetEnabled);
+    TEST_ASSERT_FALSE(testRadioManager->getState().arci.transverterOffsetEnabled);
     tearDown_transverter_tests();
 }
 
@@ -371,19 +381,19 @@ void test_uixd_toggle_cycle()
 {
     setUp_transverter_tests();
     // Test toggling UIXD on and off in sequence
-    testRadioManager->getState().transverterOffsetEnabled = false;
+    testRadioManager->getState().arci.transverterOffsetEnabled = false;
 
     // Enable
     testRadioManager->getLocalCATHandler().parseMessage("UIXD1;");
-    TEST_ASSERT_TRUE(testRadioManager->getState().transverterOffsetEnabled);
+    TEST_ASSERT_TRUE(testRadioManager->getState().arci.transverterOffsetEnabled);
 
     // Disable
     testRadioManager->getLocalCATHandler().parseMessage("UIXD0;");
-    TEST_ASSERT_FALSE(testRadioManager->getState().transverterOffsetEnabled);
+    TEST_ASSERT_FALSE(testRadioManager->getState().arci.transverterOffsetEnabled);
 
     // Enable again
     testRadioManager->getLocalCATHandler().parseMessage("UIXD1;");
-    TEST_ASSERT_TRUE(testRadioManager->getState().transverterOffsetEnabled);
+    TEST_ASSERT_TRUE(testRadioManager->getState().arci.transverterOffsetEnabled);
 
     tearDown_transverter_tests();
 }
@@ -397,7 +407,7 @@ void test_frequency_underflow_protection()
     setUp_transverter_tests();
     // Test that frequency subtraction doesn't cause underflow
     testRadioManager->getState().transverter = true;
-    testRadioManager->getState().transverterOffsetEnabled = true;
+    testRadioManager->getState().arci.transverterOffsetEnabled = true;
     testRadioManager->getState().transverterOffsetPlus = false;     // MINUS direction
     testRadioManager->getState().transverterOffsetHz = 50000000ULL; // 50 MHz offset
     testRadioManager->updateVfoAFrequency(14000000ULL);             // 14 MHz (smaller than offset)

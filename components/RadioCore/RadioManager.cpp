@@ -103,7 +103,7 @@ RadioManager::RadioManager(ISerialChannel &radioSerial, ISerialChannel &usbSeria
 #endif
 
     // Transverter display offset starts disabled; enable via UIXD1; command
-    state_.transverterOffsetEnabled.store(false, std::memory_order_relaxed);
+    state_.arci.transverterOffsetEnabled.store(false, std::memory_order_relaxed);
 
     ESP_LOGI(RadioManager::TAG, "RadioManager initialized with command system (tasks not started)");
 }
@@ -314,7 +314,7 @@ bool RadioManager::updateVfoBFrequency(const uint64_t frequency)
 
 bool RadioManager::isTransverterOffsetActive() const
 {
-    return state_.transverterOffsetEnabled.load(std::memory_order_relaxed) &&
+    return state_.arci.transverterOffsetEnabled.load(std::memory_order_relaxed) &&
            state_.transverter.load(std::memory_order_relaxed) &&
            state_.transverterOffsetHz.load(std::memory_order_relaxed) > 0;
 }
@@ -322,7 +322,7 @@ bool RadioManager::isTransverterOffsetActive() const
 uint64_t RadioManager::baseToDisplayFrequency(const uint64_t baseFreq) const
 {
     // Atomic snapshot of transverter state to prevent race conditions
-    const bool displayOffsetEnabled = state_.transverterOffsetEnabled.load(std::memory_order_relaxed);
+    const bool displayOffsetEnabled = state_.arci.transverterOffsetEnabled.load(std::memory_order_relaxed);
     const bool transverterEnabled = state_.transverter.load(std::memory_order_relaxed);
     const uint64_t offset = state_.transverterOffsetHz.load(std::memory_order_relaxed);
     const bool offsetPlus = state_.transverterOffsetPlus.load(std::memory_order_relaxed);
@@ -342,7 +342,7 @@ uint64_t RadioManager::baseToDisplayFrequency(const uint64_t baseFreq) const
 uint64_t RadioManager::displayToBaseFrequency(const uint64_t displayFreq) const
 {
     // Atomic snapshot of transverter state to prevent race conditions
-    const bool displayOffsetEnabled = state_.transverterOffsetEnabled.load(std::memory_order_relaxed);
+    const bool displayOffsetEnabled = state_.arci.transverterOffsetEnabled.load(std::memory_order_relaxed);
     const bool transverterEnabled = state_.transverter.load(std::memory_order_relaxed);
     const uint64_t offset = state_.transverterOffsetHz.load(std::memory_order_relaxed);
     const bool offsetPlus = state_.transverterOffsetPlus.load(std::memory_order_relaxed);
@@ -777,7 +777,7 @@ void RadioManager::applyAutoFilterPolicy() const
     constexpr int MODE_CW = 3;     // TS-590SG MD value for CW
     constexpr int MODE_CW_REV = 7; // TS-590SG MD value for CW-REV
 
-    if (!state_.autoFilterBSplitCw.load(std::memory_order_relaxed)) {
+    if (!state_.arci.autoFilterBSplitCw.load(std::memory_order_relaxed)) {
         return;
     }
     if (!state_.isInSplitMode()) {

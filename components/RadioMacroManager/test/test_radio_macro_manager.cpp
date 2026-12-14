@@ -121,6 +121,27 @@ void test_transverter_macro_disable()
     radioMacroManagerTearDown();
 }
 
+// The amplifier menus are compared against the EX menu state: values already at
+// the transverter target are not set again.
+void test_transverter_macro_skips_amp_menus_already_at_target()
+{
+    radioMacroManagerSetUp();
+    radioManager->getExtendedMenuState().setValue("059", "3");
+    radioManager->getExtendedMenuState().setValue("060", "3");
+
+    const bool result = macroManager->executeTransverterMacro(true);
+    const std::vector<std::string> &commands = mockRadioSerial->sentMessages;
+    const bool hfSet = wasSent(commands, "EX05900003;");
+    const bool vhfSet = wasSent(commands, "EX06000003;");
+    const bool transverterEnabled = wasSent(commands, "EX05600001;");
+    radioMacroManagerTearDown();
+
+    TEST_ASSERT_TRUE(result);
+    TEST_ASSERT_TRUE(transverterEnabled);
+    TEST_ASSERT_FALSE_MESSAGE(hfSet, "EX059 already 3: no set");
+    TEST_ASSERT_FALSE_MESSAGE(vhfSet, "EX060 already 3: no set");
+}
+
 // =============================================================================
 // MXE slot parsing (strict: "MXE" + 1-2 digits, value 1-12)
 // =============================================================================
@@ -401,6 +422,7 @@ extern "C" void run_radio_macro_manager_tests(void)
 {
     RUN_TEST(test_transverter_macro_enable);
     RUN_TEST(test_transverter_macro_disable);
+    RUN_TEST(test_transverter_macro_skips_amp_menus_already_at_target);
     RUN_TEST(test_mxe_parse_accepts_valid_slots);
     RUN_TEST(test_mxe_parse_rejects_malformed_slots);
     RUN_TEST(test_macro_blob_current_round_trip);
