@@ -286,7 +286,6 @@ bool RadioManager::updateVfoAFrequency(const uint64_t frequency)
 
     const uint64_t currentTime = getCurrentTimestamp();
     const uint64_t oldFreq = state_.vfoAFrequency.exchange(frequency);
-    state_.lastVfoAUpdate.store(currentTime);
     state_.commandCache.update("FA", currentTime);
 
     if (oldFreq != frequency) {
@@ -308,7 +307,6 @@ bool RadioManager::updateVfoBFrequency(const uint64_t frequency)
 
     const uint64_t currentTime = getCurrentTimestamp();
     const uint64_t oldFreq = state_.vfoBFrequency.exchange(frequency);
-    state_.lastVfoBUpdate.store(currentTime);
     state_.commandCache.update("FB", currentTime);
 
     if (oldFreq != frequency) {
@@ -410,7 +408,6 @@ bool RadioManager::updateMode(const int mode)
 
     const int8_t oldMode = state_.mode.exchange(static_cast<int8_t>(mode));
     const uint64_t currentTime = getCurrentTimestamp();
-    state_.lastModeUpdate.store(currentTime);
     state_.commandCache.update("MD", currentTime);
 
     if (oldMode != mode) {

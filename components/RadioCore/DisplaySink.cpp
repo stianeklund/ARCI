@@ -101,7 +101,6 @@ void DisplaySink::setAwake(const bool awake)
 
 void DisplaySink::setScreensaverTimeout(const uint8_t minutes)
 {
-    state_.displayScreensaverTimeoutMin.store(minutes, std::memory_order_relaxed);
     ESP_LOGI(TAG, "Display screensaver timeout: %u minutes%s", minutes, minutes == 0 ? " (disabled)" : "");
 }
 
