@@ -1,4 +1,4 @@
-idf_component_register(SRCS "main.cpp"
+idf_component_register(SRCS "main.cpp" "App.cpp" "AppTasks.cpp" "StatusLed.cpp"
                     INCLUDE_DIRS "."
                     REQUIRES RadioCore ButtonHandler ADCHandler EncoderHandler MultiEncoderHandler nvs_flash UsbCdc SerialHandler TCA8418Handler TCA9548Handler PCF8575Handler NvsManager Diagnostics driver RadioMacroManager CommonConstants WiFiManager TcpCatBridge)
 

@@ -47,6 +47,7 @@ private:
 bool UsbCdc::m_initialized = false;
 bool UsbCdc::m_host_dtr[2] = {false, false};
 UsbCdc::RxCallback UsbCdc::m_rx_callback = nullptr;
+void *UsbCdc::m_rx_context = nullptr;
 uint8_t UsbCdc::m_tx_buf[2][UsbCdc::TX_BUFFER_SIZE] = {};
 size_t UsbCdc::m_tx_head[2] = {0, 0};
 size_t UsbCdc::m_tx_tail[2] = {0, 0};
@@ -540,14 +541,15 @@ bool UsbCdc::isConnected(const uint8_t instance)
     return tud_mounted() && tud_cdc_n_connected(instance);
 }
 
-void UsbCdc::setRxCallback(const RxCallback cb)
+void UsbCdc::setRxCallback(const RxCallback cb, void *context)
 {
     m_rx_callback = cb;
+    m_rx_context = context;
 }
 
 void UsbCdc::notifyRxAvailable(const uint8_t instance)
 {
     if (m_rx_callback) {
-        m_rx_callback(instance);
+        m_rx_callback(m_rx_context, instance);
     }
 }
