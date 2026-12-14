@@ -202,7 +202,7 @@ bool ModeCommandHandler::handleDA(const RadioCommand &command, ISerialChannel &r
         radioManager.updateDataMode(dataMode);
 
         // Update cache timestamp for consistent behavior
-        radioManager.getState().commandCache.update("DA", esp_timer_get_time());
+        radioManager.getState().commandCache.record("DA", esp_timer_get_time());
 
         // Use unified routing for DA answers - preserve original formatting
         routeAnswerResponse(command, command.originalMessage, usbSerial, radioManager);
@@ -235,7 +235,7 @@ bool ModeCommandHandler::handleMK(const RadioCommand &command, ISerialChannel &r
             return false;
         }
         radioManager.getState().modeKey = static_cast<int>(fields->number(0));
-        radioManager.getState().commandCache.update("MK", esp_timer_get_time());
+        radioManager.getState().commandCache.record("MK", esp_timer_get_time());
 
         if (shouldSendToRadio(command)) {
             sendToRadio(radioSerial, frame->view());
@@ -252,7 +252,7 @@ bool ModeCommandHandler::handleMK(const RadioCommand &command, ISerialChannel &r
 
                 // Update cache timestamp for AI mode compatibility
                 const uint64_t currentTime = esp_timer_get_time();
-                radioManager.getState().commandCache.update("MK", currentTime);
+                radioManager.getState().commandCache.record("MK", currentTime);
 
                 ESP_LOGD(TAG, "Updated mode key from radio: %d", key);
             }

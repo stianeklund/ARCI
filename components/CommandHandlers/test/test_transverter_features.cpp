@@ -140,7 +140,7 @@ void test_fa_query_with_transverter_enabled()
     testRadioManager->updateVfoAFrequency(28360000ULL);              // 28.360 MHz radio frequency
 
     // Mark cache as fresh
-    testRadioManager->getState().commandCache.update("FA", esp_timer_get_time());
+    testRadioManager->getState().commandCache.record("FA", esp_timer_get_time());
 
     // Query FA from USB
     const RadioCommand cmd = parseCommand("FA;", CommandType::Read, CommandSource::UsbCdc0);
@@ -162,7 +162,7 @@ void test_fa_query_with_transverter_disabled()
     testRadioManager->updateVfoAFrequency(28360000ULL); // 28.360 MHz radio frequency
 
     // Mark cache as fresh
-    testRadioManager->getState().commandCache.update("FA", esp_timer_get_time());
+    testRadioManager->getState().commandCache.record("FA", esp_timer_get_time());
 
     // Query FA from USB
     const RadioCommand cmd = parseCommand("FA;", CommandType::Read, CommandSource::UsbCdc0);
@@ -235,7 +235,7 @@ void test_fb_transverter_functionality()
     testRadioManager->updateVfoBFrequency(28360000ULL);
 
     // Mark cache as fresh
-    testRadioManager->getState().commandCache.update("FB", esp_timer_get_time());
+    testRadioManager->getState().commandCache.record("FB", esp_timer_get_time());
 
     // Query FB from USB
     const RadioCommand cmd = parseCommand("FB;", CommandType::Read, CommandSource::UsbCdc0);
@@ -260,7 +260,7 @@ void test_transverter_minus_offset()
     testRadioManager->updateVfoAFrequency(50360000ULL);             // Radio at 50.360 MHz (inside 30 kHz-60 MHz)
 
     // Mark cache as fresh
-    testRadioManager->getState().commandCache.update("FA", esp_timer_get_time());
+    testRadioManager->getState().commandCache.record("FA", esp_timer_get_time());
 
     // Query FA from USB
     const RadioCommand cmd = parseCommand("FA;", CommandType::Read, CommandSource::UsbCdc0);
@@ -403,7 +403,7 @@ void test_frequency_underflow_protection()
     testRadioManager->updateVfoAFrequency(14000000ULL);             // 14 MHz (smaller than offset)
 
     // Mark cache as fresh
-    testRadioManager->getState().commandCache.update("FA", esp_timer_get_time());
+    testRadioManager->getState().commandCache.record("FA", esp_timer_get_time());
 
     // Query FA from USB
     const RadioCommand cmd = parseCommand("FA;", CommandType::Read, CommandSource::UsbCdc0);
@@ -426,7 +426,7 @@ void test_transverter_with_zero_offset()
     testRadioManager->updateVfoAFrequency(14235000ULL);   // 14.235 MHz
 
     // Mark cache as fresh
-    testRadioManager->getState().commandCache.update("FA", esp_timer_get_time());
+    testRadioManager->getState().commandCache.record("FA", esp_timer_get_time());
 
     // Query FA from USB
     const RadioCommand cmd = parseCommand("FA;", CommandType::Read, CommandSource::UsbCdc0);

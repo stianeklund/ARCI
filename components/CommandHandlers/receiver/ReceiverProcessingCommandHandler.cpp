@@ -100,7 +100,7 @@ bool ReceiverProcessingCommandHandler::handlePA(const RadioCommand &command, ISe
             return true;
         }
         radioManager.getState().preAmplifier = onOff == 1;
-        radioManager.getState().commandCache.update("PA", esp_timer_get_time());
+        radioManager.getState().commandCache.record("PA", esp_timer_get_time());
         routeAnswerResponse(command, buildCommand("PA", onOff == 1 ? "10" : "00"), usbSerial, radioManager);
         return true;
     }
@@ -147,7 +147,7 @@ bool ReceiverProcessingCommandHandler::handleRA(const RadioCommand &command, ISe
             return true;
         }
         state.attenuator = onOff == 1;
-        state.commandCache.update("RA", esp_timer_get_time());
+        state.commandCache.record("RA", esp_timer_get_time());
         routeAnswerResponse(command, buildCommand("RA", onOff == 1 ? "0100" : "0000"), usbSerial, radioManager);
         return true;
     }
@@ -182,7 +182,7 @@ bool ReceiverProcessingCommandHandler::handleIS(const RadioCommand &command, ISe
         // a cached IS; matches the radio rather than the value as typed.
         const int effective = cat::cw_if_shift::effectiveHz(shift);
         state.ifShiftValue.store(effective);
-        state.commandCache.update("IS", esp_timer_get_time());
+        state.commandCache.record("IS", esp_timer_get_time());
         ESP_LOGD(TAG, "Set IF shift to %d Hz (requested %d)", effective, shift);
 
         if (shouldSendToRadio(command)) {
@@ -204,7 +204,7 @@ bool ReceiverProcessingCommandHandler::handleIS(const RadioCommand &command, ISe
             return true;
         }
         state.ifShiftValue.store(shift);
-        state.commandCache.update("IS", esp_timer_get_time());
+        state.commandCache.record("IS", esp_timer_get_time());
         routeAnswerResponse(command, formatResponse4D("IS ", shift), usbSerial, radioManager);
         return true;
     }
@@ -257,7 +257,7 @@ bool ReceiverProcessingCommandHandler::handleFL(const RadioCommand &command, ISe
             return true;
         }
         state.ifFilter = filter;
-        state.commandCache.update("FL", esp_timer_get_time());
+        state.commandCache.record("FL", esp_timer_get_time());
         routeAnswerResponse(command, buildCommand("FL", filter == 2 ? "2" : "1"), usbSerial, radioManager);
         return true;
     }
@@ -300,7 +300,7 @@ bool ReceiverProcessingCommandHandler::handleFW(const RadioCommand &command, ISe
             return true;
         }
         radioManager.getState().dspFilterBandwidth = bandwidth;
-        radioManager.getState().commandCache.update("FW", esp_timer_get_time());
+        radioManager.getState().commandCache.record("FW", esp_timer_get_time());
         routeAnswerResponse(command, formatResponse4D("FW", bandwidth), usbSerial, radioManager);
         return true;
     }
@@ -343,7 +343,7 @@ bool ReceiverProcessingCommandHandler::handleSH(const RadioCommand &command, ISe
             ESP_LOGD(TAG, "Updated receive high-cut from radio: %d", value);
 
             // Update cache timestamp when we receive valid answer from radio
-            radioManager.getState().commandCache.update("SH", esp_timer_get_time());
+            radioManager.getState().commandCache.record("SH", esp_timer_get_time());
 
             routeAnswerResponse(command, formatResponse2D("SH", value), usbSerial, radioManager);
         } else {
@@ -391,7 +391,7 @@ bool ReceiverProcessingCommandHandler::handleSL(const RadioCommand &command, ISe
             radioManager.getState().receiveLowCut = value;
             ESP_LOGD(TAG, "Updated receive low-cut from radio: %d", value);
             // Update cache timestamp when we receive valid answer from radio
-            radioManager.getState().commandCache.update("SL", esp_timer_get_time());
+            radioManager.getState().commandCache.record("SL", esp_timer_get_time());
             routeAnswerResponse(command, formatResponse2D("SL", value), usbSerial, radioManager);
         } else {
             ESP_LOGW(TAG, "SL: Invalid value %d from radio, not forwarding", value);
@@ -471,7 +471,7 @@ bool ReceiverProcessingCommandHandler::handleGC(const RadioCommand &command, ISe
         }
 
         radioManager.getState().agcMode = agcMode;
-        radioManager.getState().commandCache.update("GC", esp_timer_get_time());
+        radioManager.getState().commandCache.record("GC", esp_timer_get_time());
         routeAnswerResponse(command, buildCommand("GC", std::to_string(agcMode)), usbSerial, radioManager);
         return true;
     }
@@ -511,7 +511,7 @@ bool ReceiverProcessingCommandHandler::handleGT(const RadioCommand &command, ISe
             return true;
         }
         radioManager.getState().agcTimeConstant = val;
-        radioManager.getState().commandCache.update("GT", esp_timer_get_time());
+        radioManager.getState().commandCache.record("GT", esp_timer_get_time());
         routeAnswerResponse(command, formatResponse2D("GT", val), usbSerial, radioManager);
         return true;
     }
@@ -554,7 +554,7 @@ bool ReceiverProcessingCommandHandler::handleNB(const RadioCommand &command, ISe
             return true;
         }
         radioManager.getState().noiseBlanker = nbType;
-        radioManager.getState().commandCache.update("NB", esp_timer_get_time());
+        radioManager.getState().commandCache.record("NB", esp_timer_get_time());
         routeAnswerResponse(command, buildCommand("NB", std::to_string(nbType)), usbSerial, radioManager);
         return true;
     }
@@ -595,7 +595,7 @@ bool ReceiverProcessingCommandHandler::handleNL(const RadioCommand &command, ISe
             return true;
         }
         radioManager.getState().noiseBlankerLevel = level;
-        radioManager.getState().commandCache.update("NL", esp_timer_get_time());
+        radioManager.getState().commandCache.record("NL", esp_timer_get_time());
         routeAnswerResponse(command, formatResponse3D("NL", level), usbSerial, radioManager);
         return true;
     }
@@ -645,7 +645,7 @@ bool ReceiverProcessingCommandHandler::handleNR(const RadioCommand &command, ISe
             return true;
         }
         setNoiseReductionMode(radioManager.getState(), nrMode);
-        radioManager.getState().commandCache.update("NR", esp_timer_get_time());
+        radioManager.getState().commandCache.record("NR", esp_timer_get_time());
         routeAnswerResponse(command, buildCommand("NR", std::to_string(nrMode)), usbSerial, radioManager);
         return true;
     }
@@ -703,7 +703,7 @@ bool ReceiverProcessingCommandHandler::handleRL(const RadioCommand &command, ISe
         } else {
             state.nr1Level = level;
         }
-        state.commandCache.update("RL", esp_timer_get_time());
+        state.commandCache.record("RL", esp_timer_get_time());
         routeAnswerResponse(command, formatResponse2D("RL", level), usbSerial, radioManager);
         return true;
     }
@@ -758,7 +758,7 @@ bool ReceiverProcessingCommandHandler::handleNT(const RadioCommand &command, ISe
         auto &state = radioManager.getState();
         state.notchFilterMode = mode;
         state.notchFilterBandwidth = bw;
-        state.commandCache.update("NT", esp_timer_get_time());
+        state.commandCache.record("NT", esp_timer_get_time());
         routeAnswerResponse(command, formatNotchFrame(mode, bw), usbSerial, radioManager);
         return true;
     }
@@ -804,7 +804,7 @@ bool ReceiverProcessingCommandHandler::handleBP(const RadioCommand &command, ISe
         int notchValue = parseFrequencyValue(command);
         if (notchValue >= 0 && notchValue <= 127) {
             state.manualNotchFrequency = notchValue;
-            state.commandCache.update("BP", esp_timer_get_time());
+            state.commandCache.record("BP", esp_timer_get_time());
             ESP_LOGD(TAG, "Updated manual notch from radio: %d", notchValue);
             routeAnswerResponse(command, formatResponse3D("BP", notchValue), usbSerial, radioManager);
         }
@@ -853,7 +853,7 @@ bool ReceiverProcessingCommandHandler::handleBC(const RadioCommand &command, ISe
         int beatCancel = parseOnOffValue(command);
         if (beatCancel >= 0 && beatCancel <= 2) {
             state.beatCancelMode = static_cast<int8_t>(beatCancel);
-            state.commandCache.update("BC", esp_timer_get_time());
+            state.commandCache.record("BC", esp_timer_get_time());
             ESP_LOGD(TAG, "Updated beat cancel from radio: %d", beatCancel);
             const std::string response = buildCommand("BC", std::to_string(beatCancel));
             routeAnswerResponse(command, response, usbSerial, radioManager);

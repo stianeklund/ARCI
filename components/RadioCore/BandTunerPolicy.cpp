@@ -83,7 +83,7 @@ void BandTunerPolicy::applyCurrentBandTunerSetting()
     // AC...0 explicitly stops a tune operation. Do not infer ATU completion from
     // RX; which only reports the transmitter state and may arrive independently.
     state_.atTuning.store(false, std::memory_order_relaxed);
-    state_.commandCache.update("AC", esp_timer_get_time());
+    state_.commandCache.record("AC", esp_timer_get_time());
     radioTx_.send(enabled ? "AC010;" : "AC000;");
     ESP_LOGD(TAG, "Applied saved ATU %s for band %d", enabled ? "IN" : "THRU", band);
 }
