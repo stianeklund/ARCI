@@ -130,8 +130,10 @@ bool VoiceMessageCommandHandler::handleVR(const RadioCommand &command, ISerialCh
             return false;
         }
 
-        const char *stateName = (vgsState == VR_OFF) ? "OFF" : (vgsState == VR_ON) ? "ON" : "ENHANCED";
-        ESP_LOGD(TAG, "Voice guide control: %s", stateName);
+        ESP_LOGD(TAG, "Voice guide control: %s",
+                 (vgsState == VR_OFF)  ? "OFF"
+                 : (vgsState == VR_ON) ? "ON"
+                                       : "ENHANCED");
 
         if (shouldSendToRadio(command)) {
             const auto cmdStr = buildCommand("VR", std::to_string(vgsState));

@@ -7,13 +7,13 @@
 #   clang-tidy -p build-clang <files>                          # esp-clang's clang-tidy
 # `idf.py clang-check` passes its own -checks list and ignores this file unless
 # --run-clang-tidy-options is given.
+# clang-analyzer-deadcode.*: ESP_LOGD/ESP_LOGV compile out above CONFIG_LOG_MAXIMUM_LEVEL, so a
+# local read only by them is a dead store. Mark it [[maybe_unused]] (or compute it inside the
+# log call). A value with no reader at all is dead code: delete it.
 # Omitted on purpose:
 #   exception checks.
 #   cppcoreguidelines-pro-type-static-cast-downcast: its fix is dynamic_cast, which does not
 #   exist with -fno-rtti.
-#   clang-analyzer-deadcode.*: with CONFIG_LOG_MAXIMUM_LEVEL below DEBUG, values computed only
-#   for ESP_LOGD/ESP_LOGV are reported as dead stores, so findings follow the Kconfig log level
-#   rather than real defects (ESP-IDF's default clang-check set omits it too).
 #   readability-convert-member-functions-to-static: command handlers keep a uniform
 #   member-function shape whether or not a given handler touches state yet.
 ---
@@ -76,6 +76,7 @@ cert-str34-c,
 clang-analyzer-core.*,
 clang-analyzer-cplusplus.*,
 clang-analyzer-unix.*,
+clang-analyzer-deadcode.*,
 cppcoreguidelines-init-variables,
 cppcoreguidelines-interfaces-global-init,
 cppcoreguidelines-narrowing-conversions,

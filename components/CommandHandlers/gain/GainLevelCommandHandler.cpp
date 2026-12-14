@@ -58,12 +58,6 @@ bool GainLevelCommandHandler::handleAG(const RadioCommand &command, ISerialChann
     const uint64_t now = esp_timer_get_time();
     agCommandCount++;
 
-    // Extract gain value for logging
-    int gainValue = -1;
-    if (command.type == CommandType::Set || command.type == CommandType::Answer) {
-        gainValue = parseAfGain(command);
-    }
-
     if (now - lastAgLogTime > 1000000) { // Log every second
         ESP_LOGV(TAG, "AG DEBUG: Received %u AG commands in last second, type=%s, source=%s", agCommandCount,
                  (command.type == CommandType::Set    ? "SET"
@@ -77,7 +71,7 @@ bool GainLevelCommandHandler::handleAG(const RadioCommand &command, ISerialChann
     // Log individual AG commands with values for detailed analysis
     if (command.type == CommandType::Set || command.type == CommandType::Answer) {
         ESP_LOGV(TAG, "AG %s: gain=%d, source=%s, originalMsg='%.*s'",
-                 (command.type == CommandType::Set ? "SET" : "ANSWER"), gainValue,
+                 (command.type == CommandType::Set ? "SET" : "ANSWER"), parseAfGain(command),
                  command.isUsb() ? "USB" : (command.isTcp() ? "TCP" : "RADIO"),
                  static_cast<int>(command.originalMessage.length()), command.originalMessage.data());
     }
