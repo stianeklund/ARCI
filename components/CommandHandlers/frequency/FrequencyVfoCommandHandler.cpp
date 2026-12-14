@@ -182,16 +182,8 @@ bool FrequencyVfoCommandHandler::handleFA(const RadioCommand &cmd, ISerialChanne
         // During tuning, suppress FA SET commands from AI2 clients to prevent feedback loops
         // AI2 clients receive frequency broadcasts from radio that get parsed as SET commands
         if (rm.getState().vfoKnobActive.load()) {
-            bool isAI2Client = false;
-            if (cmd.source == CommandSource::UsbCdc0) {
-                isAI2Client = (rm.getState().usbCdc0AiMode.load() >= 2);
-            } else if (cmd.source == CommandSource::UsbCdc1) {
-                isAI2Client = (rm.getState().usbCdc1AiMode.load() >= 2);
-            } else if (cmd.source == CommandSource::Display) {
-                isAI2Client = (rm.getState().displayAiMode.load() >= 2);
-            }
-
-            if (isAI2Client) {
+            if (const auto port = toCatPort(cmd.source);
+                port && sendsAutoInformation(rm.getState().catPorts.aiMode(*port))) {
                 ESP_LOGD(TAG, "FA: Suppressing SET command from AI2 client during tuning (source=%d)",
                          static_cast<int>(cmd.source));
                 return true; // Suppress but return success
@@ -409,16 +401,8 @@ bool FrequencyVfoCommandHandler::handleFB(const RadioCommand &cmd, ISerialChanne
         // During tuning, suppress FB SET commands from AI2 clients to prevent feedback loops
         // AI2 clients receive frequency broadcasts from radio that get parsed as SET commands
         if (rm.getState().vfoKnobActive.load()) {
-            bool isAI2Client = false;
-            if (cmd.source == CommandSource::UsbCdc0) {
-                isAI2Client = (rm.getState().usbCdc0AiMode.load() >= 2);
-            } else if (cmd.source == CommandSource::UsbCdc1) {
-                isAI2Client = (rm.getState().usbCdc1AiMode.load() >= 2);
-            } else if (cmd.source == CommandSource::Display) {
-                isAI2Client = (rm.getState().displayAiMode.load() >= 2);
-            }
-
-            if (isAI2Client) {
+            if (const auto port = toCatPort(cmd.source);
+                port && sendsAutoInformation(rm.getState().catPorts.aiMode(*port))) {
                 ESP_LOGD(TAG, "FB: Suppressing SET command from AI2 client during tuning (source=%d)",
                          static_cast<int>(cmd.source));
                 return true; // Suppress but return success
@@ -1111,7 +1095,7 @@ bool FrequencyVfoCommandHandler::handleRO(const RadioCommand &cmd, ISerialChanne
         }
 
         // Forward to USB if query was sent from USB client
-        if (rm.shouldForwardToUSB(cmd.originalMessage)) {
+        if (rm.shouldForwardTo(CatPort::UsbCdc0, cmd.originalMessage)) {
             respondToSource(cmd, cmd.originalMessage, usbSerial, rm);
             ESP_LOGV(TAG, "Forwarded RO to USB: %s", cmd.originalMessage.c_str());
         }
@@ -1194,7 +1178,7 @@ bool FrequencyVfoCommandHandler::handleTS(const RadioCommand &cmd, ISerialChanne
             ESP_LOGD(TAG, "Updated TF-Set from radio: %s", tfState ? "enabled" : "disabled");
         }
 
-        if (rm.shouldForwardToUSB(cmd.originalMessage)) {
+        if (rm.shouldForwardTo(CatPort::UsbCdc0, cmd.originalMessage)) {
             const std::string response = buildCommand("TS", std::to_string(tfState));
             respondToSource(cmd, response, usbSerial, rm);
         }
@@ -1358,7 +1342,7 @@ bool FrequencyVfoCommandHandler::handleXO(const RadioCommand &cmd, ISerialChanne
         }
 
         // Forward to USB if policy allows
-        if (rm.shouldForwardToUSB(cmd.originalMessage)) {
+        if (rm.shouldForwardTo(CatPort::UsbCdc0, cmd.originalMessage)) {
             respondToSource(cmd, response, usbSerial, rm);
             ESP_LOGD(TAG, "XO answer forwarded to USB: %s", response.c_str());
         }
@@ -1382,7 +1366,7 @@ bool FrequencyVfoCommandHandler::handleEM(const RadioCommand &cmd, ISerialChanne
     }
 
     // Forward answer if from radio
-    if (cmd.type == CommandType::Answer && rm.shouldForwardToUSB(cmd.originalMessage)) {
+    if (cmd.type == CommandType::Answer && rm.shouldForwardTo(CatPort::UsbCdc0, cmd.originalMessage)) {
         respondToSource(cmd, buildCommand("EM"), usbSerial, rm);
     }
 

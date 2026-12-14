@@ -19,6 +19,7 @@ idf_component_register(
         "CatParser"
         "StateManager"
         "TransmitControl"
+        "CatPorts"
         "ISerialChannel"
         "esp_timer"
         "CommonConstants"

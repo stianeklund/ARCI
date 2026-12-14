@@ -62,7 +62,7 @@ void test_display_sink_unattached_writes_nothing()
 void test_display_sink_gated_frame_rolls_back_dedup()
 {
     SinkFixture f;
-    auto &fwd = f.state->accessForwardState(CommandSource::Display);
+    auto &fwd = f.state->catPorts[radio::CatPort::Display].forward;
     fwd.lastFAMessage.store(14150000);
     f.state->displayCommunicationEnabled.store(false);
     (void)f.sink->sendMessage("FA00014150000;");
