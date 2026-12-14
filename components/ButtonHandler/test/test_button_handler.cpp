@@ -885,6 +885,50 @@ void test_band_up_short_press_still_changes_band()
     TEST_ASSERT_FALSE_MESSAGE(sentModeSetting, "Short press BND+ must not override the selected radio memory's mode");
 }
 
+// RX on VFO B (14 MHz, band 4) while vfo.bandNumber holds VFO A's band (21 MHz, band 6),
+// as main_task leaves it after updateBandFromVfoA(). The band keys must step from the
+// RX VFO's band, never from the shared bandNumber.
+static constexpr uint64_t kBand14MHzFreq = 14074000; // 20m -> band index 4
+
+static void seedRxOnVfoBInOtherBand()
+{
+    seedBand21MHz();
+    radioManager->updateVfoBFrequency(kBand14MHzFreq);
+    radioManager->getState().vfo.currentRxVfo.store(1);
+    radioManager->getState().vfo.bandNumber.store(kBand21MHzIndex, std::memory_order_relaxed);
+    clearMessages();
+}
+
+void test_band_up_short_press_uses_rx_vfo_band()
+{
+    seedRxOnVfoBInOtherBand();
+
+    MatrixButton bandUp(TCA8418Handler::MatrixKey::KEY_0x1B, 500);
+    matrixShortPress(bandUp);
+    buttonHandler->testHandleBandUpButton(bandUp);
+
+    const bool sentFromRxBand = radioSentFrame("BU05;");
+    const bool sentFromVfoABand = radioSentFrame("BU07;");
+    radioManager->getState().vfo.currentRxVfo.store(0);
+    TEST_ASSERT_TRUE_MESSAGE(sentFromRxBand, "BND+ with RX on VFO B at 14 MHz must step to band 5 (BU05;)");
+    TEST_ASSERT_FALSE_MESSAGE(sentFromVfoABand, "BND+ must not step from VFO A's band held in bandNumber");
+}
+
+void test_band_slot_cycle_uses_rx_vfo_band()
+{
+    seedRxOnVfoBInOtherBand();
+
+    MatrixButton bandDown(TCA8418Handler::MatrixKey::KEY_0x1C, 500);
+    matrixLongPress(bandDown);
+    buttonHandler->testHandleBandDownButton(bandDown);
+
+    const bool sentFromRxBand = radioSentFrame("BD04;");
+    const bool sentFromVfoABand = radioSentFrame("BD06;");
+    radioManager->getState().vfo.currentRxVfo.store(0);
+    TEST_ASSERT_TRUE_MESSAGE(sentFromRxBand, "Long press BND- with RX on VFO B at 14 MHz must cycle band 4 (BD04;)");
+    TEST_ASSERT_FALSE_MESSAGE(sentFromVfoABand, "Slot cycle must not use VFO A's band held in bandNumber");
+}
+
 // ---------------------------------------------------------------------------
 // PanelCycling: pure band and mode stepping rules.
 // ---------------------------------------------------------------------------
@@ -1260,6 +1304,8 @@ extern "C" void run_button_handler_tests(void)
     RUN_TEST(test_band_slot_cycle_sends_no_mode_command);
     RUN_TEST(test_band_slot_cycle_leaves_band_number_unchanged);
     RUN_TEST(test_band_up_short_press_still_changes_band);
+    RUN_TEST(test_band_up_short_press_uses_rx_vfo_band);
+    RUN_TEST(test_band_slot_cycle_uses_rx_vfo_band);
 
     // PanelCycling pure helpers
     RUN_TEST(test_panel_next_band_steps_and_wraps);

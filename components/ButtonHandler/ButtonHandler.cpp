@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <utility>
 
+#include "BandTunerPolicy.h"
 #include "MacroStorage.h"
 #include "RadioMacroManager.h"
 #include "RadioManager.h"
@@ -866,16 +867,28 @@ void ButtonHandler::handleBandButton(MatrixButton &button, const panel::Step ste
     }
 }
 
+// The band buttons work from the band of the RX VFO, decoded locally from the cached
+// frequency (non-blocking). They must not round-trip through vfo.bandNumber: main_task
+// rewrites it from VFO A every cycle without the lock, so with RX on VFO B in another band
+// a store-then-load could read VFO A's band. Returns 0 while the frequency is unknown.
+uint64_t ButtonHandler::rxVfoFrequency() const
+{
+    return m_radioManager.getState().vfo.currentRxVfo.load() == 1 ? m_radioManager.getVfoBFrequency()
+                                                                  : m_radioManager.getVfoAFrequency();
+}
+
 void ButtonHandler::changeBand(const panel::Step step)
 {
     m_radioManager.recordButtonActivity();
 
-    // Resolve the current band from the cached RX VFO frequency (non-blocking)
     const uint8_t rxVfo = m_radioManager.getState().vfo.currentRxVfo.load();
-    const uint64_t currentFreq = (rxVfo == 1) ? m_radioManager.getVfoBFrequency() : m_radioManager.getVfoAFrequency();
-    m_radioManager.decodeBandFromFreq(currentFreq);
+    const uint64_t currentFreq = rxVfoFrequency();
+    if (currentFreq == 0) {
+        ESP_LOGW(TAG, "BND%s ignored - RX VFO frequency not known yet", step == panel::Step::Up ? "+" : "-");
+        return;
+    }
 
-    const int currentBand = m_radioManager.getState().vfo.bandNumber.load(std::memory_order_relaxed);
+    const int currentBand = radio::BandTunerPolicy::bandFromFrequency(currentFreq);
     const int nextBand = panel::nextBand(currentBand, step);
 
     char command[8];
@@ -897,19 +910,18 @@ void ButtonHandler::changeBand(const panel::Step step)
 // on the front panel. Verified on hardware against a TS-590SG.
 //
 // Deliberately sends no MD: every slot carries its own mode, and forcing the remembered
-// per-band mode would clobber exactly the behaviour we want. bandNumber is likewise left
-// untouched - the band does not change, and decodeBandFromFreq() on the FA/FB readback
-// keeps it coherent.
+// per-band mode would clobber exactly the behaviour we want.
 void ButtonHandler::cycleBandMemorySlot(const panel::Step step)
 {
     m_radioManager.recordButtonActivity();
 
-    // Resolve the current band from the cached RX VFO frequency (non-blocking)
-    const uint8_t rxVfo = m_radioManager.getState().vfo.currentRxVfo.load();
-    const uint64_t currentFreq = (rxVfo == 1) ? m_radioManager.getVfoBFrequency() : m_radioManager.getVfoAFrequency();
-    m_radioManager.decodeBandFromFreq(currentFreq);
+    const uint64_t currentFreq = rxVfoFrequency();
+    if (currentFreq == 0) {
+        ESP_LOGW(TAG, "Band slot cycle ignored - RX VFO frequency not known yet");
+        return;
+    }
 
-    const int band = m_radioManager.getState().vfo.bandNumber.load(std::memory_order_relaxed);
+    const int band = radio::BandTunerPolicy::bandFromFrequency(currentFreq);
     if (!panel::hasBandSlots(band)) {
         ESP_LOGW(TAG, "Band slot cycle aborted - band index %d out of range (freq %llu Hz)", band, currentFreq);
         return;
