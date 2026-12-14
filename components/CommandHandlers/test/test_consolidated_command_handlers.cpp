@@ -1822,7 +1822,7 @@ void test_fa_set_from_ai2_tcp_client_suppressed_while_knob_turns()
     FrequencyVfoCommandHandler handler;
     auto &state = testRadioManager->getState();
     testRadioManager->updateVfoAFrequency(7'000'000ULL);
-    state.vfoKnobActive.store(true);
+    state.panelActivity.vfoKnobActive.store(true);
 
     state.catPorts[CatPort::Tcp0].aiMode.store(AiMode::On);
     mockRadioSerial->clearSentMessages();
@@ -1837,7 +1837,7 @@ void test_fa_set_from_ai2_tcp_client_suppressed_while_knob_turns()
                                                   *mockRadioSerial, *mockUsbSerial, *testRadioManager);
     const bool ai0Sent = c2Sent(*mockRadioSerial, "FA00014074000;");
 
-    state.vfoKnobActive.store(false);
+    state.panelActivity.vfoKnobActive.store(false);
     testRadioManager->releasePrimaryControl(CommandSource::Tcp0);
 
     TEST_ASSERT_TRUE(ai2Handled);

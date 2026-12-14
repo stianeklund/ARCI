@@ -132,16 +132,16 @@ bool GainLevelCommandHandler::handleAG(const RadioCommand &command, ISerialChann
     if (command.type == CommandType::Answer) {
         // Check if we're actively adjusting AF gain via potentiometer
         const uint64_t now = esp_timer_get_time();
-        const uint64_t adjustTime = state.afGainAdjustTime.load();
+        const uint64_t adjustTime = state.panelActivity.afGainKnob.lastAdjustUs.load();
         constexpr uint64_t ADJUST_TIMEOUT_US = 500000; // 500ms timeout
 
-        if (state.isAdjustingAfGain.load()) {
+        if (state.panelActivity.afGainKnob.adjusting.load()) {
             if ((now - adjustTime) < ADJUST_TIMEOUT_US) {
                 ESP_LOGD(TAG, "Skipping AG answer update during potentiometer adjustment (prevents flicker)");
                 return true; // Command was handled, just not processed
             }
             // Adjustment window expired - accept radio values again
-            state.isAdjustingAfGain.store(false);
+            state.panelActivity.afGainKnob.adjusting.store(false);
         }
 
         const int gain = parseAfGain(command);
@@ -206,16 +206,16 @@ bool GainLevelCommandHandler::handleRG(const RadioCommand &command, ISerialChann
     if (command.type == CommandType::Answer) {
         // Check if we're actively adjusting RF gain via potentiometer
         const uint64_t now = esp_timer_get_time();
-        const uint64_t adjustTime = state.rfGainAdjustTime.load();
+        const uint64_t adjustTime = state.panelActivity.rfGainKnob.lastAdjustUs.load();
         constexpr uint64_t ADJUST_TIMEOUT_US = 500000; // 500ms timeout
 
-        if (state.isAdjustingRfGain.load()) {
+        if (state.panelActivity.rfGainKnob.adjusting.load()) {
             if ((now - adjustTime) < ADJUST_TIMEOUT_US) {
                 ESP_LOGD(TAG, "Skipping RG answer update during potentiometer adjustment (prevents flicker)");
                 return true; // Command was handled, just not processed
             }
             // Adjustment window expired - accept radio values again
-            state.isAdjustingRfGain.store(false);
+            state.panelActivity.rfGainKnob.adjusting.store(false);
         }
 
         const int gain = parseGainValue(command);

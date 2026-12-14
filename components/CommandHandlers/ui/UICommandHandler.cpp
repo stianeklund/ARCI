@@ -89,8 +89,8 @@ bool UICommandHandler::handleUIPC(const RadioCommand &cmd, RadioManager &rm) con
 
     if (isQuery(cmd)) {
         // Query: return current UI power value or cached PC value
-        const int value = state.uiState.isActive() && state.uiState.getActiveControl() == UIControl::Power
-                              ? state.uiState.currentValue.load()
+        const int value = rm.uiState().isActive() && rm.uiState().getActiveControl() == UIControl::Power
+                              ? rm.uiState().currentValue.load()
                               : state.transmitPower.load();
         const std::string response = formatUIPC(value);
         sendToDisplayOnly(response, rm);
@@ -105,8 +105,8 @@ bool UICommandHandler::handleUIPC(const RadioCommand &cmd, RadioManager &rm) con
         }
 
         // Update UI state
-        state.uiState.currentValue.store(static_cast<int16_t>(value));
-        state.uiState.lastUpdateTime.store(esp_timer_get_time());
+        rm.uiState().currentValue.store(static_cast<int16_t>(value));
+        rm.uiState().lastUpdateTime.store(esp_timer_get_time());
 
         // Forward to display for UI update
         const std::string response = formatUIPC(value);
@@ -119,7 +119,7 @@ bool UICommandHandler::handleUIPC(const RadioCommand &cmd, RadioManager &rm) con
     if (cmd.type == CommandType::Answer) {
         const int value = getIntParam(cmd, 0, -1);
         if (isValidPowerValue(value)) {
-            state.uiState.currentValue.store(static_cast<int16_t>(value));
+            rm.uiState().currentValue.store(static_cast<int16_t>(value));
             ESP_LOGD(TAG, "UIPC answer from display: %d", value);
         }
         return true;
@@ -135,8 +135,8 @@ bool UICommandHandler::handleUIML(const RadioCommand &cmd, RadioManager &rm) con
     auto &state = rm.getState();
 
     if (isQuery(cmd)) {
-        const int value = state.uiState.isActive() && state.uiState.getActiveControl() == UIControl::CarrierLevel
-                              ? state.uiState.currentValue.load()
+        const int value = rm.uiState().isActive() && rm.uiState().getActiveControl() == UIControl::CarrierLevel
+                              ? rm.uiState().currentValue.load()
                               : state.txMonitorLevel.load();
         const std::string response = formatUIML(value);
         sendToDisplayOnly(response, rm);
@@ -150,8 +150,8 @@ bool UICommandHandler::handleUIML(const RadioCommand &cmd, RadioManager &rm) con
             return false;
         }
 
-        state.uiState.currentValue.store(static_cast<int16_t>(value));
-        state.uiState.lastUpdateTime.store(esp_timer_get_time());
+        rm.uiState().currentValue.store(static_cast<int16_t>(value));
+        rm.uiState().lastUpdateTime.store(esp_timer_get_time());
 
         const std::string response = formatUIML(value);
         ESP_LOGD(TAG, "UIML set: %d, sending to display: %s", value, response.c_str());
@@ -162,7 +162,7 @@ bool UICommandHandler::handleUIML(const RadioCommand &cmd, RadioManager &rm) con
     if (cmd.type == CommandType::Answer) {
         const int value = getIntParam(cmd, 0, -1);
         if (isValidCarrierValue(value)) {
-            state.uiState.currentValue.store(static_cast<int16_t>(value));
+            rm.uiState().currentValue.store(static_cast<int16_t>(value));
             ESP_LOGD(TAG, "UIML answer from display: %d", value);
         }
         return true;
@@ -182,7 +182,7 @@ bool UICommandHandler::handleUICG(const RadioCommand &cmd, RadioManager &rm) con
         // mirroring the panel PROC-button long-press. Only meaningful in CW/CW-R.
         const int mode = state.mode.load(std::memory_order_relaxed);
         const bool alreadyActive =
-            state.uiState.isActive() && state.uiState.getActiveControl() == UIControl::CwCarrierLevel;
+            rm.uiState().isActive() && rm.uiState().getActiveControl() == UIControl::CwCarrierLevel;
 
         if ((mode == 3 || mode == 7) && !alreadyActive) {
             const int level = state.carrierLevel;
@@ -191,7 +191,7 @@ bool UICommandHandler::handleUICG(const RadioCommand &cmd, RadioManager &rm) con
             return true;
         }
 
-        const int value = alreadyActive ? state.uiState.currentValue.load() : state.carrierLevel.load();
+        const int value = alreadyActive ? rm.uiState().currentValue.load() : state.carrierLevel.load();
         sendToDisplayOnly(formatUICG(value), rm);
         return true;
     }
@@ -203,8 +203,8 @@ bool UICommandHandler::handleUICG(const RadioCommand &cmd, RadioManager &rm) con
             return false;
         }
 
-        state.uiState.currentValue.store(static_cast<int16_t>(value));
-        state.uiState.lastUpdateTime.store(esp_timer_get_time());
+        rm.uiState().currentValue.store(static_cast<int16_t>(value));
+        rm.uiState().lastUpdateTime.store(esp_timer_get_time());
 
         const std::string response = formatUICG(value);
         ESP_LOGD(TAG, "UICG set: %d, sending to display: %s", value, response.c_str());
@@ -215,7 +215,7 @@ bool UICommandHandler::handleUICG(const RadioCommand &cmd, RadioManager &rm) con
     if (cmd.type == CommandType::Answer) {
         const int value = getIntParam(cmd, 0, -1);
         if (isValidCwCarrierValue(value)) {
-            state.uiState.currentValue.store(static_cast<int16_t>(value));
+            rm.uiState().currentValue.store(static_cast<int16_t>(value));
             ESP_LOGD(TAG, "UICG answer from display: %d", value);
         }
         return true;
@@ -231,8 +231,8 @@ bool UICommandHandler::handleUIRL(const RadioCommand &cmd, RadioManager &rm) con
     auto &state = rm.getState();
 
     if (isQuery(cmd)) {
-        const int value = state.uiState.isActive() && state.uiState.getActiveControl() == UIControl::NrLevel
-                              ? state.uiState.currentValue.load()
+        const int value = rm.uiState().isActive() && rm.uiState().getActiveControl() == UIControl::NrLevel
+                              ? rm.uiState().currentValue.load()
                               : state.nr1Level.load();
         const std::string response = formatUIRL(value);
         sendToDisplayOnly(response, rm);
@@ -246,8 +246,8 @@ bool UICommandHandler::handleUIRL(const RadioCommand &cmd, RadioManager &rm) con
             return false;
         }
 
-        state.uiState.currentValue.store(static_cast<int16_t>(value));
-        state.uiState.lastUpdateTime.store(esp_timer_get_time());
+        rm.uiState().currentValue.store(static_cast<int16_t>(value));
+        rm.uiState().lastUpdateTime.store(esp_timer_get_time());
 
         const std::string response = formatUIRL(value);
         ESP_LOGD(TAG, "UIRL set: %d, sending to display: %s", value, response.c_str());
@@ -258,7 +258,7 @@ bool UICommandHandler::handleUIRL(const RadioCommand &cmd, RadioManager &rm) con
     if (cmd.type == CommandType::Answer) {
         const int value = getIntParam(cmd, 0, -1);
         if (isValidNrLevelValue(value)) {
-            state.uiState.currentValue.store(static_cast<int16_t>(value));
+            rm.uiState().currentValue.store(static_cast<int16_t>(value));
             ESP_LOGD(TAG, "UIRL answer from display: %d", value);
         }
         return true;
@@ -274,8 +274,8 @@ bool UICommandHandler::handleUIRS(const RadioCommand &cmd, RadioManager &rm) con
     auto &state = rm.getState();
 
     if (isQuery(cmd)) {
-        const int value = state.uiState.isActive() && state.uiState.getActiveControl() == UIControl::Nr2Speed
-                              ? state.uiState.currentValue.load()
+        const int value = rm.uiState().isActive() && rm.uiState().getActiveControl() == UIControl::Nr2Speed
+                              ? rm.uiState().currentValue.load()
                               : state.nr2Speed.load();
         const std::string response = formatUIRS(value);
         sendToDisplayOnly(response, rm);
@@ -289,8 +289,8 @@ bool UICommandHandler::handleUIRS(const RadioCommand &cmd, RadioManager &rm) con
             return false;
         }
 
-        state.uiState.currentValue.store(static_cast<int16_t>(value));
-        state.uiState.lastUpdateTime.store(esp_timer_get_time());
+        rm.uiState().currentValue.store(static_cast<int16_t>(value));
+        rm.uiState().lastUpdateTime.store(esp_timer_get_time());
 
         const std::string response = formatUIRS(value);
         ESP_LOGD(TAG, "UIRS set: %d, sending to display: %s", value, response.c_str());
@@ -301,7 +301,7 @@ bool UICommandHandler::handleUIRS(const RadioCommand &cmd, RadioManager &rm) con
     if (cmd.type == CommandType::Answer) {
         const int value = getIntParam(cmd, 0, -1);
         if (isValidNr2SpeedValue(value)) {
-            state.uiState.currentValue.store(static_cast<int16_t>(value));
+            rm.uiState().currentValue.store(static_cast<int16_t>(value));
             ESP_LOGD(TAG, "UIRS answer from display: %d", value);
         }
         return true;
@@ -317,8 +317,8 @@ bool UICommandHandler::handleUINL(const RadioCommand &cmd, RadioManager &rm) con
     auto &state = rm.getState();
 
     if (isQuery(cmd)) {
-        const int value = state.uiState.isActive() && state.uiState.getActiveControl() == UIControl::NbLevel
-                              ? state.uiState.currentValue.load()
+        const int value = rm.uiState().isActive() && rm.uiState().getActiveControl() == UIControl::NbLevel
+                              ? rm.uiState().currentValue.load()
                               : state.noiseBlankerLevel.load();
         const std::string response = formatUINL(value);
         sendToDisplayOnly(response, rm);
@@ -332,8 +332,8 @@ bool UICommandHandler::handleUINL(const RadioCommand &cmd, RadioManager &rm) con
             return false;
         }
 
-        state.uiState.currentValue.store(static_cast<int16_t>(value));
-        state.uiState.lastUpdateTime.store(esp_timer_get_time());
+        rm.uiState().currentValue.store(static_cast<int16_t>(value));
+        rm.uiState().lastUpdateTime.store(esp_timer_get_time());
 
         const std::string response = formatUINL(value);
         ESP_LOGD(TAG, "UINL set: %d, sending to display: %s", value, response.c_str());
@@ -344,7 +344,7 @@ bool UICommandHandler::handleUINL(const RadioCommand &cmd, RadioManager &rm) con
     if (cmd.type == CommandType::Answer) {
         const int value = getIntParam(cmd, 0, -1);
         if (isValidNbLevelValue(value)) {
-            state.uiState.currentValue.store(static_cast<int16_t>(value));
+            rm.uiState().currentValue.store(static_cast<int16_t>(value));
             ESP_LOGD(TAG, "UINL answer from display: %d", value);
         }
         return true;
@@ -360,8 +360,8 @@ bool UICommandHandler::handleUIPI(const RadioCommand &cmd, RadioManager &rm) con
     auto &state = rm.getState();
 
     if (isQuery(cmd)) {
-        const int value = state.uiState.isActive() && state.uiState.getActiveControl() == UIControl::ProcInputLevel
-                              ? state.uiState.currentValue.load()
+        const int value = rm.uiState().isActive() && rm.uiState().getActiveControl() == UIControl::ProcInputLevel
+                              ? rm.uiState().currentValue.load()
                               : state.speechProcessorInLevel.load();
         const std::string response = formatUIPI(value);
         sendToDisplayOnly(response, rm);
@@ -375,8 +375,8 @@ bool UICommandHandler::handleUIPI(const RadioCommand &cmd, RadioManager &rm) con
             return false;
         }
 
-        state.uiState.currentValue.store(static_cast<int16_t>(value));
-        state.uiState.lastUpdateTime.store(esp_timer_get_time());
+        rm.uiState().currentValue.store(static_cast<int16_t>(value));
+        rm.uiState().lastUpdateTime.store(esp_timer_get_time());
 
         const std::string response = formatUIPI(value);
         ESP_LOGD(TAG, "UIPI set: %d, sending to display: %s", value, response.c_str());
@@ -387,7 +387,7 @@ bool UICommandHandler::handleUIPI(const RadioCommand &cmd, RadioManager &rm) con
     if (cmd.type == CommandType::Answer) {
         const int value = getIntParam(cmd, 0, -1);
         if (isValidProcLevelValue(value)) {
-            state.uiState.currentValue.store(static_cast<int16_t>(value));
+            rm.uiState().currentValue.store(static_cast<int16_t>(value));
             ESP_LOGD(TAG, "UIPI answer from display: %d", value);
         }
         return true;
@@ -403,8 +403,8 @@ bool UICommandHandler::handleUIPO(const RadioCommand &cmd, RadioManager &rm) con
     auto &state = rm.getState();
 
     if (isQuery(cmd)) {
-        const int value = state.uiState.isActive() && state.uiState.getActiveControl() == UIControl::ProcOutputLevel
-                              ? state.uiState.currentValue.load()
+        const int value = rm.uiState().isActive() && rm.uiState().getActiveControl() == UIControl::ProcOutputLevel
+                              ? rm.uiState().currentValue.load()
                               : state.speechProcessorOutLevel.load();
         const std::string response = formatUIPO(value);
         sendToDisplayOnly(response, rm);
@@ -418,8 +418,8 @@ bool UICommandHandler::handleUIPO(const RadioCommand &cmd, RadioManager &rm) con
             return false;
         }
 
-        state.uiState.currentValue.store(static_cast<int16_t>(value));
-        state.uiState.lastUpdateTime.store(esp_timer_get_time());
+        rm.uiState().currentValue.store(static_cast<int16_t>(value));
+        rm.uiState().lastUpdateTime.store(esp_timer_get_time());
 
         const std::string response = formatUIPO(value);
         ESP_LOGD(TAG, "UIPO set: %d, sending to display: %s", value, response.c_str());
@@ -430,7 +430,7 @@ bool UICommandHandler::handleUIPO(const RadioCommand &cmd, RadioManager &rm) con
     if (cmd.type == CommandType::Answer) {
         const int value = getIntParam(cmd, 0, -1);
         if (isValidProcLevelValue(value)) {
-            state.uiState.currentValue.store(static_cast<int16_t>(value));
+            rm.uiState().currentValue.store(static_cast<int16_t>(value));
             ESP_LOGD(TAG, "UIPO answer from display: %d", value);
         }
         return true;
@@ -446,8 +446,8 @@ bool UICommandHandler::handleUINF(const RadioCommand &cmd, RadioManager &rm) con
     auto &state = rm.getState();
 
     if (isQuery(cmd)) {
-        const int value = state.uiState.isActive() && state.uiState.getActiveControl() == UIControl::NotchFrequency
-                              ? state.uiState.currentValue.load()
+        const int value = rm.uiState().isActive() && rm.uiState().getActiveControl() == UIControl::NotchFrequency
+                              ? rm.uiState().currentValue.load()
                               : state.manualNotchFrequency.load();
         const std::string response = formatUINF(value);
         sendToDisplayOnly(response, rm);
@@ -461,8 +461,8 @@ bool UICommandHandler::handleUINF(const RadioCommand &cmd, RadioManager &rm) con
             return false;
         }
 
-        state.uiState.currentValue.store(static_cast<int16_t>(value));
-        state.uiState.lastUpdateTime.store(esp_timer_get_time());
+        rm.uiState().currentValue.store(static_cast<int16_t>(value));
+        rm.uiState().lastUpdateTime.store(esp_timer_get_time());
 
         const std::string response = formatUINF(value);
         ESP_LOGD(TAG, "UINF set: %d, sending to display: %s", value, response.c_str());
@@ -473,7 +473,7 @@ bool UICommandHandler::handleUINF(const RadioCommand &cmd, RadioManager &rm) con
     if (cmd.type == CommandType::Answer) {
         const int value = getIntParam(cmd, 0, -1);
         if (isValidNotchFreqValue(value)) {
-            state.uiState.currentValue.store(static_cast<int16_t>(value));
+            rm.uiState().currentValue.store(static_cast<int16_t>(value));
             ESP_LOGD(TAG, "UINF answer from display: %d", value);
         }
         return true;
@@ -489,8 +489,8 @@ bool UICommandHandler::handleUIIS(const RadioCommand &cmd, RadioManager &rm) con
     auto &state = rm.getState();
 
     if (isQuery(cmd)) {
-        const int value = state.uiState.isActive() && state.uiState.getActiveControl() == UIControl::IfShift
-                              ? state.uiState.currentValue.load()
+        const int value = rm.uiState().isActive() && rm.uiState().getActiveControl() == UIControl::IfShift
+                              ? rm.uiState().currentValue.load()
                               : state.ifShiftValue.load();
         const std::string response = formatUIIS(value);
         sendToDisplayOnly(response, rm);
@@ -504,8 +504,8 @@ bool UICommandHandler::handleUIIS(const RadioCommand &cmd, RadioManager &rm) con
             return false;
         }
 
-        state.uiState.currentValue.store(static_cast<int16_t>(value));
-        state.uiState.lastUpdateTime.store(esp_timer_get_time());
+        rm.uiState().currentValue.store(static_cast<int16_t>(value));
+        rm.uiState().lastUpdateTime.store(esp_timer_get_time());
 
         const std::string response = formatUIIS(value);
         ESP_LOGD(TAG, "UIIS set: %d, sending to display: %s", value, response.c_str());
@@ -516,7 +516,7 @@ bool UICommandHandler::handleUIIS(const RadioCommand &cmd, RadioManager &rm) con
     if (cmd.type == CommandType::Answer) {
         const int value = getIntParam(cmd, 0, -1);
         if (isValidIfShiftValue(value)) {
-            state.uiState.currentValue.store(static_cast<int16_t>(value));
+            rm.uiState().currentValue.store(static_cast<int16_t>(value));
             ESP_LOGD(TAG, "UIIS answer from display: %d", value);
         }
         return true;
@@ -532,8 +532,8 @@ bool UICommandHandler::handleUIDA(const RadioCommand &cmd, RadioManager &rm) con
     auto &state = rm.getState();
 
     if (isQuery(cmd)) {
-        const int value = state.uiState.isActive() && state.uiState.getActiveControl() == UIControl::DataMode
-                              ? state.uiState.currentValue.load()
+        const int value = rm.uiState().isActive() && rm.uiState().getActiveControl() == UIControl::DataMode
+                              ? rm.uiState().currentValue.load()
                               : state.dataMode.load();
         const std::string response = formatUIDA(value);
         sendToDisplayOnly(response, rm);
@@ -547,8 +547,8 @@ bool UICommandHandler::handleUIDA(const RadioCommand &cmd, RadioManager &rm) con
             return false;
         }
 
-        state.uiState.currentValue.store(static_cast<int16_t>(value));
-        state.uiState.lastUpdateTime.store(esp_timer_get_time());
+        rm.uiState().currentValue.store(static_cast<int16_t>(value));
+        rm.uiState().lastUpdateTime.store(esp_timer_get_time());
 
         const std::string response = formatUIDA(value);
         ESP_LOGD(TAG, "UIDA set: %d, sending to display: %s", value, response.c_str());
@@ -559,7 +559,7 @@ bool UICommandHandler::handleUIDA(const RadioCommand &cmd, RadioManager &rm) con
     if (cmd.type == CommandType::Answer) {
         const int value = getIntParam(cmd, 0, -1);
         if (isValidDataModeValue(value)) {
-            state.uiState.currentValue.store(static_cast<int16_t>(value));
+            rm.uiState().currentValue.store(static_cast<int16_t>(value));
             ESP_LOGD(TAG, "UIDA answer from display: %d", value);
         }
         return true;
@@ -576,8 +576,8 @@ bool UICommandHandler::handleUIRI(const RadioCommand &cmd, RadioManager &rm) con
     auto &state = rm.getState();
 
     if (isQuery(cmd)) {
-        const int value = state.uiState.isActive() && state.uiState.getActiveControl() == UIControl::RitXitOffset
-                              ? state.uiState.currentValue.load()
+        const int value = rm.uiState().isActive() && rm.uiState().getActiveControl() == UIControl::RitXitOffset
+                              ? rm.uiState().currentValue.load()
                               : state.ritXitOffset.load();
         const std::string response = formatUIRI(value);
         sendToDisplayOnly(response, rm);
@@ -605,8 +605,8 @@ bool UICommandHandler::handleUIRI(const RadioCommand &cmd, RadioManager &rm) con
             return false;
         }
 
-        state.uiState.currentValue.store(static_cast<int16_t>(value));
-        state.uiState.lastUpdateTime.store(esp_timer_get_time());
+        rm.uiState().currentValue.store(static_cast<int16_t>(value));
+        rm.uiState().lastUpdateTime.store(esp_timer_get_time());
 
         const std::string response = formatUIRI(value);
         ESP_LOGD(TAG, "UIRI set: %d, sending to display: %s", value, response.c_str());
@@ -623,7 +623,7 @@ bool UICommandHandler::handleUIRI(const RadioCommand &cmd, RadioManager &rm) con
 
         const auto valueOpt = cat::ParserUtils::parseNumber<int>(digits);
         if (valueOpt && isValidRitXitValue(*valueOpt)) {
-            state.uiState.currentValue.store(static_cast<int16_t>(*valueOpt));
+            rm.uiState().currentValue.store(static_cast<int16_t>(*valueOpt));
             ESP_LOGD(TAG, "UIRI answer from display: %d", *valueOpt);
         } else if (!valueOpt) {
             ESP_LOGW(TAG, "UIRI answer: invalid parameter '%s'", param.c_str());
@@ -638,10 +638,8 @@ bool UICommandHandler::handleUIMN(const RadioCommand &cmd, RadioManager &rm) con
 {
     // UIMN: Menu/UI state command
     // Format: UIMNn; where n is 0 (dismissed) or 1 (active)
-    auto &state = rm.getState();
-
     if (isQuery(cmd)) {
-        const bool active = state.uiState.isActive();
+        const bool active = rm.uiState().isActive();
         const std::string response = formatUIMN(active);
         sendToDisplayOnly(response, rm);
         return true;
@@ -652,7 +650,7 @@ bool UICommandHandler::handleUIMN(const RadioCommand &cmd, RadioManager &rm) con
         if (value == 0) {
             // Dismiss UI - clear state
             ESP_LOGI(TAG, "UI dismissed via UIMN0");
-            state.uiState.clear();
+            rm.uiState().clear();
             sendToDisplayOnly(formatUIMN(false), rm);
         } else if (value == 1) {
             // UI active - just acknowledge (actual control type set elsewhere)
@@ -819,8 +817,8 @@ bool UICommandHandler::handleUIPS(const RadioCommand &cmd, RadioManager &rm) con
         // Query: Check if there's recent panel activity
         constexpr uint64_t ACTIVITY_WINDOW_US = 500000; // 500ms
         const uint64_t now = esp_timer_get_time();
-        const uint64_t lastEncoder = state.lastEncoderActivityTime.load(std::memory_order_relaxed);
-        const uint64_t lastButton = state.lastButtonActivityTime.load(std::memory_order_relaxed);
+        const uint64_t lastEncoder = state.panelActivity.lastEncoderUs.load(std::memory_order_relaxed);
+        const uint64_t lastButton = state.panelActivity.lastButtonUs.load(std::memory_order_relaxed);
 
         const bool recentActivity = (lastEncoder > 0 && (now - lastEncoder) < ACTIVITY_WINDOW_US) ||
                                     (lastButton > 0 && (now - lastButton) < ACTIVITY_WINDOW_US);
@@ -865,11 +863,9 @@ bool UICommandHandler::handleUIDE(const RadioCommand &cmd, RadioManager &rm) con
     // UIDE: Display Communication Enable/Disable command
     // Format: UIDEn; where n is 0 (disabled) or 1 (enabled)
     // When disabled, all display communication is blocked (except UIDE itself)
-    auto &state = rm.getState();
-
     if (isQuery(cmd)) {
         // The one display write that passes UIDE0: the display reads the state back.
-        const bool enabled = state.displayCommunicationEnabled.load(std::memory_order_relaxed);
+        const bool enabled = rm.displayCommunicationEnabled();
         rm.sendDisplayCommsReply(formatUIDE(enabled));
         ESP_LOGD(TAG, "UIDE query: display communication is %s", enabled ? "enabled" : "disabled");
         return true;
@@ -883,15 +879,7 @@ bool UICommandHandler::handleUIDE(const RadioCommand &cmd, RadioManager &rm) con
         }
 
         const bool newValue = (value == 1);
-        const bool oldValue = state.displayCommunicationEnabled.load(std::memory_order_relaxed);
-
-        // Only log if state actually changed
-        if (newValue != oldValue) {
-            state.displayCommunicationEnabled.store(newValue, std::memory_order_relaxed);
-            ESP_LOGI(TAG, "UIDE: display communication %s", newValue ? "enabled" : "disabled");
-        } else {
-            ESP_LOGD(TAG, "UIDE: display communication already %s (no change)", newValue ? "enabled" : "disabled");
-        }
+        rm.setDisplayCommunicationEnabled(newValue);
 
         // Confirmation to the display; passes UIDE0 (RadioManager::sendDisplayCommsReply).
         rm.sendDisplayCommsReply(formatUIDE(newValue));
@@ -902,7 +890,7 @@ bool UICommandHandler::handleUIDE(const RadioCommand &cmd, RadioManager &rm) con
     if (cmd.type == CommandType::Answer) {
         const int value = getIntParam(cmd, 0, -1);
         if (value == 0 || value == 1) {
-            state.displayCommunicationEnabled.store(value == 1, std::memory_order_relaxed);
+            rm.setDisplayCommunicationEnabled(value == 1);
             ESP_LOGD(TAG, "UIDE answer from display: %d", value);
         }
         return true;
@@ -918,8 +906,8 @@ bool UICommandHandler::handleUIKS(const RadioCommand &cmd, RadioManager &rm) con
     auto &state = rm.getState();
 
     if (isQuery(cmd)) {
-        const int value = state.uiState.isActive() && state.uiState.getActiveControl() == UIControl::KeyingSpeed
-                              ? state.uiState.currentValue.load()
+        const int value = rm.uiState().isActive() && rm.uiState().getActiveControl() == UIControl::KeyingSpeed
+                              ? rm.uiState().currentValue.load()
                               : state.keyingSpeed.load();
         const std::string response = formatUIKS(value);
         sendToDisplayOnly(response, rm);
@@ -933,8 +921,8 @@ bool UICommandHandler::handleUIKS(const RadioCommand &cmd, RadioManager &rm) con
             return false;
         }
 
-        state.uiState.currentValue.store(static_cast<int16_t>(value));
-        state.uiState.lastUpdateTime.store(esp_timer_get_time());
+        rm.uiState().currentValue.store(static_cast<int16_t>(value));
+        rm.uiState().lastUpdateTime.store(esp_timer_get_time());
 
         const std::string response = formatUIKS(value);
         ESP_LOGD(TAG, "UIKS set: %d, sending to display: %s", value, response.c_str());
@@ -945,7 +933,7 @@ bool UICommandHandler::handleUIKS(const RadioCommand &cmd, RadioManager &rm) con
     if (cmd.type == CommandType::Answer) {
         const int value = getIntParam(cmd, 0, -1);
         if (isValidKeyingSpeedValue(value)) {
-            state.uiState.currentValue.store(static_cast<int16_t>(value));
+            rm.uiState().currentValue.store(static_cast<int16_t>(value));
             ESP_LOGD(TAG, "UIKS answer from display: %d", value);
         }
         return true;

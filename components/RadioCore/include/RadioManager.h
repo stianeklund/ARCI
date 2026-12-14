@@ -256,9 +256,12 @@ public:
 
     // Physical panel input: wakes a sleeping display, else re-queries its state
     // every 15 s (DisplaySink::signalUserActivity).
-    void signalUserActivity() { displaySink_.signalUserActivity(esp_timer_get_time()); }
+    void signalUserActivity(const uint64_t nowUs = esp_timer_get_time()) { displaySink_.signalUserActivity(nowUs); }
     // UIPS / UIPT answers from the display.
     void setDisplayAwake(const bool awake) { displaySink_.setAwake(awake); }
+    // UIDE: whether the display accepts frames (UIDE0 drops all but the UIDE answer).
+    bool displayCommunicationEnabled() const { return displaySink_.communicationEnabled(); }
+    void setDisplayCommunicationEnabled(const bool enabled) { displaySink_.setCommunicationEnabled(enabled); }
     void setDisplayScreensaverTimeout(const uint8_t minutes) { displaySink_.setScreensaverTimeout(minutes); }
 
     // The display UART. Set at boot; nullptr detaches (tests).
@@ -661,7 +664,9 @@ public:
     // Closes the popup; applyValue sends the value of the confirm-applied controls.
     void exitUIMode(const bool applyValue = true) { panelUi_.exit(applyValue); }
     // Lock-free hint for routing input; the UI methods re-check under the lock.
-    bool isUIModeActive() const { return state_.uiState.isActive(); }
+    bool isUIModeActive() const { return panelUi_.uiState().isActive(); }
+    // The popup state PanelUiController owns; write it only under the dispatch lock.
+    UIState &uiState() const { return panelUi_.uiState(); }
     // One encoder move; returns the new clamped value (0 when no popup is open).
     int adjustUIValue(const int delta) { return panelUi_.adjust(delta); }
     // Dismisses an idle popup past its timeout. Polled by buttonTask.

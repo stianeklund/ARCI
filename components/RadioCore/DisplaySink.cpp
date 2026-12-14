@@ -22,7 +22,7 @@ esp_err_t DisplaySink::sendMessage(const std::string_view frames)
         return ESP_ERR_INVALID_STATE;
     }
 
-    if (!state_.displayCommunicationEnabled.load(std::memory_order_relaxed)) {
+    if (!communicationEnabled()) {
         // Not delivered: the next identical value must not be deduped after UIDE1.
         ForwardingPolicy::invalidateDedup(frames, state_.catPorts[CatPort::Display].forward);
         ESP_LOGV(TAG, "UIDE0: dropped '%.*s'", static_cast<int>(frames.size()), frames.data());
@@ -68,14 +68,14 @@ void DisplaySink::signalUserActivity(const uint64_t nowUs)
         return;
     }
 
-    const uint64_t lastUips = state_.lastUipsSendTime.load(std::memory_order_relaxed);
-    if (!state_.displayAwake.load(std::memory_order_relaxed)) {
+    const uint64_t lastUips = lastUipsUs_.load(std::memory_order_relaxed);
+    if (!isAwake()) {
         if (lastUips > 0 && (nowUs - lastUips) < WAKE_DEBOUNCE_US) {
             return;
         }
         // Wake, then query: without the query a stuck-false awake flag would never
         // re-sync (the display does not report its state on its own).
-        state_.lastUipsSendTime.store(nowUs, std::memory_order_relaxed);
+        lastUipsUs_.store(nowUs, std::memory_order_relaxed);
         sendMessage("UIPS1;");
         sendMessage("UIPS;");
         ESP_LOGI(TAG, "Display asleep - sending UIPS1 to wake, querying state");
@@ -87,15 +87,22 @@ void DisplaySink::signalUserActivity(const uint64_t nowUs)
     if (lastUips > 0 && (nowUs - lastUips) < STATE_QUERY_INTERVAL_US) {
         return;
     }
-    state_.lastUipsSendTime.store(nowUs, std::memory_order_relaxed);
+    lastUipsUs_.store(nowUs, std::memory_order_relaxed);
     sendMessage("UIPS;");
     ESP_LOGD(TAG, "Display state query: sent UIPS; to verify awake status");
 }
 
 void DisplaySink::setAwake(const bool awake)
 {
-    if (state_.displayAwake.exchange(awake, std::memory_order_relaxed) != awake) {
+    if (awake_.exchange(awake, std::memory_order_relaxed) != awake) {
         ESP_LOGI(TAG, "Display state changed: %s", awake ? "AWAKE" : "ASLEEP");
+    }
+}
+
+void DisplaySink::setCommunicationEnabled(const bool enabled)
+{
+    if (communicationEnabled_.exchange(enabled, std::memory_order_relaxed) != enabled) {
+        ESP_LOGI(TAG, "UIDE: display communication %s", enabled ? "enabled" : "disabled");
     }
 }
 

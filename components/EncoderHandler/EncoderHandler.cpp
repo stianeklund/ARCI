@@ -267,7 +267,7 @@ void EncoderHandler::task(const bool movementDetected)
         // Clear any pending movement to reset state properly
         if (m_isTuning) {
             m_isTuning = false;
-            m_radioManager->getState().vfoKnobActive.store(false);
+            m_radioManager->getState().panelActivity.vfoKnobActive.store(false);
             m_cachedTuneVfo = -1;
             // Gesture aborted (panel locked): free the control lease immediately so
             // remote CAT is not locked out. Owner-scoped: no-op unless Panel owns it.
@@ -358,11 +358,11 @@ void EncoderHandler::task(const bool movementDetected)
         // Genuine idle: end the gesture and clear the local tuning flag.
         if (m_isTuning) {
             m_isTuning = false;
-            m_radioManager->getState().vfoKnobActive.store(false);
+            m_radioManager->getState().panelActivity.vfoKnobActive.store(false);
             // Record the stop time the same way the knob-stopped final-update path
             // does, so post-tuning display suppression is computed from a fresh
             // timestamp instead of a stale one.
-            m_radioManager->getState().tuningStopTime.store(currentTime);
+            m_radioManager->getState().panelActivity.vfoKnobStopUs.store(currentTime);
             m_cachedTuneVfo = -1;
             // Gesture ended (idle backstop): free the control lease immediately.
             // Owner-scoped release: no-op unless Panel currently owns it.
@@ -407,7 +407,7 @@ void EncoderHandler::task(const bool movementDetected)
         // Re-assert the shared flag on every live update, not only at gesture start:
         // the IF/RX answer paths and the stuck-tuning watchdog may clear it while this
         // gesture is still running, and it must stay set until the gesture ends here.
-        state.vfoKnobActive.store(true);
+        state.panelActivity.vfoKnobActive.store(true);
         if (!m_isTuning) {
             m_isTuning = true; // Set local tuning flag
             // Latch active VFO at start of turn; remain constant during this turn
@@ -427,8 +427,8 @@ void EncoderHandler::task(const bool movementDetected)
         if (m_isTuning) {
             m_isTuning = false; // Clear local tuning flag - final update
             // Notify RadioManager that local tuning has stopped
-            m_radioManager->getState().vfoKnobActive.store(false);
-            m_radioManager->getState().tuningStopTime.store(currentTime);
+            m_radioManager->getState().panelActivity.vfoKnobActive.store(false);
+            m_radioManager->getState().panelActivity.vfoKnobStopUs.store(currentTime);
             m_cachedTuneVfo = -1;
             // Knob stopped: free the control lease now instead of waiting for the
             // lease to expire, so remote CAT (N1MM etc.) regains control within one

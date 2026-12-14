@@ -980,7 +980,7 @@ static void keyHoldUntilPoll(TCA8418Handler::MatrixKey key, int64_t downMs)
 
 static radio::UIControl activeUiControl()
 {
-    const auto &uiState = radioManager->getState().uiState;
+    const auto &uiState = radioManager->uiState();
     return uiState.isActive() ? uiState.getActiveControl() : radio::UIControl::None;
 }
 
@@ -1191,11 +1191,11 @@ void test_power_short_press_backlight_honours_uide0()
     radioManager->setDisplaySerial(&display);
     auto &state = radioManager->getState();
 
-    state.displayCommunicationEnabled.store(false);
+    radioManager->setDisplayCommunicationEnabled(false);
     keyTap(kPower, 89000);
     TEST_ASSERT_TRUE_MESSAGE(display.sentMessages.empty(), "UIDE0: no UIBL reaches the display");
 
-    state.displayCommunicationEnabled.store(true);
+    radioManager->setDisplayCommunicationEnabled(true);
     keyTap(kPower, 89500);
     TEST_ASSERT_FALSE(display.sentMessages.empty());
     TEST_ASSERT_EQUAL_STRING_LEN("UIBL", display.sentMessages.back().c_str(), 4);

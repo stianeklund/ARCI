@@ -1699,11 +1699,11 @@ void test_UIDE_display_communication_enable()
     testRadioManager->setDisplaySerial(&mockDisplaySerial);
 
     // Initially, display communication should be enabled (default state)
-    TEST_ASSERT_TRUE(testRadioManager->getState().displayCommunicationEnabled.load());
+    TEST_ASSERT_TRUE(testRadioManager->displayCommunicationEnabled());
 
     // Disable display communication via UIDE0
     testRadioManager->getLocalCATHandler().parseMessage("UIDE0;");
-    TEST_ASSERT_FALSE(testRadioManager->getState().displayCommunicationEnabled.load());
+    TEST_ASSERT_FALSE(testRadioManager->displayCommunicationEnabled());
     // UIDE command itself should still go through (uses sendToDisplayOnly)
     TEST_ASSERT_EQUAL_STRING("UIDE0;", mockDisplaySerial.sentMessages.back().c_str());
 
@@ -1723,7 +1723,7 @@ void test_UIDE_display_communication_enable()
     // Re-enable display communication via UIDE1
     mockDisplaySerial.clearSentMessages();
     testRadioManager->getLocalCATHandler().parseMessage("UIDE1;");
-    TEST_ASSERT_TRUE(testRadioManager->getState().displayCommunicationEnabled.load());
+    TEST_ASSERT_TRUE(testRadioManager->displayCommunicationEnabled());
     TEST_ASSERT_EQUAL_STRING("UIDE1;", mockDisplaySerial.sentMessages.back().c_str());
 
     // Clear and test that normal communication works again
@@ -1878,33 +1878,33 @@ void test_shouldClearStuckTuning_helper()
     auto &state = testRadioManager->getState();
 
     // Not tuning at all: never "stuck", regardless of activity age.
-    state.vfoKnobActive.store(false);
+    state.panelActivity.vfoKnobActive.store(false);
     state.transmitOwnership.forceRelease();
-    state.lastEncoderActivityTime.store(0);
+    state.panelActivity.lastEncoderUs.store(0);
     TEST_ASSERT_FALSE(radio::RadioManager::shouldClearStuckTuning(state, 10'000'000));
 
     // The watchdog leaves knob state alone while transmitting.
-    state.vfoKnobActive.store(true);
+    state.panelActivity.vfoKnobActive.store(true);
     state.transmitOwnership.tryAcquire(radio::CommandSource::Remote, 1);
-    state.lastEncoderActivityTime.store(0);
+    state.panelActivity.lastEncoderUs.store(0);
     TEST_ASSERT_FALSE(radio::RadioManager::shouldClearStuckTuning(state, 10'000'000));
 
     // Tuning, not transmitting, recent encoder activity (<1s ago): not yet stuck.
     state.transmitOwnership.forceRelease();
-    state.lastEncoderActivityTime.store(500'000);
+    state.panelActivity.lastEncoderUs.store(500'000);
     TEST_ASSERT_FALSE(radio::RadioManager::shouldClearStuckTuning(state, 900'000)); // 400ms elapsed
 
     // Tuning, not transmitting, encoder activity >1s ago: stuck, should clear.
-    state.lastEncoderActivityTime.store(0);
+    state.panelActivity.lastEncoderUs.store(0);
     TEST_ASSERT_TRUE(radio::RadioManager::shouldClearStuckTuning(state, 1'000'001));
 
     // Regression: the encoder ISR stamped activity after the watchdog sampled nowUs.
     // That is fresh activity; the unsigned age must not wrap and clear a live tune.
-    state.lastEncoderActivityTime.store(5'000'100);
+    state.panelActivity.lastEncoderUs.store(5'000'100);
     TEST_ASSERT_FALSE(radio::RadioManager::shouldClearStuckTuning(state, 5'000'000));
-    state.lastEncoderActivityTime.store(5'000'000);
+    state.panelActivity.lastEncoderUs.store(5'000'000);
     TEST_ASSERT_FALSE(radio::RadioManager::shouldClearStuckTuning(state, 5'000'000));
-    state.vfoKnobActive.store(false);
+    state.panelActivity.vfoKnobActive.store(false);
 
     tearDownTestRadioManager();
 }
@@ -1916,8 +1916,8 @@ void test_shouldClearStuckTuning_helper()
 // Puts the radio into TX TUNE through its own TX2 answer, with no knob activity.
 static bool enterTxTuneFromRadio(radio::RadioState &state)
 {
-    state.lastEncoderActivityTime.store(0);
-    state.tuningStopTime.store(0);
+    state.panelActivity.lastEncoderUs.store(0);
+    state.panelActivity.vfoKnobStopUs.store(0);
     state.transverterOffsetEnabled.store(false);
     state.vfoAFrequency.store(7'000'000);
     testRadioManager->getRemoteCATHandler().parseMessage("TX2;");
@@ -1983,8 +1983,8 @@ void test_vfo_gesture_end_preserves_transmit_tune_mode()
     setUpTestRadioManager();
     auto &state = testRadioManager->getState();
     const bool enteredTx = enterTxTuneFromRadio(state);
-    state.vfoKnobActive.store(true);
-    state.vfoKnobActive.store(false);
+    state.panelActivity.vfoKnobActive.store(true);
+    state.panelActivity.vfoKnobActive.store(false);
     const auto modeAfterGesture = state.transmitOwnership.snapshot().mode;
     testRadioManager->getRemoteCATHandler().parseMessage("RX;");
     const bool stillTransmitting = state.transmitOwnership.isTransmitting();

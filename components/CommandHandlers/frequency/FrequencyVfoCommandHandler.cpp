@@ -181,7 +181,7 @@ bool FrequencyVfoCommandHandler::handleFA(const RadioCommand &cmd, ISerialChanne
 
         // During tuning, suppress FA SET commands from AI2 clients to prevent feedback loops
         // AI2 clients receive frequency broadcasts from radio that get parsed as SET commands
-        if (rm.getState().vfoKnobActive.load()) {
+        if (rm.getState().panelActivity.vfoKnobActive.load()) {
             if (const auto port = toCatPort(cmd.source);
                 port && sendsAutoInformation(rm.getState().catPorts.aiMode(*port))) {
                 ESP_LOGD(TAG, "FA: Suppressing SET command from AI2 client during tuning (source=%d)",
@@ -236,14 +236,14 @@ bool FrequencyVfoCommandHandler::handleFA(const RadioCommand &cmd, ISerialChanne
 
         // During active local tuning, keep ESP32S3 authoritative: ignore radio freq updates
         const auto &state = rm.getState();
-        if (state.vfoKnobActive.load()) {
+        if (state.panelActivity.vfoKnobActive.load()) {
             ESP_LOGD(TAG, "FA during tuning: ignoring radio frequency update to prevent flicker");
             profiler.markDisplaySuppressed(DisplayLatencyProfiler::SuppressReason::IsTuning);
             return true; // Suppress both state update and routing while tuning
         }
 
         // Grace period after tuning stops to ignore stale in-flight responses
-        const uint64_t tuningStopTime = state.tuningStopTime.load();
+        const uint64_t tuningStopTime = state.panelActivity.vfoKnobStopUs.load();
         if (tuningStopTime > 0) {
             const uint64_t now = esp_timer_get_time();
             const uint64_t timeSinceTuningStop = now - tuningStopTime;
@@ -254,9 +254,9 @@ bool FrequencyVfoCommandHandler::handleFA(const RadioCommand &cmd, ISerialChanne
                 profiler.markDisplaySuppressed(DisplayLatencyProfiler::SuppressReason::GracePeriod);
                 return true; // Ignore stale responses during grace period
             }
-            // Grace window elapsed: clear tuningStopTime so grace is one-shot per gesture
+            // Grace window elapsed: clear vfoKnobStopUs so grace is one-shot per gesture
             // rather than permanently armed (it is otherwise never reset to 0).
-            rm.getState().tuningStopTime.store(0);
+            rm.getState().panelActivity.vfoKnobStopUs.store(0);
         }
 
         // Check if we have a pending FA SET command from Panel
@@ -400,7 +400,7 @@ bool FrequencyVfoCommandHandler::handleFB(const RadioCommand &cmd, ISerialChanne
 
         // During tuning, suppress FB SET commands from AI2 clients to prevent feedback loops
         // AI2 clients receive frequency broadcasts from radio that get parsed as SET commands
-        if (rm.getState().vfoKnobActive.load()) {
+        if (rm.getState().panelActivity.vfoKnobActive.load()) {
             if (const auto port = toCatPort(cmd.source);
                 port && sendsAutoInformation(rm.getState().catPorts.aiMode(*port))) {
                 ESP_LOGD(TAG, "FB: Suppressing SET command from AI2 client during tuning (source=%d)",
@@ -451,13 +451,13 @@ bool FrequencyVfoCommandHandler::handleFB(const RadioCommand &cmd, ISerialChanne
 
         // During active local tuning, keep ESP32S3 authoritative: ignore radio freq updates
         const auto &state = rm.getState();
-        if (state.vfoKnobActive.load()) {
+        if (state.panelActivity.vfoKnobActive.load()) {
             ESP_LOGD(TAG, "FB during tuning: ignoring radio frequency update to prevent flicker");
             return true; // Suppress both state update and routing while tuning
         }
 
         // Grace period after tuning stops to ignore stale in-flight responses
-        const uint64_t tuningStopTime = state.tuningStopTime.load();
+        const uint64_t tuningStopTime = state.panelActivity.vfoKnobStopUs.load();
         if (tuningStopTime > 0) {
             const uint64_t now = esp_timer_get_time();
             const uint64_t timeSinceTuningStop = now - tuningStopTime;
@@ -467,9 +467,9 @@ bool FrequencyVfoCommandHandler::handleFB(const RadioCommand &cmd, ISerialChanne
                          timeSinceTuningStop);
                 return true; // Ignore stale responses during grace period
             }
-            // Grace window elapsed: clear tuningStopTime so grace is one-shot per gesture
+            // Grace window elapsed: clear vfoKnobStopUs so grace is one-shot per gesture
             // rather than permanently armed (it is otherwise never reset to 0).
-            rm.getState().tuningStopTime.store(0);
+            rm.getState().panelActivity.vfoKnobStopUs.store(0);
         }
 
         // Check if we have a pending FB SET command from Panel
@@ -1473,7 +1473,7 @@ bool FrequencyVfoCommandHandler::isAwaitingRadioConfirmation(const RadioState &s
 {
     // While the encoder is turning, radio FA/FB answers are suppressed and the
     // TX path coalesces sets; refreshing from the radio then would only add load.
-    if (state.vfoKnobActive.load()) {
+    if (state.panelActivity.vfoKnobActive.load()) {
         return false;
     }
     return (vfo == Vfo::A) ? state.vfoAFrequencyPending.load() : state.vfoBFrequencyPending.load();
