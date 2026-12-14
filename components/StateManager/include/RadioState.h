@@ -6,6 +6,7 @@
 #include <string>
 #include <string_view>
 #include "CatPortSessions.h"
+#include "PanelActivity.h"
 #include "TransmitOwnership.h"
 
 namespace radio {
@@ -170,78 +171,6 @@ public:
 };
 
 /**
-     * @brief UI control types for panel-display interaction
-     * These define which parameter is being adjusted via the UI overlay
-     */
-enum class UIControl : uint8_t {
-    None = 0,             // No UI active
-    Power = 1,            // PC - RF output power (5-100W)
-    CarrierLevel = 2,     // ML - TX Monitor/Carrier level (0-20)
-    AfGain = 3,           // AG - AF gain (0-255)
-    RfGain = 4,           // RG - RF gain (0-255)
-    MicGain = 5,          // MG - Microphone gain (0-100)
-    NrLevel = 6,          // RL - NR1 level (1-10)
-    NbLevel = 7,          // NL - Noise Blanker level (1-10)
-    Nr2Speed = 8,         // RL - NR2 SPAC speed (0-9, 2-20ms)
-    ProcInputLevel = 9,   // PL - Speech processor input level (0-100)
-    ProcOutputLevel = 10, // PL - Speech processor output level (0-100)
-    NotchFrequency = 11,  // BP - Manual notch frequency (0-127)
-    IfShift = 12,         // IS - IF shift (0-9999 Hz, CW/CW-R only)
-    RitXitOffset = 13,    // RU/RD - RIT/XIT offset (-9999 to +9999 Hz)
-    DataMode = 14,        // DA - Data mode ON/OFF toggle (0=OFF, 1=ON)
-    CwCarrierLevel = 15,  // CG - CW carrier level (0-100%)
-    KeyingSpeed = 16,     // KS - CW keying speed (4-60 WPM)
-};
-
-/**
-     * @brief UI state for panel-display overlay interactions
-     * Tracks when a UI adjustment mode is active (e.g., power slider)
-     *
-     * Owner: radio::PanelUiController. Lock: the dispatch lock (RadioManager::lockDispatch).
-     * Every write, and every read that feeds a dispatch, runs under it; UICommandHandler
-     * writes it as a dispatch handler, which already holds the lock. The fields are atomic
-     * only so isActive() can be read without the lock as a routing hint.
-     */
-struct UIState {
-    std::atomic<uint8_t> activeControl{0};                  // UIControl enum value
-    std::atomic<int16_t> currentValue{0};                   // Current displayed value
-    std::atomic<int16_t> minValue{0};                       // Minimum allowed value
-    std::atomic<int16_t> maxValue{100};                     // Maximum allowed value
-    std::atomic<int16_t> stepSize{1};                       // Step size for encoder adjustments
-    std::atomic<uint64_t> activationTime{0};                // When UI mode was entered
-    std::atomic<uint64_t> lastUpdateTime{0};                // Last encoder/value update
-    std::atomic<uint64_t> timeoutUs{UI_TIMEOUT_DEFAULT_US}; // Configurable timeout
-
-    // UI timeout defaults
-    static constexpr uint64_t UI_TIMEOUT_DEFAULT_US = 5000000; // 5 seconds (default)
-    static constexpr uint64_t UI_TIMEOUT_SHORT_US = 2000000;   // 2 seconds (for transient displays like IF shift)
-
-    bool isActive() const
-    {
-        return activeControl.load(std::memory_order_relaxed) != static_cast<uint8_t>(UIControl::None);
-    }
-
-    UIControl getActiveControl() const { return static_cast<UIControl>(activeControl.load(std::memory_order_relaxed)); }
-
-    bool isTimedOut(uint64_t currentTime) const
-    {
-        if (!isActive()) return false;
-        uint64_t lastUpdate = lastUpdateTime.load(std::memory_order_relaxed);
-        uint64_t timeout = timeoutUs.load(std::memory_order_relaxed);
-        return lastUpdate > 0 && (currentTime - lastUpdate) > timeout;
-    }
-
-    void clear()
-    {
-        activeControl.store(static_cast<uint8_t>(UIControl::None), std::memory_order_relaxed);
-        currentValue.store(0, std::memory_order_relaxed);
-        activationTime.store(0, std::memory_order_relaxed);
-        lastUpdateTime.store(0, std::memory_order_relaxed);
-        timeoutUs.store(UI_TIMEOUT_DEFAULT_US, std::memory_order_relaxed);
-    }
-};
-
-/**
      * @brief Single authoritative data model for all radio state
      *
      * Lives in internal SRAM, which the ESP32-S3 CPU reads without a data cache, so
@@ -273,14 +202,7 @@ struct RadioState {
     std::atomic<uint64_t> vfoAPendingValue{0};
     std::atomic<uint64_t> vfoBPendingValue{0};
 
-    // Panel activity and display state
-    std::atomic<bool> vfoKnobActive{false};  // Local VFO encoder gesture
-    std::atomic<uint64_t> tuningStopTime{0}; // When tuning ended (for grace period)
-    std::atomic<uint64_t> lastButtonActivityTime{0};
-    std::atomic<uint64_t> lastEncoderActivityTime{0};
-    mutable std::atomic<uint64_t> lastUipsSendTime{0};   // UIPS1 debounce for display activity signaling
-    std::atomic<bool> displayAwake{true};                // Display screensaver state (true = awake, false = asleep)
-    std::atomic<bool> displayCommunicationEnabled{true}; // Display communication enable/disable (UIDE command)
+    PanelActivity panelActivity;
 
     // AI modes and RIT/XIT
     // Physical radio AI mode as last reported (0, 2 or 4). AI_MODE_UNKNOWN until the
@@ -344,12 +266,8 @@ struct RadioState {
     std::atomic<uint8_t> scanStatus{0};     // Scan status
 
     // Audio and RF settings (accessed during gain adjustments)
-    std::atomic<int> afGain{0};                 // AF gain level
-    std::atomic<int> rfGain{0};                 // RF gain level
-    std::atomic<bool> isAdjustingRfGain{false}; // Currently adjusting RF gain via potentiometer
-    std::atomic<bool> isAdjustingAfGain{false}; // Currently adjusting AF gain via potentiometer
-    std::atomic<uint64_t> rfGainAdjustTime{0};  // When RF gain adjustment started
-    std::atomic<uint64_t> afGainAdjustTime{0};  // When AF gain adjustment started
+    std::atomic<int> afGain{0}; // AF gain level
+    std::atomic<int> rfGain{0}; // RF gain level
 
     // Other audio/processing settings (shared: written under dispatch, read/written by UI paths)
     std::atomic<int> processor{0};               // Processor setting
@@ -426,7 +344,6 @@ struct RadioState {
     mutable CatPortSessions catPorts;
 
     // UI state for panel-display overlay interactions (power slider, etc.)
-    mutable UIState uiState;
 
     // Radio-side (base) VFO frequency range of the TS-590SG: 30 kHz - 60 MHz.
     // The CAT spec carries frequencies as an 11-digit Hz field (FA/FB/IF/XI P1)

@@ -56,13 +56,13 @@ void TxSafetyMonitor::stop()
 
 bool TxSafetyMonitor::shouldClearStuckTuning(const RadioState &state, const uint64_t nowUs)
 {
-    if (!state.vfoKnobActive.load(std::memory_order_relaxed)) {
+    if (!state.panelActivity.vfoKnobActive.load(std::memory_order_relaxed)) {
         return false;
     }
     if (state.transmitOwnership.isTransmitting()) {
         return false; // Actively transmitting (e.g. TX_MODE_TUNE): not stuck
     }
-    const uint64_t lastActivity = state.lastEncoderActivityTime.load(std::memory_order_relaxed);
+    const uint64_t lastActivity = state.panelActivity.lastEncoderUs.load(std::memory_order_relaxed);
     // The encoder ISR can stamp activity after the caller sampled nowUs; that is
     // fresh activity, and the unsigned subtraction below would wrap and clear a live tune.
     if (lastActivity >= nowUs) {
@@ -138,8 +138,8 @@ void TxSafetyMonitor::txTimeoutLoop()
         // Fresh timestamp: currentTime was sampled before the TX-timeout handling above.
         if (shouldClearStuckTuning(state, esp_timer_get_time())) {
             ESP_LOGW(TAG, "Stuck vfoKnobActive flag cleared (no encoder activity for >1s, not transmitting)");
-            state.vfoKnobActive.store(false);
-            state.tuningStopTime.store(0);
+            state.panelActivity.vfoKnobActive.store(false);
+            state.panelActivity.vfoKnobStopUs.store(0);
         }
 
         // Poll IF status frequently while TX is active to detect RX transition promptly

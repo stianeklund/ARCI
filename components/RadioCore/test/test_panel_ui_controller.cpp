@@ -99,7 +99,7 @@ void switchPopupUnderLock(void *arg)
     auto *args = static_cast<SwitchArgs *>(arg);
     {
         const auto lock = args->rm->lockDispatch();
-        auto &ui = args->rm->getState().uiState;
+        auto &ui = args->rm->uiState();
         ui.activeControl.store(static_cast<uint8_t>(UIControl::Power));
         xSemaphoreGive(args->locked);
         vTaskDelay(pdMS_TO_TICKS(100));

@@ -62,6 +62,11 @@ public:
 
     // UIPS answer from the display.
     void setAwake(bool awake);
+    bool isAwake() const { return awake_.load(std::memory_order_relaxed); }
+
+    // UIDE state: false (UIDE0) drops every frame but the UIDE answer.
+    bool communicationEnabled() const { return communicationEnabled_.load(std::memory_order_relaxed); }
+    void setCommunicationEnabled(bool enabled);
     // UIPT answer from the display (0 = screensaver off).
     void setScreensaverTimeout(uint8_t minutes);
 
@@ -79,6 +84,9 @@ private:
     RadioState &state_;
     std::atomic<ISerialChannel *> uart_{nullptr};
     std::atomic<uint64_t> lastFailureLogUs_{0};
+    std::atomic<bool> communicationEnabled_{true};
+    std::atomic<bool> awake_{true};       // Screensaver state as the display last reported it
+    std::atomic<uint64_t> lastUipsUs_{0}; // Last UIPS1;/UIPS; sent, for the wake debounce and query interval
 
     static constexpr const char *TAG = "DisplaySink";
 };
