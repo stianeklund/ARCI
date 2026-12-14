@@ -1841,18 +1841,18 @@ void test_shouldClearStuckTuning_helper()
 
     // Not tuning at all: never "stuck", regardless of activity age.
     state.vfoKnobActive.store(false);
-    state.isTx.store(false);
+    state.transmitOwnership.forceRelease();
     state.lastEncoderActivityTime.store(0);
     TEST_ASSERT_FALSE(radio::RadioManager::shouldClearStuckTuning(state, 10'000'000));
 
     // The watchdog leaves knob state alone while transmitting.
     state.vfoKnobActive.store(true);
-    state.isTx.store(true);
+    state.transmitOwnership.tryAcquire(radio::CommandSource::Remote, 1);
     state.lastEncoderActivityTime.store(0);
     TEST_ASSERT_FALSE(radio::RadioManager::shouldClearStuckTuning(state, 10'000'000));
 
     // Tuning, not transmitting, recent encoder activity (<1s ago): not yet stuck.
-    state.isTx.store(false);
+    state.transmitOwnership.forceRelease();
     state.lastEncoderActivityTime.store(500'000);
     TEST_ASSERT_FALSE(radio::RadioManager::shouldClearStuckTuning(state, 900'000)); // 400ms elapsed
 
@@ -1883,7 +1883,7 @@ static bool enterTxTuneFromRadio(radio::RadioState &state)
     state.transverterOffsetEnabled.store(false);
     state.vfoAFrequency.store(7'000'000);
     testRadioManager->getRemoteCATHandler().parseMessage("TX2;");
-    return state.isTx.load();
+    return state.transmitOwnership.isTransmitting();
 }
 
 void test_fa_answer_during_tx_tune_updates_vfo_and_display()
@@ -1947,10 +1947,10 @@ void test_vfo_gesture_end_preserves_transmit_tune_mode()
     const bool enteredTx = enterTxTuneFromRadio(state);
     state.vfoKnobActive.store(true);
     state.vfoKnobActive.store(false);
-    const auto modeAfterGesture = state.transmitMode.load();
+    const auto modeAfterGesture = state.transmitOwnership.snapshot().mode;
     testRadioManager->getRemoteCATHandler().parseMessage("RX;");
-    const bool stillTransmitting = state.isTx.load();
-    const auto modeAfterRx = state.transmitMode.load();
+    const bool stillTransmitting = state.transmitOwnership.isTransmitting();
+    const auto modeAfterRx = state.transmitOwnership.snapshot().mode;
     tearDownTestRadioManager();
 
     TEST_ASSERT_TRUE(enteredTx);

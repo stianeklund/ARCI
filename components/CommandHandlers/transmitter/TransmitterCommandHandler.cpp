@@ -126,11 +126,9 @@ bool TransmitterCommandHandler::handleTX(const RadioCommand &command, ISerialCha
         // Use standardized pattern for any query attempts (though TX; should be classified as SET)
         return handleLocalQueryStandard(
             command, radioSerial, usbSerial, radioManager, "TX", TTL_STATUS, [this](const RadioState &st) {
-                int txMode = TX_MODE_SEND; // Default to SEND mode (not RX!)
-                if (st.isTx.load()) {
-                    txMode = st.transmitMode.load() == TransmitMode::Tune ? TX_MODE_TUNE : TX_MODE_SEND;
-                }
-                return formatTXResponse(txMode);
+                // SEND unless transmitting in TUNE (not RX: TX has no RX value)
+                const auto tx = st.transmitOwnership.snapshot();
+                return formatTXResponse(tx.transmitting && tx.mode == TransmitMode::Tune ? TX_MODE_TUNE : TX_MODE_SEND);
             });
     }
 
@@ -151,18 +149,18 @@ bool TransmitterCommandHandler::handleTX(const RadioCommand &command, ISerialCha
         // Panel (physical MOX button) can always force TX acquisition
         // This is a safety feature - physical controls override software state
         if (command.source == CommandSource::Panel) {
-            const int previousOwner = state.getTxOwner();
-            if (previousOwner != -1 && previousOwner != static_cast<int>(CommandSource::Panel)) {
-                ESP_LOGD(TAG, "Panel TX forces acquisition (previous owner=%d)", previousOwner);
-                state.forceReleaseTx(currentTime);
+            if (const auto previousOwner = state.transmitOwnership.owner();
+                previousOwner && *previousOwner != CommandSource::Panel) {
+                ESP_LOGD(TAG, "Panel TX forces acquisition (previous owner=%d)", sourceLogId(previousOwner));
+                state.transmitOwnership.forceRelease();
             }
-            if (!state.tryAcquireTx(command.source, currentTime, static_cast<TransmitMode>(mode))) {
+            if (!state.transmitOwnership.tryAcquire(command.source, currentTime, static_cast<TransmitMode>(mode))) {
                 ESP_LOGE(TAG, "Panel TX acquisition failed unexpectedly after force release");
                 return false;
             }
-        } else if (!state.tryAcquireTx(command.source, currentTime, static_cast<TransmitMode>(mode))) {
+        } else if (!state.transmitOwnership.tryAcquire(command.source, currentTime, static_cast<TransmitMode>(mode))) {
             ESP_LOGW(TAG, "TX DENIED: Source %s cannot acquire TX (owned by source %d)", sourceToString(command.source),
-                     state.getTxOwner());
+                     sourceLogId(state.transmitOwnership.owner()));
             return false;
         }
 
@@ -210,11 +208,12 @@ bool TransmitterCommandHandler::handleTX(const RadioCommand &command, ISerialCha
 
             // Force acquire TX ownership for "Remote" source when radio reports TX
             // This ensures the radio always has control when it's actually transmitting
-            if (!state.tryAcquireTx(CommandSource::Remote, currentTime, static_cast<TransmitMode>(mode))) {
+            if (!state.transmitOwnership.tryAcquire(CommandSource::Remote, currentTime,
+                                                    static_cast<TransmitMode>(mode))) {
                 // If we can't acquire (someone else owns), force release and try again
                 ESP_LOGW(TAG, "Radio TX answer: forcing release of current ownership");
-                state.forceReleaseTx(currentTime);
-                state.tryAcquireTx(CommandSource::Remote, currentTime, static_cast<TransmitMode>(mode));
+                state.transmitOwnership.forceRelease();
+                state.transmitOwnership.tryAcquire(CommandSource::Remote, currentTime, static_cast<TransmitMode>(mode));
             }
 
             ESP_LOGD(TAG, "Updated TX mode from radio: %d", mode);
@@ -242,33 +241,31 @@ bool TransmitterCommandHandler::handleRX(const RadioCommand &command, ISerialCha
     ESP_LOGD(TAG, "RX set: source=%s cmd=%s", sourceToString(command.source), command.originalMessage.c_str());
 
     if (isSet(command) || (command.isLocal() && command.paramsEmpty())) {
-        const uint64_t currentTime = esp_timer_get_time();
-
         // Decide permission first, without mutating TX ownership yet: the
         // radio send below must happen before ownership is released, so a
         // failed send can leave ownership intact (txTimeoutTask still
         // guards a transmitter that never actually got the RX command).
-        const int previousOwner = state.getTxOwner();
+        const std::optional<CommandSource> previousOwner = state.transmitOwnership.owner();
 
         // Panel (physical buttons) can always force RX regardless of ownership.
         bool forceRelease = false;
         if (command.source == CommandSource::Panel) {
             ESP_LOGD(TAG, "Panel RX forces TX release");
             forceRelease = true;
-        } else if (previousOwner != static_cast<int>(command.source) && previousOwner != -1) {
+        } else if (previousOwner && *previousOwner != command.source) {
             // Not the current owner and TX is actually owned by someone else.
             if (command.isLocal()) {
                 ESP_LOGW(TAG, "RX override: %s requested RX while owned by source %d - forcing release",
-                         sourceToString(command.source), previousOwner);
+                         sourceToString(command.source), sourceLogId(previousOwner));
                 forceRelease = true;
             } else {
                 ESP_LOGW(TAG, "RX DENIED: Source %s cannot release TX (owned by source %d)",
-                         sourceToString(command.source), previousOwner);
+                         sourceToString(command.source), sourceLogId(previousOwner));
                 return false;
             }
         }
         // else: previousOwner == command.source, or TX is already unowned
-        // (previousOwner == -1) -- normal release via releaseTx below.
+        // (no previousOwner) -- normal release below.
 
         if (shouldSendToRadio(command)) {
             ESP_LOGV(TAG, "RX send to radio: RX;");
@@ -280,7 +277,7 @@ bool TransmitterCommandHandler::handleRX(const RadioCommand &command, ISerialCha
                 ESP_LOGE(TAG,
                          "RX not delivered to radio (queue full and direct write failed); "
                          "keeping TX ownership for source %d",
-                         previousOwner);
+                         sourceLogId(previousOwner));
                 return false;
             }
         } else {
@@ -289,15 +286,15 @@ bool TransmitterCommandHandler::handleRX(const RadioCommand &command, ISerialCha
 
         // Radio send succeeded (or was not required) -- now release ownership.
         if (forceRelease) {
-            state.forceReleaseTx(currentTime);
-        } else if (!state.releaseTx(command.source, currentTime)) {
-            // Only unexpected when TX was actually owned; previousOwner == -1 means
-            // releaseTx/forceReleaseTx are both no-ops here (idempotent RX), not a bug.
-            if (previousOwner != -1) {
-                ESP_LOGW(TAG, "releaseTx unexpectedly failed for source %d (owner was %d); forcing release",
-                         static_cast<int>(command.source), previousOwner);
+            state.transmitOwnership.forceRelease();
+        } else if (!state.transmitOwnership.release(command.source)) {
+            // Only unexpected when TX was actually owned; without a previous owner both
+            // release and forceRelease are no-ops here (idempotent RX), not a bug.
+            if (previousOwner) {
+                ESP_LOGW(TAG, "TX release unexpectedly failed for source %d (owner was %d); forcing release",
+                         static_cast<int>(command.source), sourceLogId(previousOwner));
             }
-            state.forceReleaseTx(currentTime);
+            state.transmitOwnership.forceRelease();
         }
 
         radioManager.forceReleasePrimaryControl();
@@ -315,8 +312,7 @@ bool TransmitterCommandHandler::handleRX(const RadioCommand &command, ISerialCha
         ESP_LOGV(TAG, "RX read from radio: confirming RX state");
 
         // Force release TX ownership when radio confirms RX
-        const uint64_t currentTime = esp_timer_get_time();
-        if (state.forceReleaseTx(currentTime)) {
+        if (state.transmitOwnership.forceRelease()) {
             ESP_LOGI(TAG, "RX STATE: Confirmed RX mode from radio - TX ownership force released");
         }
 
@@ -333,8 +329,7 @@ bool TransmitterCommandHandler::handleRX(const RadioCommand &command, ISerialCha
         // The radio is the ultimate authority for TX/RX state
         ESP_LOGV(TAG, "RX answer from radio; routing to AI-enabled interfaces");
 
-        const uint64_t currentTime = esp_timer_get_time();
-        if (state.forceReleaseTx(currentTime)) {
+        if (state.transmitOwnership.forceRelease()) {
             ESP_LOGI(TAG, "RX ANSWER: TX ownership force released due to radio RX answer");
 
             // Invalidate IF cache so next query rebuilds with updated TX/RX state

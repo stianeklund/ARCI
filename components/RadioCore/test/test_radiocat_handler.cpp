@@ -152,7 +152,7 @@ void test_radioCATHandler_parseRemoteResponse_IF()
     TEST_ASSERT_TRUE(radioManager->getState().ritOn.load());
     TEST_ASSERT_TRUE(radioManager->getState().xitOn.load());
     TEST_ASSERT_EQUAL(5, radioManager->getState().memoryChannel.load());
-    TEST_ASSERT_TRUE(radioManager->getState().isTx.load());
+    TEST_ASSERT_TRUE(radioManager->getState().transmitOwnership.isTransmitting());
     TEST_ASSERT_EQUAL(4, radioManager->getState().mode.load());
     TEST_ASSERT_TRUE(radioManager->getState().split.load());
 

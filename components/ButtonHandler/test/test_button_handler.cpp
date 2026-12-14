@@ -430,13 +430,13 @@ void test_mox_release_after_tune_sends_rx_when_panel_locked()
     buttonHandler->testApplyKey(kMox, false, 10000);
     buttonHandler->testPollHeldButtons(10600);
     TEST_ASSERT_TRUE_MESSAGE(radioSentFrame("TX2;"), "MOX long press must start tune");
-    TEST_ASSERT_TRUE(radioManager->getState().isTx.load());
+    TEST_ASSERT_TRUE(radioManager->getState().transmitOwnership.isTransmitting());
 
     radioManager->getState().panelLock.store(true, std::memory_order_relaxed);
     clearMessages();
     buttonHandler->testApplyKey(kMox, true, 10700);
     TEST_ASSERT_TRUE_MESSAGE(radioSentFrame("RX;"), "release after panel-started tune must send RX; while locked");
-    TEST_ASSERT_FALSE(radioManager->getState().isTx.load());
+    TEST_ASSERT_FALSE(radioManager->getState().transmitOwnership.isTransmitting());
 
     // The release was applied, so the next press is not swallowed.
     radioManager->getState().panelLock.store(false, std::memory_order_relaxed);
@@ -507,7 +507,7 @@ void test_mox_short_press_follows_radio_tx_state()
     // TX started elsewhere (radio reports TX): MOX must unkey it.
     radioManager->getLocalCATHandler().parseMessage("RX;");
     radioManager->getRemoteCATHandler().parseMessage("TX0;");
-    TEST_ASSERT_TRUE(radioManager->getState().isTx.load());
+    TEST_ASSERT_TRUE(radioManager->getState().transmitOwnership.isTransmitting());
     clearMessages();
     moxTap(52000);
     TEST_ASSERT_TRUE_MESSAGE(radioSentFrame("RX;"), "MOX during external TX must send RX;");
@@ -519,7 +519,7 @@ void test_mox_locked_short_press_only_ends_panel_tx()
 {
     resetMoxFixture();
     moxTap(60000); // panel TX0
-    TEST_ASSERT_TRUE(radioManager->getState().isTx.load());
+    TEST_ASSERT_TRUE(radioManager->getState().transmitOwnership.isTransmitting());
     radioManager->getState().panelLock.store(true, std::memory_order_relaxed);
     clearMessages();
     moxTap(61000);
@@ -1147,7 +1147,7 @@ void test_transmit_toggle_frame_truth_table()
     TEST_ASSERT_NULL(transmitToggleFrame(false, false, TogglePermission::EndOwnOnly));
 }
 
-// The toggle reads isTx and the TX owner at dispatch time, not a value read earlier.
+// The toggle reads the TX state and owner at dispatch time, not a value read earlier.
 void test_dispatch_toggle_transmit_reads_live_tx_state()
 {
     resetMoxFixture();
@@ -1159,8 +1159,8 @@ void test_dispatch_toggle_transmit_reads_live_tx_state()
     TEST_ASSERT_TRUE(radioSentFrame("TX0;"));
 
     // TX owned by a CAT client: a locked panel cannot end it, an unlocked one can.
-    state.isTx.store(true);
-    state.txOwner.store(static_cast<int>(radio::CommandSource::UsbCdc0));
+    state.transmitOwnership.forceRelease();
+    state.transmitOwnership.tryAcquire(radio::CommandSource::UsbCdc0, esp_timer_get_time());
     clearMessages();
     TEST_ASSERT_EQUAL(
         radio::DispatchOutcome::Unhandled,
@@ -1171,8 +1171,7 @@ void test_dispatch_toggle_transmit_reads_live_tx_state()
     TEST_ASSERT_TRUE(radioSentFrame("RX;"));
 
     // Not transmitting and locked: nothing.
-    state.isTx.store(false);
-    state.txOwner.store(-1);
+    state.transmitOwnership.forceRelease();
     clearMessages();
     TEST_ASSERT_EQUAL(
         radio::DispatchOutcome::Unhandled,
