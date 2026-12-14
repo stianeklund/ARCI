@@ -145,7 +145,7 @@ Examples
 **Purpose**: Optimize query performance by using cached data when fresh, reducing unnecessary radio communication.
 
 **Implementation**:
-- `CommandTimestamps` class in RadioState tracks last update time per CAT command
+- `CommandTimestampTracker` in RadioState (`commandCache`) tracks last update time per CAT command
 - Cache updates occur on: 1) SET commands from USB, 2) ANSWER commands from radio
 - Query logic: Check cache age → Use cache if fresh (< 3s default) → Query radio if stale
 - Per-command TTL tracking allows independent freshness validation

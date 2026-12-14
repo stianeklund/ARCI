@@ -217,9 +217,6 @@ bool ToneSquelchCommandHandler::handleCT(const RadioCommand &command, ISerialCha
             return false;
         }
 
-        // Update local state
-        radioManager.getState().toneStatus = static_cast<int8_t>(stateVal);
-
         if (shouldSendToRadio(command)) {
             std::string cmdStr = buildCommand("CT", std::to_string(stateVal));
             sendToRadio(radioSerial, cmdStr);
