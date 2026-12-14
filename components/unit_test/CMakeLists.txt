@@ -23,6 +23,7 @@ idf_component_register(
          "../TransmitControl/test/test_transmit_control.cpp"
          "../CatPorts/test/test_cat_ports.cpp"
          "../StateManager/test/test_query_bookkeeping.cpp"
+         "../NvsManager/test/test_nvs_schema.cpp"
     INCLUDE_DIRS "include"
                  "../ButtonHandler/include"
                  "../SerialHandler/mock/include"
@@ -49,6 +50,7 @@ idf_component_register(
              RadioMacroManager
              TransmitControl
              CatPorts
+             NvsManager
 )
 
 # Add explicit include directories for the test files

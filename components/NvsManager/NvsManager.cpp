@@ -16,6 +16,10 @@ struct NvsHandleGuard {
         if (open) nvs_close(handle);
     }
 };
+
+// Written by schema version 1 and never read back; erased by the version 2 migration.
+constexpr const char *RETIRED_IN_V2[] = {"transverter",   "tvr_offset_plus", "tvr_offset_hz",
+                                         "drv_connector", "hf_linear_amp",   "vhf_linear_amp"};
 } // namespace
 
 // Static instance for callback access
@@ -35,7 +39,24 @@ esp_err_t NvsManager::init()
         ESP_ERROR_CHECK(nvs_flash_erase());
         ret = nvs_flash_init();
     }
-    return ret;
+    if (ret != ESP_OK) {
+        return ret;
+    }
+
+    // A failed migration leaves only unused keys behind, so it does not fail init.
+    NvsHandleGuard guard;
+    esp_err_t err = nvs_open(STORAGE_NAMESPACE, NVS_READWRITE, &guard.handle);
+    if (err == ESP_OK) {
+        guard.open = true;
+        err = migrateRadioStateSchema(guard.handle);
+        if (err == ESP_OK) {
+            err = nvs_commit(guard.handle);
+        }
+    }
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "radio_state schema migration failed: %s", esp_err_to_name(err));
+    }
+    return ESP_OK;
 #else
     ESP_LOGI(TAG, "NVS persistence disabled by configuration");
     return ESP_OK;
@@ -87,8 +108,8 @@ void NvsManager::saveWorkerTask(void *arg)
             // Read at save time: the latest masks win over the requests that woke us.
             const auto &state = self->m_radioManager.getState();
             const esp_err_t ret =
-                self->saveTunerBandSettings(state.tunerConfiguredBands.load(std::memory_order_relaxed),
-                                            state.tunerEnabledBands.load(std::memory_order_relaxed));
+                self->saveTunerBandSettings(state.arci.tunerConfiguredBands.load(std::memory_order_relaxed),
+                                            state.arci.tunerEnabledBands.load(std::memory_order_relaxed));
             if (ret == ESP_OK) {
                 ESP_LOGD(TAG, "ATU band settings saved (deferred)");
             } else {
@@ -164,6 +185,27 @@ void NvsManager::onPowerStateChange(bool powerOn, bool oldState)
     }
 }
 
+esp_err_t NvsManager::migrateRadioStateSchema(const nvs_handle_t handle)
+{
+    uint8_t version = 1; // no key: written before schema_ver existed
+    esp_err_t err = nvs_get_u8(handle, SCHEMA_VERSION_KEY, &version);
+    if (err != ESP_OK && err != ESP_ERR_NVS_NOT_FOUND) {
+        return err;
+    }
+    if (version >= RADIO_STATE_SCHEMA_VERSION) {
+        return ESP_OK;
+    }
+
+    for (const char *key : RETIRED_IN_V2) {
+        err = nvs_erase_key(handle, key);
+        if (err != ESP_OK && err != ESP_ERR_NVS_NOT_FOUND) {
+            return err;
+        }
+    }
+    ESP_LOGI(TAG, "radio_state NVS schema %u -> %u: retired keys erased", version, RADIO_STATE_SCHEMA_VERSION);
+    return nvs_set_u8(handle, SCHEMA_VERSION_KEY, RADIO_STATE_SCHEMA_VERSION);
+}
+
 esp_err_t NvsManager::saveRadioState()
 {
 #ifdef CONFIG_ENABLE_NVS_PERSISTENCE
@@ -187,31 +229,10 @@ esp_err_t NvsManager::saveRadioState()
     err = nvs_set_i8(guard.handle, "mode", state.mode.load());
     if (err != ESP_OK) return err;
 
-    // Save transverter configuration
-    err = nvs_set_u8(guard.handle, "transverter", state.transverter.load(std::memory_order_relaxed) ? 1 : 0);
+    err = nvs_set_u16(guard.handle, "atu_bands", state.arci.tunerConfiguredBands.load(std::memory_order_relaxed));
     if (err != ESP_OK) return err;
 
-    err = nvs_set_u8(guard.handle, "tvr_offset_plus",
-                     state.transverterOffsetPlus.load(std::memory_order_relaxed) ? 1 : 0);
-    if (err != ESP_OK) return err;
-
-    err = nvs_set_u64(guard.handle, "tvr_offset_hz", state.transverterOffsetHz.load(std::memory_order_relaxed));
-    if (err != ESP_OK) return err;
-
-    // Save transverter-related menu settings
-    err = nvs_set_i32(guard.handle, "drv_connector", state.drvConnectorMode);
-    if (err != ESP_OK) return err;
-
-    err = nvs_set_i32(guard.handle, "hf_linear_amp", state.hfLinearAmpControl.load(std::memory_order_relaxed));
-    if (err != ESP_OK) return err;
-
-    err = nvs_set_i32(guard.handle, "vhf_linear_amp", state.vhfLinearAmpControl.load(std::memory_order_relaxed));
-    if (err != ESP_OK) return err;
-
-    err = nvs_set_u16(guard.handle, "atu_bands", state.tunerConfiguredBands.load(std::memory_order_relaxed));
-    if (err != ESP_OK) return err;
-
-    err = nvs_set_u16(guard.handle, "atu_enabled", state.tunerEnabledBands.load(std::memory_order_relaxed));
+    err = nvs_set_u16(guard.handle, "atu_enabled", state.arci.tunerEnabledBands.load(std::memory_order_relaxed));
     if (err != ESP_OK) return err;
 
     err = nvs_commit(guard.handle);
@@ -268,7 +289,7 @@ esp_err_t NvsManager::loadRadioState()
     uint16_t tunerConfiguredBands = 0;
     err = nvs_get_u16(my_handle, "atu_bands", &tunerConfiguredBands);
     if (err == ESP_OK) {
-        state.tunerConfiguredBands.store(tunerConfiguredBands, std::memory_order_relaxed);
+        state.arci.tunerConfiguredBands.store(tunerConfiguredBands, std::memory_order_relaxed);
     } else if (err != ESP_ERR_NVS_NOT_FOUND) {
         nvs_close(my_handle);
         return err;
@@ -277,7 +298,7 @@ esp_err_t NvsManager::loadRadioState()
     uint16_t tunerEnabledBands = 0;
     err = nvs_get_u16(my_handle, "atu_enabled", &tunerEnabledBands);
     if (err == ESP_OK) {
-        state.tunerEnabledBands.store(tunerEnabledBands, std::memory_order_relaxed);
+        state.arci.tunerEnabledBands.store(tunerEnabledBands, std::memory_order_relaxed);
     } else if (err != ESP_ERR_NVS_NOT_FOUND) {
         nvs_close(my_handle);
         return err;

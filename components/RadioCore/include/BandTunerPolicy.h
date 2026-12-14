@@ -13,7 +13,7 @@ class RadioTxScheduler;
      * @brief Current band and the per-band antenna-tuner (ATU) policy.
      *
      * The band follows VFO A (RadioState::bandNumber). The ATU policy records, per
-     * receive band, whether TX-AT should be IN or THRU (RadioState::tunerConfiguredBands
+     * receive band, whether TX-AT should be IN or THRU (ArciSettings::tunerConfiguredBands
      * / tunerEnabledBands) and applies it when the receive band changes or the radio
      * powers on.
      *

@@ -275,6 +275,23 @@ void test_ex_menu_cache_clear_forces_radio_query()
     tearDown_Cache();
 }
 
+// intValue is the cross-task read of a numeric menu value (macro task, not dispatch)
+void test_ex_menu_int_value()
+{
+    radio::ExtendedMenuState menu;
+    TEST_ASSERT_FALSE(menu.intValue("059").has_value());
+
+    menu.setValue("059", "3");
+    TEST_ASSERT_TRUE(menu.intValue("059") == 3);
+    menu.setValue("059", "0003");
+    TEST_ASSERT_TRUE(menu.intValue("059") == 3);
+
+    menu.setValue("059", "3x");
+    TEST_ASSERT_FALSE(menu.intValue("059").has_value());
+    menu.setValue("059", "");
+    TEST_ASSERT_FALSE(menu.intValue("059").has_value());
+}
+
 void test_ex_menu_cache_clear_removes_values()
 {
     setUp_Cache();
@@ -485,6 +502,7 @@ extern "C" void run_cache_tests(void)
     // EX menu cache tests
     RUN_TEST(test_ex_menu_cache_clear_forces_radio_query);
     RUN_TEST(test_ex_menu_cache_clear_removes_values);
+    RUN_TEST(test_ex_menu_int_value);
     RUN_TEST(test_command_cache_clear_forces_radio_query);
 
     // State consistency tests

@@ -511,15 +511,15 @@ void test_AC_tuner_setting_follows_current_band()
     state.powerOn.store(true); // the band ATU policy is only applied while powered on
     state.currentRxVfo.store(0);
     testRadioManager->updateVfoAFrequency(14074000); // 20 m
-    state.tunerConfiguredBands.store(0);
-    state.tunerEnabledBands.store(0);
+    state.arci.tunerConfiguredBands.store(0);
+    state.arci.tunerEnabledBands.store(0);
     mockRadioSerial.sentMessages.clear();
 
     // AC010; sets TX-AT IN; RX-AT is read-only on the TS-590SG.
     testRadioManager->getLocalCATHandler().parseMessage("AC010;");
     const uint16_t twentyMeters = static_cast<uint16_t>(1U << 4);
-    TEST_ASSERT_EQUAL_UINT16(twentyMeters, state.tunerConfiguredBands.load());
-    TEST_ASSERT_EQUAL_UINT16(twentyMeters, state.tunerEnabledBands.load());
+    TEST_ASSERT_EQUAL_UINT16(twentyMeters, state.arci.tunerConfiguredBands.load());
+    TEST_ASSERT_EQUAL_UINT16(twentyMeters, state.arci.tunerEnabledBands.load());
 
     // An unconfigured band defaults to bypass and is applied on the RX band change.
     mockRadioSerial.sentMessages.clear();
@@ -543,16 +543,16 @@ void test_AC_tune_start_enables_band_and_does_not_block_band_change()
     state.powerOn.store(true); // the band ATU policy is only applied while powered on
     state.currentRxVfo.store(0);
     testRadioManager->updateVfoAFrequency(14074000); // 20 m
-    state.tunerConfiguredBands.store(0);
-    state.tunerEnabledBands.store(0);
+    state.arci.tunerConfiguredBands.store(0);
+    state.arci.tunerEnabledBands.store(0);
     state.atTuning.store(false);
     mockRadioSerial.sentMessages.clear();
 
     // The panel's long press sends AC111; it must record that this band uses ATU.
     testRadioManager->getLocalCATHandler().parseMessage("AC111;");
     const uint16_t twentyMeters = static_cast<uint16_t>(1U << 4);
-    TEST_ASSERT_EQUAL_UINT16(twentyMeters, state.tunerConfiguredBands.load());
-    TEST_ASSERT_EQUAL_UINT16(twentyMeters, state.tunerEnabledBands.load());
+    TEST_ASSERT_EQUAL_UINT16(twentyMeters, state.arci.tunerConfiguredBands.load());
+    TEST_ASSERT_EQUAL_UINT16(twentyMeters, state.arci.tunerEnabledBands.load());
     TEST_ASSERT_TRUE(state.atTuning.load());
 
     // An ATU completion response is optional. The later band policy uses AC...0
@@ -577,8 +577,8 @@ void test_AC_tuner_setting_not_applied_while_powered_off()
     state.currentRxVfo.store(0);
     state.powerOn.store(false);
     testRadioManager->updateVfoAFrequency(14074000); // 20 m
-    state.tunerConfiguredBands.store(twentyMeters);
-    state.tunerEnabledBands.store(twentyMeters);
+    state.arci.tunerConfiguredBands.store(twentyMeters);
+    state.arci.tunerEnabledBands.store(twentyMeters);
     state.txAtIn.store(false);
     testRadioManager->clearCommandCache();
     mockRadioSerial.sentMessages.clear();
@@ -872,7 +872,7 @@ void test_FL_IF_filter_commands()
 void setUpAutoFilterScenario(const uint8_t rxVfo, const int initialFilter)
 {
     auto &state = testRadioManager->getState();
-    state.autoFilterBSplitCw.store(false);
+    state.arci.autoFilterBSplitCw.store(false);
     state.currentTxVfo.store(rxVfo == 0 ? 1 : 0); // opposite VFO -> split active
     testRadioManager->updateRxVfo(rxVfo);
     testRadioManager->updateMode(3); // CW
@@ -898,11 +898,11 @@ void test_uiff_enable_applies_filter_immediately()
 
     testRadioManager->getLocalCATHandler().parseMessage("UIFF1;");
 
-    TEST_ASSERT_TRUE(testRadioManager->getState().autoFilterBSplitCw.load());
+    TEST_ASSERT_TRUE(testRadioManager->getState().arci.autoFilterBSplitCw.load());
     TEST_ASSERT_TRUE(sentFilterCommand("FL2;"));
     TEST_ASSERT_EQUAL_INT(2, testRadioManager->getState().ifFilter.load());
 
-    testRadioManager->getState().autoFilterBSplitCw.store(false);
+    testRadioManager->getState().arci.autoFilterBSplitCw.store(false);
     tearDownTestRadioManager();
 }
 
@@ -910,7 +910,7 @@ void test_uiff_filter_follows_rx_vfo()
 {
     setUpTestRadioManager();
     setUpAutoFilterScenario(1, 2); // RX on VFO B, filter already B
-    testRadioManager->getState().autoFilterBSplitCw.store(true);
+    testRadioManager->getState().arci.autoFilterBSplitCw.store(true);
     testRadioManager->resetMockSerials();
 
     // Move RX to VFO A with TX on VFO B -> still split
@@ -926,7 +926,7 @@ void test_uiff_filter_follows_rx_vfo()
     TEST_ASSERT_TRUE(sentFilterCommand("FL2;"));
     TEST_ASSERT_EQUAL_INT(2, testRadioManager->getState().ifFilter.load());
 
-    testRadioManager->getState().autoFilterBSplitCw.store(false);
+    testRadioManager->getState().arci.autoFilterBSplitCw.store(false);
     tearDownTestRadioManager();
 }
 
@@ -934,7 +934,7 @@ void test_uiff_leaving_split_does_not_revert_filter()
 {
     setUpTestRadioManager();
     setUpAutoFilterScenario(1, 2); // RX on VFO B, filter B
-    testRadioManager->getState().autoFilterBSplitCw.store(true);
+    testRadioManager->getState().arci.autoFilterBSplitCw.store(true);
 
     // TX follows RX -> simplex, split off
     testRadioManager->updateTxVfo(1);
@@ -944,7 +944,7 @@ void test_uiff_leaving_split_does_not_revert_filter()
     TEST_ASSERT_FALSE(sentAnyFilterCommand());
     TEST_ASSERT_EQUAL_INT(2, testRadioManager->getState().ifFilter.load());
 
-    testRadioManager->getState().autoFilterBSplitCw.store(false);
+    testRadioManager->getState().arci.autoFilterBSplitCw.store(false);
     tearDownTestRadioManager();
 }
 
@@ -967,7 +967,7 @@ void test_uiff_cw_rev_also_triggers()
 {
     setUpTestRadioManager();
     setUpAutoFilterScenario(1, 1); // RX on VFO B, filter A (helper sets mode to CW)
-    testRadioManager->getState().autoFilterBSplitCw.store(true);
+    testRadioManager->getState().arci.autoFilterBSplitCw.store(true);
     testRadioManager->resetMockSerials();
 
     testRadioManager->updateMode(7); // CW-REV
@@ -975,7 +975,7 @@ void test_uiff_cw_rev_also_triggers()
     TEST_ASSERT_TRUE(sentFilterCommand("FL2;"));
     TEST_ASSERT_EQUAL_INT(2, testRadioManager->getState().ifFilter.load());
 
-    testRadioManager->getState().autoFilterBSplitCw.store(false);
+    testRadioManager->getState().arci.autoFilterBSplitCw.store(false);
     tearDownTestRadioManager();
 }
 
@@ -1918,7 +1918,7 @@ static bool enterTxTuneFromRadio(radio::RadioState &state)
 {
     state.panelActivity.lastEncoderUs.store(0);
     state.panelActivity.vfoKnobStopUs.store(0);
-    state.transverterOffsetEnabled.store(false);
+    state.arci.transverterOffsetEnabled.store(false);
     state.vfoAFrequency.store(7'000'000);
     testRadioManager->getRemoteCATHandler().parseMessage("TX2;");
     return state.transmitOwnership.isTransmitting();

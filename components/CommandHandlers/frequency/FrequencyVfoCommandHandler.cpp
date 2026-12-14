@@ -1371,7 +1371,7 @@ bool FrequencyVfoCommandHandler::handleCH(const RadioCommand &cmd, ISerialChanne
             // Send update to display immediately (like EncoderHandler does)
             // Apply transverter offset for display if enabled (controlled by UIXD1/UIXD0)
             uint64_t displayFreq = newFreq;
-            const bool offsetEnabled = state.transverterOffsetEnabled.load(std::memory_order_relaxed);
+            const bool offsetEnabled = state.arci.transverterOffsetEnabled.load(std::memory_order_relaxed);
             const bool transverterOn = state.transverter.load(std::memory_order_relaxed);
             const uint64_t offsetHz = state.transverterOffsetHz.load(std::memory_order_relaxed);
             if (offsetEnabled && transverterOn && offsetHz > 0) {

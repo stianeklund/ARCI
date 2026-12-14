@@ -195,12 +195,10 @@ std::vector<std::string> RadioMacroManager::generateTransverterCommands(const bo
         // Always set DRV connector to DRO mode explicitly when enabling transverter
         // Tests expect this command even if already configured
         commands.emplace_back("EX08500000;"); // DRV connector to DRO mode (menu 085, value 0000)
-        if (constexpr int targetHFLinear = 3;
-            state.hfLinearAmpControl.load(std::memory_order_relaxed) != targetHFLinear) {
+        if (constexpr int targetHFLinear = 3; radioManager.getExtendedMenuState().intValue("059") != targetHFLinear) {
             commands.emplace_back("EX05900003;"); // HF linear amp control (menu 059, value 0003)
         }
-        if (constexpr int targetVhfLinear = 3;
-            state.vhfLinearAmpControl.load(std::memory_order_relaxed) != targetVhfLinear) {
+        if (constexpr int targetVhfLinear = 3; radioManager.getExtendedMenuState().intValue("060") != targetVhfLinear) {
             commands.emplace_back("EX06000003;"); // VHF linear amp control (menu 060, value 0003)
         }
         if (constexpr bool targetRxAnt = true; state.rxAnt.load(std::memory_order_relaxed) != targetRxAnt ||
