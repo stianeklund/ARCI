@@ -99,8 +99,8 @@ void setUpTestRadioManager()
     state.catPorts[radio::CatPort::Display].aiMode.store(radio::AiMode::On);
 
     // General isolation for band/memory tests.
-    state.bandNumber.store(0);
-    state.memoryChannel.store(0);
+    state.vfo.bandNumber.store(0);
+    state.memory.memoryChannel.store(0);
 }
 
 void tearDownTestRadioManager()
@@ -509,7 +509,7 @@ void test_AC_tuner_setting_follows_current_band()
     auto &state = testRadioManager->getState();
     const bool previousPowerOn = state.powerOn.load();
     state.powerOn.store(true); // the band ATU policy is only applied while powered on
-    state.currentRxVfo.store(0);
+    state.vfo.currentRxVfo.store(0);
     testRadioManager->updateVfoAFrequency(14074000); // 20 m
     state.arci.tunerConfiguredBands.store(0);
     state.arci.tunerEnabledBands.store(0);
@@ -541,11 +541,11 @@ void test_AC_tune_start_enables_band_and_does_not_block_band_change()
     auto &state = testRadioManager->getState();
     const bool previousPowerOn = state.powerOn.load();
     state.powerOn.store(true); // the band ATU policy is only applied while powered on
-    state.currentRxVfo.store(0);
+    state.vfo.currentRxVfo.store(0);
     testRadioManager->updateVfoAFrequency(14074000); // 20 m
     state.arci.tunerConfiguredBands.store(0);
     state.arci.tunerEnabledBands.store(0);
-    state.atTuning.store(false);
+    state.tx.atTuning.store(false);
     mockRadioSerial.sentMessages.clear();
 
     // The panel's long press sends AC111; it must record that this band uses ATU.
@@ -553,14 +553,14 @@ void test_AC_tune_start_enables_band_and_does_not_block_band_change()
     const uint16_t twentyMeters = static_cast<uint16_t>(1U << 4);
     TEST_ASSERT_EQUAL_UINT16(twentyMeters, state.arci.tunerConfiguredBands.load());
     TEST_ASSERT_EQUAL_UINT16(twentyMeters, state.arci.tunerEnabledBands.load());
-    TEST_ASSERT_TRUE(state.atTuning.load());
+    TEST_ASSERT_TRUE(state.tx.atTuning.load());
 
     // An ATU completion response is optional. The later band policy uses AC...0
     // directly, so it is not blocked by the unresolved AC111 tune action.
     mockRadioSerial.sentMessages.clear();
     testRadioManager->updateVfoAFrequency(7100000);
     TEST_ASSERT_EQUAL_STRING("AC000;", mockRadioSerial.sentMessages.back().c_str());
-    TEST_ASSERT_FALSE(state.atTuning.load());
+    TEST_ASSERT_FALSE(state.tx.atTuning.load());
     state.powerOn.store(previousPowerOn);
     tearDownTestRadioManager();
 }
@@ -574,26 +574,26 @@ void test_AC_tuner_setting_not_applied_while_powered_off()
     auto &state = testRadioManager->getState();
     const bool previousPowerOn = state.powerOn.load();
     const uint16_t twentyMeters = static_cast<uint16_t>(1U << 4);
-    state.currentRxVfo.store(0);
+    state.vfo.currentRxVfo.store(0);
     state.powerOn.store(false);
     testRadioManager->updateVfoAFrequency(14074000); // 20 m
     state.arci.tunerConfiguredBands.store(twentyMeters);
     state.arci.tunerEnabledBands.store(twentyMeters);
-    state.txAtIn.store(false);
+    state.tx.txAtIn.store(false);
     testRadioManager->clearCommandCache();
     mockRadioSerial.sentMessages.clear();
 
     testRadioManager->applyCurrentBandTunerSetting();
     TEST_ASSERT_TRUE_MESSAGE(mockRadioSerial.sentMessages.empty(), "No AC set while the radio is off");
     TEST_ASSERT_TRUE(state.commandCache.get("AC") == 0);
-    TEST_ASSERT_FALSE(state.txAtIn.load());
+    TEST_ASSERT_FALSE(state.tx.txAtIn.load());
 
     // Power-on (boot sequence) applies the saved policy.
     state.powerOn.store(true);
     testRadioManager->applyCurrentBandTunerSetting();
     TEST_ASSERT_FALSE(mockRadioSerial.sentMessages.empty());
     TEST_ASSERT_EQUAL_STRING("AC010;", mockRadioSerial.sentMessages.back().c_str());
-    TEST_ASSERT_TRUE(state.txAtIn.load());
+    TEST_ASSERT_TRUE(state.tx.txAtIn.load());
 
     state.powerOn.store(previousPowerOn);
     tearDownTestRadioManager();
@@ -873,10 +873,10 @@ void setUpAutoFilterScenario(const uint8_t rxVfo, const int initialFilter)
 {
     auto &state = testRadioManager->getState();
     state.arci.autoFilterBSplitCw.store(false);
-    state.currentTxVfo.store(rxVfo == 0 ? 1 : 0); // opposite VFO -> split active
+    state.vfo.currentTxVfo.store(rxVfo == 0 ? 1 : 0); // opposite VFO -> split active
     testRadioManager->updateRxVfo(rxVfo);
     testRadioManager->updateMode(3); // CW
-    state.ifFilter.store(initialFilter);
+    state.rx.ifFilter.store(initialFilter);
     testRadioManager->resetMockSerials();
 }
 
@@ -900,7 +900,7 @@ void test_uiff_enable_applies_filter_immediately()
 
     TEST_ASSERT_TRUE(testRadioManager->getState().arci.autoFilterBSplitCw.load());
     TEST_ASSERT_TRUE(sentFilterCommand("FL2;"));
-    TEST_ASSERT_EQUAL_INT(2, testRadioManager->getState().ifFilter.load());
+    TEST_ASSERT_EQUAL_INT(2, testRadioManager->getState().rx.ifFilter.load());
 
     testRadioManager->getState().arci.autoFilterBSplitCw.store(false);
     tearDownTestRadioManager();
@@ -914,17 +914,17 @@ void test_uiff_filter_follows_rx_vfo()
     testRadioManager->resetMockSerials();
 
     // Move RX to VFO A with TX on VFO B -> still split
-    testRadioManager->getState().currentTxVfo.store(1);
+    testRadioManager->getState().vfo.currentTxVfo.store(1);
     testRadioManager->updateRxVfo(0);
     TEST_ASSERT_TRUE(sentFilterCommand("FL1;"));
-    TEST_ASSERT_EQUAL_INT(1, testRadioManager->getState().ifFilter.load());
+    TEST_ASSERT_EQUAL_INT(1, testRadioManager->getState().rx.ifFilter.load());
 
     // Back to VFO B
     testRadioManager->resetMockSerials();
-    testRadioManager->getState().currentTxVfo.store(0);
+    testRadioManager->getState().vfo.currentTxVfo.store(0);
     testRadioManager->updateRxVfo(1);
     TEST_ASSERT_TRUE(sentFilterCommand("FL2;"));
-    TEST_ASSERT_EQUAL_INT(2, testRadioManager->getState().ifFilter.load());
+    TEST_ASSERT_EQUAL_INT(2, testRadioManager->getState().rx.ifFilter.load());
 
     testRadioManager->getState().arci.autoFilterBSplitCw.store(false);
     tearDownTestRadioManager();
@@ -942,7 +942,7 @@ void test_uiff_leaving_split_does_not_revert_filter()
     testRadioManager->updateSplitEnabled(false);
 
     TEST_ASSERT_FALSE(sentAnyFilterCommand());
-    TEST_ASSERT_EQUAL_INT(2, testRadioManager->getState().ifFilter.load());
+    TEST_ASSERT_EQUAL_INT(2, testRadioManager->getState().rx.ifFilter.load());
 
     testRadioManager->getState().arci.autoFilterBSplitCw.store(false);
     tearDownTestRadioManager();
@@ -954,12 +954,12 @@ void test_uiff_disabled_never_changes_filter()
     setUpAutoFilterScenario(1, 1); // RX on VFO B, filter A, policy disabled
 
     testRadioManager->updateRxVfo(0);
-    testRadioManager->getState().currentTxVfo.store(0);
+    testRadioManager->getState().vfo.currentTxVfo.store(0);
     testRadioManager->updateRxVfo(1);
     testRadioManager->updateMode(3);
 
     TEST_ASSERT_FALSE(sentAnyFilterCommand());
-    TEST_ASSERT_EQUAL_INT(1, testRadioManager->getState().ifFilter.load());
+    TEST_ASSERT_EQUAL_INT(1, testRadioManager->getState().rx.ifFilter.load());
     tearDownTestRadioManager();
 }
 
@@ -973,7 +973,7 @@ void test_uiff_cw_rev_also_triggers()
     testRadioManager->updateMode(7); // CW-REV
 
     TEST_ASSERT_TRUE(sentFilterCommand("FL2;"));
-    TEST_ASSERT_EQUAL_INT(2, testRadioManager->getState().ifFilter.load());
+    TEST_ASSERT_EQUAL_INT(2, testRadioManager->getState().rx.ifFilter.load());
 
     testRadioManager->getState().arci.autoFilterBSplitCw.store(false);
     tearDownTestRadioManager();
@@ -1059,7 +1059,7 @@ void test_IS_set_uses_radio_rounding_and_mode()
         return std::find(serial.sentMessages.begin(), serial.sentMessages.end(), frame) != serial.sentMessages.end();
     };
 
-    state.mode.store(3); // CW
+    state.vfo.mode.store(3); // CW
     mockRadioSerial.clearSentMessages();
     testRadioManager->getLocalCATHandler().parseMessage("IS 0633;");
     testRadioManager->getLocalCATHandler().parseMessage("IS 0000;");
@@ -1067,22 +1067,22 @@ void test_IS_set_uses_radio_rounding_and_mode()
     TEST_ASSERT_TRUE(sent(mockRadioSerial, "IS 0600;"));
     TEST_ASSERT_TRUE(sent(mockRadioSerial, "IS 0300;"));
     TEST_ASSERT_TRUE(sent(mockRadioSerial, "IS 1000;"));
-    TEST_ASSERT_EQUAL_INT(1000, state.ifShiftValue.load());
+    TEST_ASSERT_EQUAL_INT(1000, state.rx.ifShiftValue.load());
 
     testRadioManager->getLocalCATHandler().parseMessage("IS 0633;");
     mockUsbSerial.clearSentMessages();
     testRadioManager->getLocalCATHandler().parseMessage("IS;");
     TEST_ASSERT_TRUE_MESSAGE(sent(mockUsbSerial, "IS 0600;"), "cached IS must be the applied 600 Hz");
 
-    state.mode.store(2); // USB
+    state.vfo.mode.store(2); // USB
     mockRadioSerial.clearSentMessages();
     mockUsbSerial.clearSentMessages();
     testRadioManager->getLocalCATHandler().parseMessage("IS 0500;");
     TEST_ASSERT_FALSE(sent(mockRadioSerial, "IS 0500;"));
     TEST_ASSERT_TRUE(sent(mockUsbSerial, "?;"));
-    TEST_ASSERT_EQUAL_INT(600, state.ifShiftValue.load());
+    TEST_ASSERT_EQUAL_INT(600, state.rx.ifShiftValue.load());
 
-    state.mode.store(-1); // unknown: left to the radio
+    state.vfo.mode.store(-1); // unknown: left to the radio
     mockRadioSerial.clearSentMessages();
     testRadioManager->getLocalCATHandler().parseMessage("IS 0500;");
     TEST_ASSERT_TRUE(sent(mockRadioSerial, "IS 0500;"));
@@ -1261,28 +1261,30 @@ void test_NT_notch_commands()
 
     // Test SET with mode only (P1) - Auto notch
     testRadioManager->getLocalCATHandler().parseMessage("NT10;");
-    TEST_ASSERT_EQUAL_INT_MESSAGE(1, testRadioManager->getState().notchFilterMode, "NT10; should set mode to 1 (Auto)");
-    TEST_ASSERT_EQUAL_INT_MESSAGE(0, testRadioManager->getState().notchFilterBandwidth,
+    TEST_ASSERT_EQUAL_INT_MESSAGE(1, testRadioManager->getState().rx.notchFilterMode,
+                                  "NT10; should set mode to 1 (Auto)");
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, testRadioManager->getState().rx.notchFilterBandwidth,
                                   "NT10; should set bandwidth to 0");
 
     // Test SET Manual Normal (mode=2, bw=0)
     testRadioManager->getLocalCATHandler().parseMessage("NT20;");
-    TEST_ASSERT_EQUAL_INT_MESSAGE(2, testRadioManager->getState().notchFilterMode,
+    TEST_ASSERT_EQUAL_INT_MESSAGE(2, testRadioManager->getState().rx.notchFilterMode,
                                   "NT20; should set mode to 2 (Manual)");
-    TEST_ASSERT_EQUAL_INT_MESSAGE(0, testRadioManager->getState().notchFilterBandwidth,
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, testRadioManager->getState().rx.notchFilterBandwidth,
                                   "NT20; should set bandwidth to 0 (Normal)");
 
     // CRITICAL: Test SET Manual Wide (mode=2, bw=1) - this was the bug!
     testRadioManager->getLocalCATHandler().parseMessage("NT21;");
-    TEST_ASSERT_EQUAL_INT_MESSAGE(2, testRadioManager->getState().notchFilterMode,
+    TEST_ASSERT_EQUAL_INT_MESSAGE(2, testRadioManager->getState().rx.notchFilterMode,
                                   "NT21; should set mode to 2 (Manual)");
-    TEST_ASSERT_EQUAL_INT_MESSAGE(1, testRadioManager->getState().notchFilterBandwidth,
+    TEST_ASSERT_EQUAL_INT_MESSAGE(1, testRadioManager->getState().rx.notchFilterBandwidth,
                                   "NT21; should set bandwidth to 1 (Wide) - P2 must be parsed as separate param!");
 
     // Test SET OFF
     testRadioManager->getLocalCATHandler().parseMessage("NT00;");
-    TEST_ASSERT_EQUAL_INT_MESSAGE(0, testRadioManager->getState().notchFilterMode, "NT00; should set mode to 0 (OFF)");
-    TEST_ASSERT_EQUAL_INT_MESSAGE(0, testRadioManager->getState().notchFilterBandwidth,
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, testRadioManager->getState().rx.notchFilterMode,
+                                  "NT00; should set mode to 0 (OFF)");
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, testRadioManager->getState().rx.notchFilterBandwidth,
                                   "NT00; should set bandwidth to 0");
 
     tearDownTestRadioManager();
@@ -1345,12 +1347,12 @@ void test_processor_and_data_modes_are_mutually_exclusive()
 
     // A CAT DATA request must turn PROC off before it enables DATA.
     testRadioManager->getLocalCATHandler().parseMessage("PR1;");
-    TEST_ASSERT_TRUE(testRadioManager->getState().processor.load());
+    TEST_ASSERT_TRUE(testRadioManager->getState().tx.processor.load());
     mockRadioSerial.sentMessages.clear();
 
     testRadioManager->getLocalCATHandler().parseMessage("DA1;");
     TEST_ASSERT_EQUAL(1, testRadioManager->getDataMode());
-    TEST_ASSERT_FALSE(testRadioManager->getState().processor.load());
+    TEST_ASSERT_FALSE(testRadioManager->getState().tx.processor.load());
 
     bool sawProcessorOff = false;
     bool sawDataOnAfterProcessorOff = false;
@@ -1363,7 +1365,7 @@ void test_processor_and_data_modes_are_mutually_exclusive()
     // A CAT PROC request must similarly turn DATA off first.
     mockRadioSerial.sentMessages.clear();
     testRadioManager->getLocalCATHandler().parseMessage("PR1;");
-    TEST_ASSERT_TRUE(testRadioManager->getState().processor.load());
+    TEST_ASSERT_TRUE(testRadioManager->getState().tx.processor.load());
     TEST_ASSERT_EQUAL(0, testRadioManager->getDataMode());
 
     bool sawDataOff = false;
@@ -1544,7 +1546,7 @@ void test_SM_S_meter_commands()
     // be served from the unsolicited stream cache while the radio is in AI2.
     state.aiMode.store(2);
     state.catPorts[radio::CatPort::UsbCdc0].aiMode.store(radio::AiMode::Off);
-    state.meterSmRaw.store(12);
+    state.meters.meterSmRaw.store(12);
     testRadioManager->getLocalCATHandler().parseMessage("SM0;");
     TEST_ASSERT_TRUE_MESSAGE(mockRadioSerial.sentMessages.empty(), "Physical AI2 must suppress SM0 radio polling");
     TEST_ASSERT_EQUAL_UINT32(1, mockUsbSerial.sentMessages.size());
@@ -1562,13 +1564,13 @@ void test_SM_S_meter_commands()
 
     // Simulate S-meter response (P2 is 0-30 dots, zero-padded to 4 digits)
     testRadioManager->getRemoteCATHandler().parseMessage("SM00015;");
-    TEST_ASSERT_EQUAL_INT(15, state.meterSmRaw.load());
+    TEST_ASSERT_EQUAL_INT(15, state.meters.meterSmRaw.load());
     TEST_ASSERT_EQUAL_UINT32(1, mockUsbSerial.sentMessages.size());
     TEST_ASSERT_EQUAL_STRING("SM00015;", mockUsbSerial.sentMessages.back().c_str());
 
     // P2 tops out at 30 dots: an out-of-range answer stores nothing and is not routed
     testRadioManager->getRemoteCATHandler().parseMessage("SM00050;");
-    TEST_ASSERT_EQUAL_INT(15, state.meterSmRaw.load());
+    TEST_ASSERT_EQUAL_INT(15, state.meters.meterSmRaw.load());
     TEST_ASSERT_EQUAL_UINT32(1, mockUsbSerial.sentMessages.size());
 
     // The only spec read is SM0;. A bare SM; is answered with ?; and never reaches the radio.
@@ -1919,7 +1921,7 @@ static bool enterTxTuneFromRadio(radio::RadioState &state)
     state.panelActivity.lastEncoderUs.store(0);
     state.panelActivity.vfoKnobStopUs.store(0);
     state.arci.transverterOffsetEnabled.store(false);
-    state.vfoAFrequency.store(7'000'000);
+    state.vfo.vfoAFrequency.store(7'000'000);
     testRadioManager->getRemoteCATHandler().parseMessage("TX2;");
     return state.transmitOwnership.isTransmitting();
 }
@@ -1935,7 +1937,7 @@ void test_fa_answer_during_tx_tune_updates_vfo_and_display()
 
     testRadioManager->getRemoteCATHandler().parseMessage("FA00014123000;");
 
-    const bool vfoUpdated = state.vfoAFrequency.load() == 14'123'000ULL;
+    const bool vfoUpdated = state.vfo.vfoAFrequency.load() == 14'123'000ULL;
     bool displayGotFa = false;
     for (const auto &msg : displaySerial.sentMessages) {
         displayGotFa = displayGotFa || msg == "FA00014123000;";
@@ -3348,23 +3350,23 @@ void test_rit_xit_ui_adjust_dispatches_clamped_step_once()
     setUpTestRadioManager();
     auto &state = testRadioManager->getState();
     state.powerOffRequestTime.store(0);
-    state.scanStatus.store(0);
-    state.ritOn.store(true);
+    state.memory.scanStatus.store(0);
+    state.vfo.ritOn.store(true);
 
-    state.ritXitOffset.store(100);
+    state.vfo.ritXitOffset.store(100);
     testRadioManager->enterUIMode(radio::UIControl::RitXitOffset, 100, -9999, 9999, 10);
     mockRadioSerial.sentMessages.clear();
     TEST_ASSERT_EQUAL(130, testRadioManager->adjustUIValue(3));
-    TEST_ASSERT_EQUAL(130, state.ritXitOffset.load());
+    TEST_ASSERT_EQUAL(130, state.vfo.ritXitOffset.load());
     TEST_ASSERT_EQUAL(1, mockRadioSerial.sentMessages.size());
     TEST_ASSERT_EQUAL_STRING("RU00030;", mockRadioSerial.sentMessages.front().c_str());
     testRadioManager->exitUIMode(false);
 
-    state.ritXitOffset.store(9990);
+    state.vfo.ritXitOffset.store(9990);
     testRadioManager->enterUIMode(radio::UIControl::RitXitOffset, 9990, -9999, 9999, 10);
     mockRadioSerial.sentMessages.clear();
     TEST_ASSERT_EQUAL(9999, testRadioManager->adjustUIValue(5));
-    TEST_ASSERT_EQUAL(9999, state.ritXitOffset.load());
+    TEST_ASSERT_EQUAL(9999, state.vfo.ritXitOffset.load());
     TEST_ASSERT_EQUAL_STRING("RU00009;", mockRadioSerial.sentMessages.back().c_str());
 
     mockRadioSerial.sentMessages.clear();
@@ -3372,12 +3374,12 @@ void test_rit_xit_ui_adjust_dispatches_clamped_step_once()
     TEST_ASSERT_TRUE(mockRadioSerial.sentMessages.empty());
 
     TEST_ASSERT_EQUAL(9979, testRadioManager->adjustUIValue(-2));
-    TEST_ASSERT_EQUAL(9979, state.ritXitOffset.load());
+    TEST_ASSERT_EQUAL(9979, state.vfo.ritXitOffset.load());
     TEST_ASSERT_EQUAL_STRING("RD00020;", mockRadioSerial.sentMessages.back().c_str());
     testRadioManager->exitUIMode(false);
 
-    state.ritOn.store(false);
-    state.ritXitOffset.store(0);
+    state.vfo.ritOn.store(false);
+    state.vfo.ritXitOffset.store(0);
     tearDownTestRadioManager();
 }
 

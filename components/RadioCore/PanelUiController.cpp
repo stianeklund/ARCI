@@ -210,7 +210,7 @@ int PanelUiController::adjust(const int delta)
 
     // DATA and PROC are mutually exclusive: switch PROC off before DA1 so the radio
     // is never commanded into both.
-    if (control == UIControl::DataMode && newValue == 1 && state_.processor.load()) {
+    if (control == UIControl::DataMode && newValue == 1 && state_.tx.processor.load()) {
         dispatchPanel("PR0;");
     }
 
@@ -223,15 +223,15 @@ int PanelUiController::adjust(const int delta)
     cmd[0] = '\0';
     switch (control) {
     case UIControl::Power:
-        state_.transmitPower = newValue;
+        state_.tx.transmitPower = newValue;
         std::snprintf(cmd, sizeof(cmd), "PC%03d;", newValue);
         break;
     case UIControl::NrLevel:
-        state_.nr1Level = newValue;
+        state_.rx.nr1Level = newValue;
         std::snprintf(cmd, sizeof(cmd), "RL%02d;", newValue);
         break;
     case UIControl::Nr2Speed:
-        state_.nr2Speed = newValue;
+        state_.rx.nr2Speed = newValue;
         std::snprintf(cmd, sizeof(cmd), "RL%02d;", newValue);
         break;
     case UIControl::NbLevel:
@@ -239,22 +239,22 @@ int PanelUiController::adjust(const int delta)
         break;
     case UIControl::ProcInputLevel:
         // PL carries both levels; the other one is read under the same lock.
-        state_.speechProcessorInLevel = newValue;
-        std::snprintf(cmd, sizeof(cmd), "PL%03d%03d;", newValue, state_.speechProcessorOutLevel.load());
+        state_.tx.speechProcessorInLevel = newValue;
+        std::snprintf(cmd, sizeof(cmd), "PL%03d%03d;", newValue, state_.tx.speechProcessorOutLevel.load());
         break;
     case UIControl::ProcOutputLevel:
-        state_.speechProcessorOutLevel = newValue;
-        std::snprintf(cmd, sizeof(cmd), "PL%03d%03d;", state_.speechProcessorInLevel.load(), newValue);
+        state_.tx.speechProcessorOutLevel = newValue;
+        std::snprintf(cmd, sizeof(cmd), "PL%03d%03d;", state_.tx.speechProcessorInLevel.load(), newValue);
         break;
     case UIControl::DataMode:
         std::snprintf(cmd, sizeof(cmd), "DA%d;", newValue);
         break;
     case UIControl::NotchFrequency:
-        state_.manualNotchFrequency = newValue;
+        state_.rx.manualNotchFrequency = newValue;
         std::snprintf(cmd, sizeof(cmd), "BP%03d;", newValue);
         break;
     case UIControl::IfShift:
-        state_.ifShiftValue.store(newValue);
+        state_.rx.ifShiftValue.store(newValue);
         std::snprintf(cmd, sizeof(cmd), "IS %04d;", newValue);
         break;
     case UIControl::RitXitOffset: {
@@ -265,11 +265,11 @@ int PanelUiController::adjust(const int delta)
         break;
     }
     case UIControl::KeyingSpeed:
-        state_.keyingSpeed = newValue;
+        state_.cw.keyingSpeed = newValue;
         std::snprintf(cmd, sizeof(cmd), "KS%03d;", newValue);
         break;
     case UIControl::CwCarrierLevel:
-        state_.carrierLevel = newValue;
+        state_.tx.carrierLevel = newValue;
         std::snprintf(cmd, sizeof(cmd), "CG%03d;", newValue);
         break;
     default:
@@ -325,15 +325,15 @@ void PanelUiController::setFilterWidth(const int delta)
     }
 
     // The radio's answer updates the cached width. LSB/USB/AM use setHighCut/setLowCut.
-    const int8_t mode = state_.mode.load();
+    const int8_t mode = state_.vfo.mode.load();
     int width = -1;
     if (isCw(mode)) {
-        width = stepCwBandwidthHz(state_.dspFilterBandwidth.load(), delta);
+        width = stepCwBandwidthHz(state_.rx.dspFilterBandwidth.load(), delta);
     } else if (mode == MODE_FSK || mode == MODE_FSK_R) {
-        width = stepFskBandwidthHz(state_.dspFilterBandwidth.load(), delta);
+        width = stepFskBandwidthHz(state_.rx.dspFilterBandwidth.load(), delta);
     } else if (mode == MODE_FM) {
         // FW0000 normal, FW0001 narrow.
-        width = state_.dspFilterBandwidth.load();
+        width = state_.rx.dspFilterBandwidth.load();
         if (delta > 0 && width == 1) {
             width = 0;
         }
@@ -357,7 +357,7 @@ void PanelUiController::setIfShift(const int valueHz)
         return;
     }
 
-    if (const int8_t mode = state_.mode.load(); !isCw(mode)) {
+    if (const int8_t mode = state_.vfo.mode.load(); !isCw(mode)) {
         ESP_LOGW(TAG, "IF Shift only available in CW/CW-R modes (current mode: %d)", mode);
         return;
     }
@@ -384,7 +384,7 @@ void PanelUiController::resetIfShift()
     if (!lock.owns_lock()) {
         return;
     }
-    if (!isCw(state_.mode.load())) {
+    if (!isCw(state_.vfo.mode.load())) {
         return;
     }
     // Center the passband on the CW pitch (EX040, cached by the EX sweep). Before
@@ -401,12 +401,12 @@ void PanelUiController::resetIfShift()
 
 void PanelUiController::setHighCut(const int delta)
 {
-    stepCut("SH", state_.receiveHighCut, delta);
+    stepCut("SH", state_.rx.receiveHighCut, delta);
 }
 
 void PanelUiController::setLowCut(const int delta)
 {
-    stepCut("SL", state_.receiveLowCut, delta);
+    stepCut("SL", state_.rx.receiveLowCut, delta);
 }
 
 void PanelUiController::stepCut(const char *prefix, const std::atomic<int> &current, const int delta)

@@ -91,7 +91,7 @@ bool UICommandHandler::handleUIPC(const RadioCommand &cmd, RadioManager &rm) con
         // Query: return current UI power value or cached PC value
         const int value = rm.uiState().isActive() && rm.uiState().getActiveControl() == UIControl::Power
                               ? rm.uiState().currentValue.load()
-                              : state.transmitPower.load();
+                              : state.tx.transmitPower.load();
         const std::string response = formatUIPC(value);
         sendToDisplayOnly(response, rm);
         return true;
@@ -137,7 +137,7 @@ bool UICommandHandler::handleUIML(const RadioCommand &cmd, RadioManager &rm) con
     if (isQuery(cmd)) {
         const int value = rm.uiState().isActive() && rm.uiState().getActiveControl() == UIControl::CarrierLevel
                               ? rm.uiState().currentValue.load()
-                              : state.txMonitorLevel.load();
+                              : state.tx.txMonitorLevel.load();
         const std::string response = formatUIML(value);
         sendToDisplayOnly(response, rm);
         return true;
@@ -180,18 +180,18 @@ bool UICommandHandler::handleUICG(const RadioCommand &cmd, RadioManager &rm) con
     if (isQuery(cmd)) {
         // A bare UICG; from the display is the trigger to enter the CW carrier UI mode,
         // mirroring the panel PROC-button long-press. Only meaningful in CW/CW-R.
-        const int mode = state.mode.load(std::memory_order_relaxed);
+        const int mode = state.vfo.mode.load(std::memory_order_relaxed);
         const bool alreadyActive =
             rm.uiState().isActive() && rm.uiState().getActiveControl() == UIControl::CwCarrierLevel;
 
         if ((mode == 3 || mode == 7) && !alreadyActive) {
-            const int level = state.carrierLevel;
+            const int level = state.tx.carrierLevel;
             ESP_LOGI(TAG, "UICG query in CW - entering CW carrier UI mode (level=%d)", level);
             rm.enterUIMode(UIControl::CwCarrierLevel, level, 0, 100, 1); // emits initial UICG
             return true;
         }
 
-        const int value = alreadyActive ? rm.uiState().currentValue.load() : state.carrierLevel.load();
+        const int value = alreadyActive ? rm.uiState().currentValue.load() : state.tx.carrierLevel.load();
         sendToDisplayOnly(formatUICG(value), rm);
         return true;
     }
@@ -233,7 +233,7 @@ bool UICommandHandler::handleUIRL(const RadioCommand &cmd, RadioManager &rm) con
     if (isQuery(cmd)) {
         const int value = rm.uiState().isActive() && rm.uiState().getActiveControl() == UIControl::NrLevel
                               ? rm.uiState().currentValue.load()
-                              : state.nr1Level.load();
+                              : state.rx.nr1Level.load();
         const std::string response = formatUIRL(value);
         sendToDisplayOnly(response, rm);
         return true;
@@ -276,7 +276,7 @@ bool UICommandHandler::handleUIRS(const RadioCommand &cmd, RadioManager &rm) con
     if (isQuery(cmd)) {
         const int value = rm.uiState().isActive() && rm.uiState().getActiveControl() == UIControl::Nr2Speed
                               ? rm.uiState().currentValue.load()
-                              : state.nr2Speed.load();
+                              : state.rx.nr2Speed.load();
         const std::string response = formatUIRS(value);
         sendToDisplayOnly(response, rm);
         return true;
@@ -319,7 +319,7 @@ bool UICommandHandler::handleUINL(const RadioCommand &cmd, RadioManager &rm) con
     if (isQuery(cmd)) {
         const int value = rm.uiState().isActive() && rm.uiState().getActiveControl() == UIControl::NbLevel
                               ? rm.uiState().currentValue.load()
-                              : state.noiseBlankerLevel.load();
+                              : state.rx.noiseBlankerLevel.load();
         const std::string response = formatUINL(value);
         sendToDisplayOnly(response, rm);
         return true;
@@ -362,7 +362,7 @@ bool UICommandHandler::handleUIPI(const RadioCommand &cmd, RadioManager &rm) con
     if (isQuery(cmd)) {
         const int value = rm.uiState().isActive() && rm.uiState().getActiveControl() == UIControl::ProcInputLevel
                               ? rm.uiState().currentValue.load()
-                              : state.speechProcessorInLevel.load();
+                              : state.tx.speechProcessorInLevel.load();
         const std::string response = formatUIPI(value);
         sendToDisplayOnly(response, rm);
         return true;
@@ -405,7 +405,7 @@ bool UICommandHandler::handleUIPO(const RadioCommand &cmd, RadioManager &rm) con
     if (isQuery(cmd)) {
         const int value = rm.uiState().isActive() && rm.uiState().getActiveControl() == UIControl::ProcOutputLevel
                               ? rm.uiState().currentValue.load()
-                              : state.speechProcessorOutLevel.load();
+                              : state.tx.speechProcessorOutLevel.load();
         const std::string response = formatUIPO(value);
         sendToDisplayOnly(response, rm);
         return true;
@@ -448,7 +448,7 @@ bool UICommandHandler::handleUINF(const RadioCommand &cmd, RadioManager &rm) con
     if (isQuery(cmd)) {
         const int value = rm.uiState().isActive() && rm.uiState().getActiveControl() == UIControl::NotchFrequency
                               ? rm.uiState().currentValue.load()
-                              : state.manualNotchFrequency.load();
+                              : state.rx.manualNotchFrequency.load();
         const std::string response = formatUINF(value);
         sendToDisplayOnly(response, rm);
         return true;
@@ -491,7 +491,7 @@ bool UICommandHandler::handleUIIS(const RadioCommand &cmd, RadioManager &rm) con
     if (isQuery(cmd)) {
         const int value = rm.uiState().isActive() && rm.uiState().getActiveControl() == UIControl::IfShift
                               ? rm.uiState().currentValue.load()
-                              : state.ifShiftValue.load();
+                              : state.rx.ifShiftValue.load();
         const std::string response = formatUIIS(value);
         sendToDisplayOnly(response, rm);
         return true;
@@ -534,7 +534,7 @@ bool UICommandHandler::handleUIDA(const RadioCommand &cmd, RadioManager &rm) con
     if (isQuery(cmd)) {
         const int value = rm.uiState().isActive() && rm.uiState().getActiveControl() == UIControl::DataMode
                               ? rm.uiState().currentValue.load()
-                              : state.dataMode.load();
+                              : state.vfo.dataMode.load();
         const std::string response = formatUIDA(value);
         sendToDisplayOnly(response, rm);
         return true;
@@ -578,7 +578,7 @@ bool UICommandHandler::handleUIRI(const RadioCommand &cmd, RadioManager &rm) con
     if (isQuery(cmd)) {
         const int value = rm.uiState().isActive() && rm.uiState().getActiveControl() == UIControl::RitXitOffset
                               ? rm.uiState().currentValue.load()
-                              : state.ritXitOffset.load();
+                              : state.vfo.ritXitOffset.load();
         const std::string response = formatUIRI(value);
         sendToDisplayOnly(response, rm);
         return true;
@@ -908,7 +908,7 @@ bool UICommandHandler::handleUIKS(const RadioCommand &cmd, RadioManager &rm) con
     if (isQuery(cmd)) {
         const int value = rm.uiState().isActive() && rm.uiState().getActiveControl() == UIControl::KeyingSpeed
                               ? rm.uiState().currentValue.load()
-                              : state.keyingSpeed.load();
+                              : state.cw.keyingSpeed.load();
         const std::string response = formatUIKS(value);
         sendToDisplayOnly(response, rm);
         return true;

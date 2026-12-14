@@ -626,7 +626,7 @@ bool FrequencyVfoCommandHandler::handleFS(const RadioCommand &cmd, ISerialChanne
         // USB/TCP queries should be answered from cached state (no radio round-trip)
         if (cmd.isCatClient()) {
             // Return current fine tune setting from state (default off if unknown)
-            const bool fine = rm.getState().fineTune;
+            const bool fine = rm.getState().vfo.fineTune;
             const std::string response = buildCommand("FS", fine ? "1" : "0");
             respondToSource(cmd, response, usbSerial, rm);
         } else {
@@ -645,7 +645,7 @@ bool FrequencyVfoCommandHandler::handleFS(const RadioCommand &cmd, ISerialChanne
         }
 
         // Update state
-        rm.getState().fineTune = (fineStep == 1);
+        rm.getState().vfo.fineTune = (fineStep == 1);
 
         if (shouldSendToRadio(cmd)) {
             const std::string cmdStr = buildCommand("FS", std::to_string(fineStep));
@@ -656,7 +656,7 @@ bool FrequencyVfoCommandHandler::handleFS(const RadioCommand &cmd, ISerialChanne
 
     if (cmd.type == CommandType::Answer) {
         if (const int fineStep = parseOnOffValue(cmd); fineStep >= 0) {
-            rm.getState().fineTune = (fineStep == 1);
+            rm.getState().vfo.fineTune = (fineStep == 1);
         }
         // Route via unified policy (forwards to USB and Display based on AI mode)
         routeAnswerResponse(cmd, cmd.originalMessage, usbSerial, rm);
@@ -673,7 +673,7 @@ bool FrequencyVfoCommandHandler::handleSP(const RadioCommand &cmd, ISerialChanne
         // USB/TCP queries should return current state immediately (no radio round-trip)
         if (cmd.isCatClient()) {
             // Tests expect SP query to reflect splitSetting, not split enabled flag
-            const uint8_t setting = rm.getState().splitSetting.load();
+            const uint8_t setting = rm.getState().vfo.splitSetting.load();
             const std::string response = buildCommand("SP", std::to_string(setting));
             respondToSource(cmd, response, usbSerial, rm);
         } else {
@@ -697,7 +697,7 @@ bool FrequencyVfoCommandHandler::handleSP(const RadioCommand &cmd, ISerialChanne
         // Only Set 1 with P1=1 starts a setting operation. Cancel ends it, and Set 2
         // confirms the shifted frequency automatically, so the status reads 0 again.
         const bool settingStarted = fields->count == 1 && fields->number(0) == 1;
-        rm.getState().splitSetting.store(static_cast<uint8_t>(settingStarted ? 1 : 0));
+        rm.getState().vfo.splitSetting.store(static_cast<uint8_t>(settingStarted ? 1 : 0));
 
         if (shouldSendToRadio(cmd)) {
             sendToRadio(radioSerial, frame->view());
@@ -712,7 +712,7 @@ bool FrequencyVfoCommandHandler::handleSP(const RadioCommand &cmd, ISerialChanne
         // 1=setting in progress); split on/off itself comes from FR/FT/IF.
         if (const std::string_view params = cat::ParserUtils::getParameters(cmd.originalMessage);
             params == "0" || params == "1") {
-            rm.getState().splitSetting.store(static_cast<uint8_t>(params[0] - '0'));
+            rm.getState().vfo.splitSetting.store(static_cast<uint8_t>(params[0] - '0'));
         }
         // Route via unified policy (forwards to USB and Display based on AI mode)
         routeAnswerResponse(cmd, cmd.originalMessage, usbSerial, rm);
@@ -937,8 +937,8 @@ bool FrequencyVfoCommandHandler::handleRitXitStep(const RadioCommand &cmd, ISeri
 {
     const std::string_view prefix = (direction == StepDirection::Up) ? "RU" : "RD";
     const auto &state = rm.getState();
-    const bool scanActive = state.scanStatus.load() != 0;
-    const bool ritXitActive = state.ritOn.load() || state.xitOn.load();
+    const bool scanActive = state.memory.scanStatus.load() != 0;
+    const bool ritXitActive = state.vfo.ritOn.load() || state.vfo.xitOn.load();
 
     if (isQuery(cmd)) {
         // Bare RU;/RD;: with scan ON it reads the scan speed; with scan OFF it moves the
@@ -1071,12 +1071,12 @@ bool FrequencyVfoCommandHandler::handleTS(const RadioCommand &cmd, ISerialChanne
             // For local queries, check if cached data is fresh
             if (isCacheFresh(rm, "TS", TTL_STATUS)) {
                 // Cache is fresh - respond with cached data immediately
-                const bool tfSetStatus = state.tfSet;
+                const bool tfSetStatus = state.vfo.tfSet;
                 const std::string response = buildCommand("TS", std::to_string(tfSetStatus ? 1 : 0));
                 respondToSource(cmd, response, usbSerial, rm);
             } else {
                 // Cache is stale - return cached data + background refresh
-                const bool tfSetStatus = state.tfSet;
+                const bool tfSetStatus = state.vfo.tfSet;
                 const std::string response = buildCommand("TS", std::to_string(tfSetStatus ? 1 : 0));
                 respondToSource(cmd, response, usbSerial, rm);
                 // Background refresh to update cache
@@ -1099,7 +1099,7 @@ bool FrequencyVfoCommandHandler::handleTS(const RadioCommand &cmd, ISerialChanne
         }
 
         // Update state
-        state.tfSet = (tfState == 1);
+        state.vfo.tfSet = (tfState == 1);
 
         // Update cache timestamp when state changes
         const uint64_t currentTime = esp_timer_get_time();
@@ -1118,7 +1118,7 @@ bool FrequencyVfoCommandHandler::handleTS(const RadioCommand &cmd, ISerialChanne
         const int tfState = parseOnOffValue(cmd);
         if (tfState >= 0) {
             // Update state from radio response
-            state.tfSet = (tfState == 1);
+            state.vfo.tfSet = (tfState == 1);
 
             // Update cache timestamp for AI mode compatibility
             const uint64_t currentTime = esp_timer_get_time();
@@ -1337,13 +1337,13 @@ bool FrequencyVfoCommandHandler::handleCH(const RadioCommand &cmd, ISerialChanne
             // Update display immediately with calculated frequency (like UP/DN commands in EncoderHandler)
             auto &state = rm.getState();
             const bool isTxActive = state.transmitOwnership.isTransmitting();
-            const uint8_t currentRxVfo = state.currentRxVfo.load();
-            const uint8_t currentTxVfo = state.currentTxVfo.load();
+            const uint8_t currentRxVfo = state.vfo.currentRxVfo.load();
+            const uint8_t currentTxVfo = state.vfo.currentTxVfo.load();
             const uint8_t activeVfo = isTxActive ? currentTxVfo : currentRxVfo;
             const bool tuneVfoB = (activeVfo == 1);
 
             // Get current frequency
-            const uint64_t currentFreq = tuneVfoB ? state.vfoBFrequency.load() : state.vfoAFrequency.load();
+            const uint64_t currentFreq = tuneVfoB ? state.vfo.vfoBFrequency.load() : state.vfo.vfoAFrequency.load();
 
             // Use 5 kHz as default step size for MULTI/CH control
             // NOTE: The actual step size is configurable via Menu 016-019 (EX016-EX019)

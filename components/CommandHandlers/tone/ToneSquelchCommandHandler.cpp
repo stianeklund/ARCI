@@ -28,7 +28,7 @@ bool ToneSquelchCommandHandler::handleCommand(const RadioCommand &command, ISeri
             // Use same TTL as TN since they share state
             return handleLocalQueryStandard(
                 command, radioSerial, usbSerial, radioManager, "CN", TTL_STATUS,
-                [](const RadioState &st) { return formatResponse2D("CN", static_cast<int>(st.toneFrequency)); });
+                [](const RadioState &st) { return formatResponse2D("CN", static_cast<int>(st.tone.toneFrequency)); });
         }
 
         if (isSet(command)) {
@@ -38,7 +38,7 @@ bool ToneSquelchCommandHandler::handleCommand(const RadioCommand &command, ISeri
                 return false;
             }
             auto &state = radioManager.getState();
-            state.toneFrequency = static_cast<uint8_t>(toneNumber);
+            state.tone.toneFrequency = static_cast<uint8_t>(toneNumber);
             if (shouldSendToRadio(command)) {
                 sendToRadio(radioSerial, formatResponse2D("CN", toneNumber));
             }
@@ -49,7 +49,7 @@ bool ToneSquelchCommandHandler::handleCommand(const RadioCommand &command, ISeri
             int toneNumber = parseToneNumber(command);
             if (toneNumber >= MIN_TONE_NUMBER && toneNumber <= MAX_TONE_NUMBER) {
                 auto &state = radioManager.getState();
-                state.toneFrequency = static_cast<uint8_t>(toneNumber);
+                state.tone.toneFrequency = static_cast<uint8_t>(toneNumber);
                 radioManager.getState().commandCache.record("CN", esp_timer_get_time());
                 routeAnswerResponse(command, formatResponse2D("CN", toneNumber), usbSerial, radioManager);
             }
@@ -80,13 +80,13 @@ bool ToneSquelchCommandHandler::handleTO(const RadioCommand &command, ISerialCha
             if (isCacheFresh(radioManager, "TO", TTL_STATUS)) {
                 // Cache is fresh - respond with cached data immediately
                 auto &state = radioManager.getState();
-                int currentTone = state.toneState;
+                int currentTone = state.tone.toneState;
                 std::string response = buildCommand("TO", std::to_string(currentTone));
                 respondToSource(command, response, usbSerial, radioManager);
             } else {
                 // Cache is stale - check if we have valid cached data
                 auto &state = radioManager.getState();
-                int currentTone = state.toneState;
+                int currentTone = state.tone.toneState;
                 if (currentTone >= 0 && currentTone <= 2) {
                     // Have valid cached data - return immediately + background refresh
                     std::string response = buildCommand("TO", std::to_string(currentTone));
@@ -114,7 +114,7 @@ bool ToneSquelchCommandHandler::handleTO(const RadioCommand &command, ISerialCha
 
         // Update state
         auto &state = radioManager.getState();
-        state.toneState = toneState;
+        state.tone.toneState = toneState;
 
         // Update cache timestamp when state changes
         uint64_t currentTime = esp_timer_get_time();
@@ -134,7 +134,7 @@ bool ToneSquelchCommandHandler::handleTO(const RadioCommand &command, ISerialCha
         if (toneState >= 0) {
             // Update state from radio response
             auto &state = radioManager.getState();
-            state.toneState = toneState;
+            state.tone.toneState = toneState;
 
             // Update cache timestamp for AI mode compatibility
             uint64_t currentTime = esp_timer_get_time();
@@ -158,7 +158,7 @@ bool ToneSquelchCommandHandler::handleTN(const RadioCommand &command, ISerialCha
         // Tone frequency changes infrequently - use 5s TTL
         return handleLocalQueryStandard(
             command, radioSerial, usbSerial, radioManager, "TN", TTL_STATUS,
-            [](const RadioState &st) { return formatResponse2D("TN", static_cast<int>(st.toneFrequency)); });
+            [](const RadioState &st) { return formatResponse2D("TN", static_cast<int>(st.tone.toneFrequency)); });
     }
 
     if (isSet(command)) {
@@ -170,7 +170,7 @@ bool ToneSquelchCommandHandler::handleTN(const RadioCommand &command, ISerialCha
 
         // Update local state
         auto &state = radioManager.getState();
-        state.toneFrequency = static_cast<uint8_t>(toneNumber);
+        state.tone.toneFrequency = static_cast<uint8_t>(toneNumber);
 
         if (shouldSendToRadio(command)) {
             sendToRadio(radioSerial, formatResponse2D("TN", toneNumber));
@@ -185,7 +185,7 @@ bool ToneSquelchCommandHandler::handleTN(const RadioCommand &command, ISerialCha
         if (toneNumber >= MIN_TONE_NUMBER && toneNumber <= MAX_TONE_NUMBER) {
             // Update state from radio response
             auto &state = radioManager.getState();
-            state.toneFrequency = static_cast<uint8_t>(toneNumber);
+            state.tone.toneFrequency = static_cast<uint8_t>(toneNumber);
             radioManager.getState().commandCache.record("TN", esp_timer_get_time());
             routeAnswerResponse(command, formatResponse2D("TN", toneNumber), usbSerial, radioManager);
         }

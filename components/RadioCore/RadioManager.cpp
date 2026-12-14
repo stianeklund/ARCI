@@ -276,12 +276,12 @@ bool RadioManager::updateVfoAFrequency(const uint64_t frequency)
     }
 
     const uint64_t currentTime = getCurrentTimestamp();
-    const uint64_t oldFreq = state_.vfoAFrequency.exchange(frequency);
+    const uint64_t oldFreq = state_.vfo.vfoAFrequency.exchange(frequency);
     state_.commandCache.record("FA", currentTime);
 
     if (oldFreq != frequency) {
         ESP_LOGD(RadioManager::TAG, "VFO A frequency updated: %llu -> %llu", oldFreq, frequency);
-        if (state_.currentRxVfo.load(std::memory_order_relaxed) == 0) {
+        if (state_.vfo.currentRxVfo.load(std::memory_order_relaxed) == 0) {
             applyCurrentBandTunerSetting();
         }
         return true;
@@ -297,12 +297,12 @@ bool RadioManager::updateVfoBFrequency(const uint64_t frequency)
     }
 
     const uint64_t currentTime = getCurrentTimestamp();
-    const uint64_t oldFreq = state_.vfoBFrequency.exchange(frequency);
+    const uint64_t oldFreq = state_.vfo.vfoBFrequency.exchange(frequency);
     state_.commandCache.record("FB", currentTime);
 
     if (oldFreq != frequency) {
         ESP_LOGD(RadioManager::TAG, "VFO B frequency updated: %llu -> %llu", oldFreq, frequency);
-        if (state_.currentRxVfo.load(std::memory_order_relaxed) == 1) {
+        if (state_.vfo.currentRxVfo.load(std::memory_order_relaxed) == 1) {
             applyCurrentBandTunerSetting();
         }
         return true;
@@ -375,8 +375,8 @@ void RadioManager::refreshDisplayFrequencies() const
         return;
     }
 
-    const uint64_t baseFreqA = state_.vfoAFrequency.load();
-    const uint64_t baseFreqB = state_.vfoBFrequency.load();
+    const uint64_t baseFreqA = state_.vfo.vfoAFrequency.load();
+    const uint64_t baseFreqB = state_.vfo.vfoBFrequency.load();
 
     const uint64_t displayFreqA = baseToDisplayFrequency(baseFreqA);
     const uint64_t displayFreqB = baseToDisplayFrequency(baseFreqB);
@@ -397,7 +397,7 @@ bool RadioManager::updateMode(const int mode)
         return false;
     }
 
-    const int8_t oldMode = state_.mode.exchange(static_cast<int8_t>(mode));
+    const int8_t oldMode = state_.vfo.mode.exchange(static_cast<int8_t>(mode));
     const uint64_t currentTime = getCurrentTimestamp();
     state_.commandCache.record("MD", currentTime);
 
@@ -416,7 +416,7 @@ bool RadioManager::updateDataMode(const int dataMode)
         return false;
     }
 
-    const int8_t oldDataMode = state_.dataMode.exchange(static_cast<int8_t>(dataMode));
+    const int8_t oldDataMode = state_.vfo.dataMode.exchange(static_cast<int8_t>(dataMode));
     // Update cache timestamp for DA to enable immediate cached replies
     const uint64_t currentTime = getCurrentTimestamp();
     state_.commandCache.record("DA", currentTime);
@@ -435,7 +435,7 @@ bool RadioManager::updateRxVfo(const int vfo)
         return false;
     }
 
-    if (const uint8_t oldVfo = state_.currentRxVfo.exchange(static_cast<uint8_t>(vfo)); oldVfo != vfo) {
+    if (const uint8_t oldVfo = state_.vfo.currentRxVfo.exchange(static_cast<uint8_t>(vfo)); oldVfo != vfo) {
         ESP_LOGD(RadioManager::TAG, "RX VFO updated: %d -> %d", oldVfo, vfo);
 
         // Do not automatically synchronize split flag from VFO state
@@ -456,7 +456,7 @@ bool RadioManager::updateTxVfo(const int vfo)
         return false;
     }
 
-    if (const uint8_t oldVfo = state_.currentTxVfo.exchange(static_cast<uint8_t>(vfo)); oldVfo != vfo) {
+    if (const uint8_t oldVfo = state_.vfo.currentTxVfo.exchange(static_cast<uint8_t>(vfo)); oldVfo != vfo) {
         ESP_LOGD(RadioManager::TAG, "TX VFO updated: %d -> %d", oldVfo, vfo);
 
         // Do not automatically synchronize split flag from VFO state
@@ -606,27 +606,27 @@ DispatchOutcome RadioManager::dispatchToggle(CATHandler &handler, ToggleTarget t
     char cmd[12];
     switch (target) {
     case ToggleTarget::Processor:
-        std::snprintf(cmd, sizeof(cmd), "PR%d;", state_.processor.load() ? 0 : 1);
+        std::snprintf(cmd, sizeof(cmd), "PR%d;", state_.tx.processor.load() ? 0 : 1);
         break;
     case ToggleTarget::Attenuator:
         // RA format is RA<P1><P1>; -> RA00; / RA01;
-        std::snprintf(cmd, sizeof(cmd), "RA0%d;", state_.attenuator.load() ? 0 : 1);
+        std::snprintf(cmd, sizeof(cmd), "RA0%d;", state_.rx.attenuator.load() ? 0 : 1);
         break;
     case ToggleTarget::Preamp:
-        std::snprintf(cmd, sizeof(cmd), "PA%d;", state_.preAmplifier.load() ? 0 : 1);
+        std::snprintf(cmd, sizeof(cmd), "PA%d;", state_.rx.preAmplifier.load() ? 0 : 1);
         break;
     case ToggleTarget::Rit:
-        std::snprintf(cmd, sizeof(cmd), "RT%d;", state_.ritOn.load() ? 0 : 1);
+        std::snprintf(cmd, sizeof(cmd), "RT%d;", state_.vfo.ritOn.load() ? 0 : 1);
         break;
     case ToggleTarget::Xit:
-        std::snprintf(cmd, sizeof(cmd), "XT%d;", state_.xitOn.load() ? 0 : 1);
+        std::snprintf(cmd, sizeof(cmd), "XT%d;", state_.vfo.xitOn.load() ? 0 : 1);
         break;
     case ToggleTarget::Vox:
-        std::snprintf(cmd, sizeof(cmd), "VX%d;", state_.voxEnabled.load() ? 0 : 1);
+        std::snprintf(cmd, sizeof(cmd), "VX%d;", state_.tx.voxEnabled.load() ? 0 : 1);
         break;
     case ToggleTarget::TxAtu: {
         // AC<P1><TX>0; P1 is reported RX-AT state and cannot be set.
-        const int v = state_.txAtIn.load() ? 0 : 1;
+        const int v = state_.tx.txAtIn.load() ? 0 : 1;
         std::snprintf(cmd, sizeof(cmd), "AC0%d0;", v);
         break;
     }
@@ -664,13 +664,13 @@ DispatchOutcome RadioManager::dispatchCycleLocked(CATHandler &handler, CycleTarg
     switch (target) {
     case CycleTarget::NoiseReduction: {
         // OFF(0) -> NR1(1) -> NR2(2) -> OFF(0)
-        const int next = (state_.noiseReductionMode.load() + 1) % 3;
+        const int next = (state_.rx.noiseReductionMode.load() + 1) % 3;
         std::snprintf(cmd, sizeof(cmd), "NR%d;", next);
         break;
     }
     case CycleTarget::NoiseBlanker: {
         // OFF(0) -> NB1(1) -> NB2(2) -> NB3(3) -> OFF(0); clamp corrupt state to OFF first.
-        int cur = state_.noiseBlanker.load();
+        int cur = state_.rx.noiseBlanker.load();
         if (cur < 0 || cur > 3) {
             ESP_LOGW(TAG, "dispatchCycleLocked: invalid NB state %d, treating as OFF", cur);
             cur = 0;
@@ -681,7 +681,7 @@ DispatchOutcome RadioManager::dispatchCycleLocked(CATHandler &handler, CycleTarg
     }
     case CycleTarget::NoiseBlankerActive: {
         // NB1(1) -> NB2(2) -> NB3(3) -> NB1(1); never lands on OFF (popup-open cycle).
-        const int next = (state_.noiseBlanker.load() % 3) + 1;
+        const int next = (state_.rx.noiseBlanker.load() % 3) + 1;
         std::snprintf(cmd, sizeof(cmd), "NB%d;", next);
         break;
     }
@@ -700,8 +700,8 @@ DispatchOutcome RadioManager::cycleProcessorDataMode(CATHandler &handler) const
     }
     RtosUniqueLock<RtosRecursiveMutex> lock(dispatchMutex_, std::adopt_lock);
 
-    const bool processorEnabled = state_.processor.load();
-    const bool dataEnabled = state_.dataMode.load() != 0;
+    const bool processorEnabled = state_.tx.processor.load();
+    const bool dataEnabled = state_.vfo.dataMode.load() != 0;
 
     if (processorEnabled && dataEnabled) {
         // Recover a corrupted/external state safely before allowing the next cycle.
@@ -761,7 +761,7 @@ void RadioManager::setPowerStateChangeCallback(void (*callback)(bool powerOn, bo
 
 bool RadioManager::updateSplitEnabled(const bool enabled)
 {
-    if (const bool oldSplit = state_.split.exchange(enabled); oldSplit != enabled) {
+    if (const bool oldSplit = state_.vfo.split.exchange(enabled); oldSplit != enabled) {
         ESP_LOGI(RadioManager::TAG, "SPLIT: Split mode updated: %s -> %s", oldSplit ? "ON" : "OFF",
                  enabled ? "ON" : "OFF");
         applyAutoFilterPolicy();
@@ -783,12 +783,12 @@ void RadioManager::applyAutoFilterPolicy() const
     if (!state_.isInSplitMode()) {
         return;
     }
-    const int mode = state_.mode.load();
+    const int mode = state_.vfo.mode.load();
     if (mode != MODE_CW && mode != MODE_CW_REV) {
         return;
     }
 
-    const uint8_t rxVfo = state_.currentRxVfo.load(std::memory_order_relaxed);
+    const uint8_t rxVfo = state_.vfo.currentRxVfo.load(std::memory_order_relaxed);
     int targetFilter = 0;
     if (rxVfo == 0) {
         targetFilter = 1; // RX on VFO A -> IF filter A
@@ -798,7 +798,7 @@ void RadioManager::applyAutoFilterPolicy() const
         return; // Memory channel: no VFO to follow
     }
 
-    if (state_.ifFilter.load() == targetFilter) {
+    if (state_.rx.ifFilter.load() == targetFilter) {
         return;
     }
 
@@ -809,7 +809,7 @@ void RadioManager::applyAutoFilterPolicy() const
 
 bool RadioManager::updateRitEnabled(const bool enabled)
 {
-    if (const bool oldRit = state_.ritOn.exchange(enabled); oldRit != enabled) {
+    if (const bool oldRit = state_.vfo.ritOn.exchange(enabled); oldRit != enabled) {
         ESP_LOGD(RadioManager::TAG, "RIT enabled updated: %s -> %s", oldRit ? "ON" : "OFF", enabled ? "ON" : "OFF");
         return true;
     }
@@ -818,7 +818,7 @@ bool RadioManager::updateRitEnabled(const bool enabled)
 
 bool RadioManager::updateXitEnabled(const bool enabled)
 {
-    if (const bool oldXit = state_.xitOn.exchange(enabled); oldXit != enabled) {
+    if (const bool oldXit = state_.vfo.xitOn.exchange(enabled); oldXit != enabled) {
         ESP_LOGD(RadioManager::TAG, "XIT enabled updated: %s -> %s", oldXit ? "ON" : "OFF", enabled ? "ON" : "OFF");
         return true;
     }
@@ -833,7 +833,7 @@ bool RadioManager::updateRitOffset(const int offset)
         return false;
     }
 
-    if (const int32_t oldOffset = state_.ritXitOffset.exchange(offset); oldOffset != offset) {
+    if (const int32_t oldOffset = state_.vfo.ritXitOffset.exchange(offset); oldOffset != offset) {
         ESP_LOGD(RadioManager::TAG, "RIT offset updated: %" PRId32 " -> %d Hz", oldOffset, offset);
         return true;
     }
