@@ -359,9 +359,8 @@ bool CommandDispatcher::dispatchCommand(const RadioCommand &command, ::ISerialCh
         // recorded for this prefix within PENDING_REQUEST_TTL_US, e.g. an unsolicited
         // or stale frame, a frame ARCI sent itself, or the ring's 8 slots having
         // wrapped under heavy traffic -- falls back: 'E;'/'O;' still go to CDC0 via
-        // sendDirectResponse; '?;' falls back to the global queryTracker check and is
-        // forwarded to CDC0 only if that also has a recent matching query, otherwise
-        // it is suppressed to avoid flooding clients.
+        // sendDirectResponse; '?;' is suppressed, since no CAT client is known to be
+        // waiting for it.
         if (command.command != "?") {
             if (requester) {
                 ESP_LOGV(CommandDispatcher::TAG, "Routing error response '%s;' to originating interface (source=%d)",
@@ -378,15 +377,6 @@ bool CommandDispatcher::dispatchCommand(const RadioCommand &command, ::ISerialCh
                          "Forwarding '?;' to originating interface - response to pending query '%.*s'", 2,
                          prefix.data());
                 radioManager.sendToSource(*requester, "?;");
-            } else if (radioManager.getState().queryTracker.wasRecentlyQueried(prefix, currentTime)) {
-                // Ring miss (evicted by later traffic, or sent before this
-                // dispatcher instance's ring existed): fall back to the
-                // pre-existing global-tracker gate rather than newly
-                // suppressing a response a client may still be waiting on.
-                ESP_LOGV(CommandDispatcher::TAG,
-                         "Forwarding '?;' to CDC0 (ring miss, queryTracker hit) - response to pending query '%.*s'", 2,
-                         prefix.data());
-                radioManager.sendDirectResponse("?;");
             } else {
                 ESP_LOGV(CommandDispatcher::TAG, "Suppressing '?;' - no pending query for '%.*s'", 2, prefix.data());
             }

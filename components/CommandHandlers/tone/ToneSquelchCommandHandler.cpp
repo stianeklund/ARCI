@@ -92,18 +92,15 @@ bool ToneSquelchCommandHandler::handleTO(const RadioCommand &command, ISerialCha
                     std::string response = buildCommand("TO", std::to_string(currentTone));
                     respondToSource(command, response, usbSerial, radioManager);
                     // Background refresh to update cache
-                    radioManager.getState().queryTracker.recordQuery("TO", esp_timer_get_time());
-                    sendToRadio(radioSerial, buildCommand("TO"));
+                    sendQuery(radioSerial, radioManager, "TO", buildCommand("TO"));
                 } else {
                     // No valid cached data - query radio first
-                    radioManager.getState().queryTracker.recordQuery("TO", esp_timer_get_time());
-                    sendToRadio(radioSerial, buildCommand("TO"));
+                    sendQuery(radioSerial, radioManager, "TO", buildCommand("TO"));
                 }
             }
         } else {
             // Non-local query - forward to radio
-            radioManager.getState().queryTracker.recordQuery("TO", esp_timer_get_time());
-            sendToRadio(radioSerial, buildCommand("TO"));
+            sendQuery(radioSerial, radioManager, "TO", buildCommand("TO"));
         }
         return true;
     }
@@ -246,10 +243,9 @@ bool ToneSquelchCommandHandler::handleSQ(const RadioCommand &cmd, ISerialChannel
         if (shouldSendToRadio(cmd)) {
             const uint64_t nowUs = esp_timer_get_time();
             if (cmd.source != CommandSource::Macro) {
-                rm.getState().queryTracker.recordQuery("SQ", nowUs);
                 rm.noteQueryOrigin("SQ", cmd.source, nowUs);
             }
-            sendToRadio(radioSerial, "SQ0;");
+            sendQuery(radioSerial, rm, "SQ", "SQ0;");
         }
         return true;
     }

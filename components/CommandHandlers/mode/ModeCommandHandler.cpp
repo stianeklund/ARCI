@@ -282,10 +282,7 @@ bool ModeCommandHandler::handleAS(const RadioCommand &command, ISerialChannel &r
             return false;
         }
         if (shouldSendToRadio(command)) {
-            if (command.isCatClient()) {
-                radioManager.getState().queryTracker.recordQuery("AS", esp_timer_get_time());
-            }
-            sendToRadio(radioSerial, command.originalMessage); // spec-checked above
+            sendQuery(radioSerial, radioManager, "AS", command.originalMessage); // spec-checked above
         }
         return true;
     }

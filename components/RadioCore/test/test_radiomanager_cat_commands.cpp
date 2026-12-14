@@ -2854,6 +2854,105 @@ void test_error_attributed_to_last_wire_write_not_cached_query()
     tearDownTestRadioManager();
 }
 
+namespace {
+bool sentTo(const std::vector<std::string> &messages, const char *frame)
+{
+    return std::find(messages.begin(), messages.end(), frame) != messages.end();
+}
+} // namespace
+
+// An EX answer in AI mode goes only to the port that queried EX, once per query.
+// Previously any EX query opened a 5 s window in which every AI client got every
+// EX answer.
+void test_ex_answer_in_ai_mode_reaches_only_the_querying_port()
+{
+    setUpTestRadioManager();
+    testRadioManager->getState().queryTracker.clear();
+    mockCdc1Serial.clearSentMessages();
+    testRadioManager->setUsbCdc1Serial(&mockCdc1Serial);
+    auto &state = testRadioManager->getState();
+    state.catPorts[radio::CatPort::UsbCdc0].aiMode.store(radio::AiMode::On);
+    state.catPorts[radio::CatPort::UsbCdc1].aiMode.store(radio::AiMode::On);
+
+    testRadioManager->getLocalCATHandler().parseMessage("EX0060000;");
+    const bool queried = sentTo(mockRadioSerial.sentMessages, "EX0060000;");
+
+    mockUsbSerial.clearSentMessages();
+    mockCdc1Serial.clearSentMessages();
+    testRadioManager->getRemoteCATHandler().parseMessage("EX006000005;");
+    const bool cdc0Answered = sentTo(mockUsbSerial.sentMessages, "EX006000005;");
+    const bool cdc1Leaked = sentTo(mockCdc1Serial.sentMessages, "EX006000005;");
+
+    mockUsbSerial.clearSentMessages();
+    mockCdc1Serial.clearSentMessages();
+    testRadioManager->getRemoteCATHandler().parseMessage("EX006000006;");
+    const bool secondReachedCdc0 = sentTo(mockUsbSerial.sentMessages, "EX006000006;");
+    const bool secondReachedCdc1 = sentTo(mockCdc1Serial.sentMessages, "EX006000006;");
+
+    testRadioManager->setUsbCdc1Serial(nullptr);
+    TEST_ASSERT_TRUE_MESSAGE(queried, "CDC0's EX read must reach the radio");
+    TEST_ASSERT_TRUE_MESSAGE(cdc0Answered, "EX answer must reach CDC0, which queried it");
+    TEST_ASSERT_FALSE_MESSAGE(cdc1Leaked, "EX answer must not reach AI2 CDC1, which did not query it");
+    TEST_ASSERT_FALSE_MESSAGE(secondReachedCdc0, "one EX answer per query: a second EX answer is unsolicited");
+    TEST_ASSERT_FALSE(secondReachedCdc1);
+    tearDownTestRadioManager();
+}
+
+// A macro EX read must not make an AI2 client receive EX answers it never asked for.
+void test_macro_ex_read_does_not_reach_ai_client()
+{
+    setUpTestRadioManager();
+    testRadioManager->getState().queryTracker.clear();
+    testRadioManager->getState().catPorts[radio::CatPort::UsbCdc0].aiMode.store(radio::AiMode::On);
+
+    testRadioManager->getMacroCATHandler().parseMessage("EX0060000;");
+    const bool queried = sentTo(mockRadioSerial.sentMessages, "EX0060000;");
+    mockUsbSerial.clearSentMessages();
+    testRadioManager->getRemoteCATHandler().parseMessage("EX006000005;");
+
+    TEST_ASSERT_TRUE_MESSAGE(queried, "the macro EX read must reach the radio");
+    TEST_ASSERT_FALSE_MESSAGE(sentTo(mockUsbSerial.sentMessages, "EX006000005;"),
+                              "a macro EX answer must not reach AI2 CDC0");
+    tearDownTestRadioManager();
+}
+
+// '?;' goes only to a client found in the pending-request ring. Once that entry is
+// consumed, a second '?;' for the same frame is suppressed even though the radio
+// query log still holds a recent SC query.
+void test_question_mark_without_ring_entry_is_suppressed()
+{
+    setUpTestRadioManager();
+    testRadioManager->clearCommandCache();
+
+    testRadioManager->getLocalCATHandler().parseMessage("SC;");
+    const bool logged = testRadioManager->getState().queryTracker.wasRecentlyQueried("SC", esp_timer_get_time());
+    mockUsbSerial.clearSentMessages();
+    testRadioManager->getRemoteCATHandler().parseMessage("?;");
+    const bool firstForwarded = sentTo(mockUsbSerial.sentMessages, "?;");
+
+    mockUsbSerial.clearSentMessages();
+    testRadioManager->getRemoteCATHandler().parseMessage("?;");
+
+    TEST_ASSERT_TRUE_MESSAGE(logged, "SC; must be in the radio query log");
+    TEST_ASSERT_TRUE_MESSAGE(firstForwarded, "the first ?; must reach CDC0 through the ring");
+    TEST_ASSERT_FALSE_MESSAGE(sentTo(mockUsbSerial.sentMessages, "?;"), "a ?; with no ring entry must be suppressed");
+    tearDownTestRadioManager();
+}
+
+// Every query sent to the radio is logged, whatever its source: the refresh
+// debounce relies on it. KY used to be logged only for CAT clients.
+void test_macro_query_is_logged_as_sent_to_radio()
+{
+    setUpTestRadioManager();
+    testRadioManager->getState().queryTracker.clear();
+
+    testRadioManager->getMacroCATHandler().parseMessage("KY;");
+
+    TEST_ASSERT_TRUE(sentTo(mockRadioSerial.sentMessages, "KY;"));
+    TEST_ASSERT_TRUE(testRadioManager->getState().queryTracker.wasRecentlyQueried("KY", esp_timer_get_time()));
+    tearDownTestRadioManager();
+}
+
 // Background producers (boot sequence, transverter sync) may only enqueue while
 // more than RadioTxScheduler::INTERACTIVE_RESERVE slots are free.
 void test_background_tx_headroom_leaves_interactive_reserve()
@@ -3500,6 +3599,10 @@ extern "C" void run_radiomanager_cat_tests(void)
     RUN_TEST(test_light_query_tracker_saturation_overwrites_oldest);
     RUN_TEST(test_error_reply_routes_to_requesting_interface);
     RUN_TEST(test_error_attributed_to_last_wire_write_not_cached_query);
+    RUN_TEST(test_ex_answer_in_ai_mode_reaches_only_the_querying_port);
+    RUN_TEST(test_macro_ex_read_does_not_reach_ai_client);
+    RUN_TEST(test_question_mark_without_ring_entry_is_suppressed);
+    RUN_TEST(test_macro_query_is_logged_as_sent_to_radio);
 
     // Radio-TX background backpressure
     RUN_TEST(test_background_tx_headroom_leaves_interactive_reserve);
