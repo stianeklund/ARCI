@@ -56,7 +56,7 @@ void TxSafetyMonitor::stop()
 
 bool TxSafetyMonitor::shouldClearStuckTuning(const RadioState &state, const uint64_t nowUs)
 {
-    if (!state.isTuning.load(std::memory_order_relaxed)) {
+    if (!state.vfoKnobActive.load(std::memory_order_relaxed)) {
         return false;
     }
     if (state.isTx.load(std::memory_order_relaxed)) {
@@ -133,14 +133,11 @@ void TxSafetyMonitor::txTimeoutLoop()
 
         recoverTxTimeout(currentTime, "tx_timeout");
 
-        // Stuck-tuning watchdog (backstop for the RX/TX0/TX1 Answer paths and the IF
-        // P8=RX branch, which normally clear isTuning). Self-limiting: clearing
-        // isTuning makes shouldClearStuckTuning() false on the next iteration, so the
-        // warning needs no separate rate limit.
+        // Backstop if the encoder misses the end of a VFO gesture.
         // Fresh timestamp: currentTime was sampled before the TX-timeout handling above.
         if (shouldClearStuckTuning(state, esp_timer_get_time())) {
-            ESP_LOGW(TAG, "Stuck isTuning flag cleared (no encoder activity for >1s, not transmitting)");
-            state.isTuning.store(false);
+            ESP_LOGW(TAG, "Stuck vfoKnobActive flag cleared (no encoder activity for >1s, not transmitting)");
+            state.vfoKnobActive.store(false);
             state.tuningStopTime.store(0);
         }
 

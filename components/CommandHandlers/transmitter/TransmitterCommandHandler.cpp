@@ -124,14 +124,14 @@ bool TransmitterCommandHandler::handleTX(const RadioCommand &command, ISerialCha
     if (isQuery(command)) {
         // TX is a SET-only command per CAT spec - should not have Query path
         // Use standardized pattern for any query attempts (though TX; should be classified as SET)
-        return handleLocalQueryStandard(command, radioSerial, usbSerial, radioManager, "TX", TTL_STATUS,
-                                        [this](const RadioState &st) {
-                                            int txMode = TX_MODE_SEND; // Default to SEND mode (not RX!)
-                                            if (st.isTx.load()) {
-                                                txMode = st.isTuning.load() ? TX_MODE_TUNE : TX_MODE_SEND;
-                                            }
-                                            return formatTXResponse(txMode);
-                                        });
+        return handleLocalQueryStandard(
+            command, radioSerial, usbSerial, radioManager, "TX", TTL_STATUS, [this](const RadioState &st) {
+                int txMode = TX_MODE_SEND; // Default to SEND mode (not RX!)
+                if (st.isTx.load()) {
+                    txMode = st.transmitMode.load() == TransmitMode::Tune ? TX_MODE_TUNE : TX_MODE_SEND;
+                }
+                return formatTXResponse(txMode);
+            });
     }
 
     if (isSet(command)) {
@@ -156,11 +156,11 @@ bool TransmitterCommandHandler::handleTX(const RadioCommand &command, ISerialCha
                 ESP_LOGD(TAG, "Panel TX forces acquisition (previous owner=%d)", previousOwner);
                 state.forceReleaseTx(currentTime);
             }
-            if (!state.tryAcquireTx(command.source, currentTime)) {
+            if (!state.tryAcquireTx(command.source, currentTime, static_cast<TransmitMode>(mode))) {
                 ESP_LOGE(TAG, "Panel TX acquisition failed unexpectedly after force release");
                 return false;
             }
-        } else if (!state.tryAcquireTx(command.source, currentTime)) {
+        } else if (!state.tryAcquireTx(command.source, currentTime, static_cast<TransmitMode>(mode))) {
             ESP_LOGW(TAG, "TX DENIED: Source %s cannot acquire TX (owned by source %d)", sourceToString(command.source),
                      state.getTxOwner());
             return false;
@@ -169,17 +169,14 @@ bool TransmitterCommandHandler::handleTX(const RadioCommand &command, ISerialCha
         // Update state based on mode (TX ownership acquired successfully)
         switch (mode) {
         case TX_MODE_SEND:
-            state.isTuning.store(false);
             ESP_LOGI(TAG, "TX STATE: Set to SEND (MIC) mode by %s", sourceToString(command.source));
             break;
 
         case TX_MODE_DATA_SEND:
-            state.isTuning.store(false);
             ESP_LOGI(TAG, "TX STATE: Set to DATA SEND (ACC2/USB) mode by %s", sourceToString(command.source));
             break;
 
         case TX_MODE_TUNE:
-            state.isTuning.store(true);
             ESP_LOGI(TAG, "TX STATE: Set to TUNE mode by %s", sourceToString(command.source));
             break;
         default:
@@ -213,26 +210,13 @@ bool TransmitterCommandHandler::handleTX(const RadioCommand &command, ISerialCha
 
             // Force acquire TX ownership for "Remote" source when radio reports TX
             // This ensures the radio always has control when it's actually transmitting
-            if (!state.tryAcquireTx(CommandSource::Remote, currentTime)) {
+            if (!state.tryAcquireTx(CommandSource::Remote, currentTime, static_cast<TransmitMode>(mode))) {
                 // If we can't acquire (someone else owns), force release and try again
                 ESP_LOGW(TAG, "Radio TX answer: forcing release of current ownership");
                 state.forceReleaseTx(currentTime);
-                state.tryAcquireTx(CommandSource::Remote, currentTime);
+                state.tryAcquireTx(CommandSource::Remote, currentTime, static_cast<TransmitMode>(mode));
             }
 
-            switch (mode) {
-            case TX_MODE_SEND:
-                state.isTuning.store(false);
-                break;
-            case TX_MODE_DATA_SEND:
-                state.isTuning.store(false);
-                break;
-            case TX_MODE_TUNE:
-                state.isTuning.store(true);
-                break;
-            default:
-                break;
-            }
             ESP_LOGD(TAG, "Updated TX mode from radio: %d", mode);
 
             // Invalidate IF cache so next query rebuilds with updated TX state
@@ -316,7 +300,6 @@ bool TransmitterCommandHandler::handleRX(const RadioCommand &command, ISerialCha
             state.forceReleaseTx(currentTime);
         }
 
-        state.isTuning.store(false);
         radioManager.forceReleasePrimaryControl();
         ESP_LOGI(TAG, "RX STATE: Set to RX mode by %s", sourceToString(command.source));
 
@@ -337,7 +320,6 @@ bool TransmitterCommandHandler::handleRX(const RadioCommand &command, ISerialCha
             ESP_LOGI(TAG, "RX STATE: Confirmed RX mode from radio - TX ownership force released");
         }
 
-        state.isTuning.store(false);
         radioManager.forceReleasePrimaryControl();
 
         // Route this confirmation to AI-enabled interfaces as an Answer
@@ -360,10 +342,6 @@ bool TransmitterCommandHandler::handleRX(const RadioCommand &command, ISerialCha
             ESP_LOGD(TAG, "RX ANSWER: Invalidated IF cache to reflect RX state");
         }
 
-        // Radio is the ultimate authority: an RX Answer means any in-progress tune
-        // is over. Mirrors the clear already done in the RX SET / Read-remote branches
-        // above (fix for isTuning otherwise sticking when only the Answer path fires).
-        state.isTuning.store(false);
         radioManager.forceReleasePrimaryControl();
         routeAnswerResponse(command, buildCommand("RX"), usbSerial, radioManager);
         return true;

@@ -74,7 +74,7 @@ static bool shouldAutoQuery(const RadioCommand &command, const RadioManager &rad
         const auto &state = radioManager.getState();
 
         // Skip if local tuning is currently active (encoder being turned)
-        if (state.isTuning.load()) {
+        if (state.vfoKnobActive.load()) {
             ESP_LOGD("CommandDispatcher", "Skipping auto-query for %s (local tuning active)", command.command.c_str());
             return false;
         }
