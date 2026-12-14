@@ -587,7 +587,7 @@ void ButtonHandler::handleMoxButton(MatrixButton &button)
 
     // isPressed(): a long press first seen at release (buttonTask was busy for the
     // whole hold) must not key a tune pulse after the key is already up.
-    if (button.wasLongPressed() && button.isPressed() && allowed) {
+    if (button.wasLongPressed() && button.isPressed() && allowed && !blockedByVisualScan("MOX tune")) {
         ESP_LOGI(TAG, "MOX long press - starting tune (TX2)");
         sendPanelCommand("TX2;");
         m_moxTuneActive = true;
@@ -604,9 +604,11 @@ void ButtonHandler::handleMoxButton(MatrixButton &button)
         // behind our back (TX watchdog, CAT RX;) or enter it (CAT TX). The TX state and
         // owner are read under the dispatch lock (R15). A locked panel (or interface
         // off) may only end a TX the panel started.
+        // The radio will not transmit during a Visual Scan, so MOX may then only end a TX.
         ESP_LOGI(TAG, "MOX short press");
+        const bool mayStartTx = allowed && !blockedByVisualScan("MOX");
         m_radioManager.dispatchToggle(m_radioManager.getPanelCATHandler(), radio::ToggleTarget::Transmit,
-                                      allowed ? radio::TogglePermission::Full : radio::TogglePermission::EndOwnOnly);
+                                      mayStartTx ? radio::TogglePermission::Full : radio::TogglePermission::EndOwnOnly);
     }
 
     if (!allowed) {
@@ -634,7 +636,7 @@ void ButtonHandler::handleVoxButton(MatrixButton &button)
 
 void ButtonHandler::handleAntennaTunerButton(MatrixButton &button)
 {
-    if (button.wasLongPressed()) {
+    if (button.wasLongPressed() && !blockedByVisualScan("TUNE")) {
         // AC111; enables TX-AT and starts tuning. P1 is required as 1 to start
         // the tune action, although RX-AT itself is read-only.
         sendPanelCommand("AC111;");
@@ -858,6 +860,9 @@ void ButtonHandler::handleBandDownButton(MatrixButton &button)
 
 void ButtonHandler::handleBandButton(MatrixButton &button, const panel::Step step)
 {
+    if (dropPressDuringVisualScan(button, step == panel::Step::Up ? "BND+" : "BND-")) {
+        return;
+    }
     if (button.wasLongPressed()) {
         cycleBandMemorySlot(step);
         return;
@@ -875,6 +880,34 @@ uint64_t ButtonHandler::rxVfoFrequency() const
 {
     return m_radioManager.getState().vfo.currentRxVfo.load() == 1 ? m_radioManager.getVfoBFrequency()
                                                                   : m_radioManager.getVfoAFrequency();
+}
+
+// During a Visual Scan (on or paused) the radio refuses band, VFO A/B and memory
+// changes and will not transmit. The panel drops those keys rather than send frames
+// the radio refuses; some (BU/BD) would also update the local mirror on the way out.
+bool ButtonHandler::blockedByVisualScan(const char *key) const
+{
+    if (!radio::isVisualScanActive(m_radioManager.getState().memory.visualScan.load())) {
+        return false;
+    }
+    ESP_LOGI(TAG, "%s ignored - Visual Scan is running", key);
+    return true;
+}
+
+// For keys that do nothing else: while a Visual Scan runs, consume the key's pending
+// press events (the queries are one-shot) and report it dropped.
+bool ButtonHandler::dropPressDuringVisualScan(MatrixButton &button, const char *key) const
+{
+    if (!radio::isVisualScanActive(m_radioManager.getState().memory.visualScan.load())) {
+        return false;
+    }
+    const bool longPress = button.wasLongPressed();
+    const bool shortPress = button.wasShortPressed();
+    button.discardEvents();
+    if (longPress || shortPress) {
+        ESP_LOGI(TAG, "%s ignored - Visual Scan is running", key);
+    }
+    return true;
 }
 
 void ButtonHandler::changeBand(const panel::Step step)
@@ -1020,6 +1053,9 @@ void ButtonHandler::handleXitButton(MatrixButton &button)
 // A/B: short press swaps the RX VFO; long press copies the RX VFO to the other (VV, A=B).
 void ButtonHandler::handleVfoButton(MatrixButton &button)
 {
+    if (dropPressDuringVisualScan(button, "A/B")) {
+        return;
+    }
     if (button.wasLongPressed()) {
         ESP_LOGI(TAG, "A/B long press - copying RX VFO to the other VFO (VV)");
         m_radioManager.recordButtonActivity();

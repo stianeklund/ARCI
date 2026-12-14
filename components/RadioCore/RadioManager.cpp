@@ -474,6 +474,12 @@ bool RadioManager::updatePowerState(const bool powerOn)
     if (oldPower != powerOn) {
         ESP_LOGI(TAG, "Power state changed: %s -> %s", oldPower ? "ON" : "OFF", powerOn ? "ON" : "OFF");
 
+        // The radio turns Visual Scan off at power-off; that is known without asking.
+        if (!powerOn) {
+            state_.memory.visualScan.store(VisualScan::Off);
+            state_.commandCache.record("VS0", getCurrentTimestamp());
+        }
+
         // Display backlight follows the power state.
         ESP_LOGD(TAG, "Display backlight %s", powerOn ? "UIBL255" : "UIBL000");
         sendToDisplay(powerOn ? "UIBL255;" : "UIBL000;");

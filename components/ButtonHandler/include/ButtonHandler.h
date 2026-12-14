@@ -158,4 +158,6 @@ private:
     void cycleBandMemorySlot(panel::Step step);
     uint64_t rxVfoFrequency() const;
     void toggleRxVfo();
+    bool blockedByVisualScan(const char *key) const;
+    bool dropPressDuringVisualScan(MatrixButton &button, const char *key) const;
 };

@@ -45,14 +45,7 @@ private:
     bool handleVS4(const RadioCommand &command, ISerialChannel &radioSerial, ISerialChannel &usbSerial,
                    RadioManager &radioManager);
 
-    // Helper functions
     int parseVS0Status(const RadioCommand &command) const;
-
-    // Constants for VS0 (Visual Scan status)
-    static constexpr int VS0_OFF = 0;
-    static constexpr int VS0_ON = 1;
-    static constexpr int VS0_PAUSE = 2;
-    static constexpr int VS0_RESTART = 3;
 };
 
 } // namespace radio
