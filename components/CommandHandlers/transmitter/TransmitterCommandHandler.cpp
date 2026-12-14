@@ -77,7 +77,7 @@ bool TransmitterCommandHandler::handlePC(const RadioCommand &command, ISerialCha
         // PC; - Query output power using standardized pattern
         return handleLocalQueryStandard(command, radioSerial, usbSerial, radioManager, "PC", TTL_STATUS,
                                         [this](const RadioState &st) {
-                                            const int power = st.transmitPower;
+                                            const int power = st.tx.transmitPower;
                                             return formatResponse3D("PC", power);
                                         });
     }
@@ -88,7 +88,7 @@ bool TransmitterCommandHandler::handlePC(const RadioCommand &command, ISerialCha
             ESP_LOGW(TAG, "Invalid PC power level: %d", power);
             return false;
         }
-        state.transmitPower = power;
+        state.tx.transmitPower = power;
         if (shouldSendToRadio(command)) {
             auto cmdStr = formatResponse3D("PC", power);
             sendToRadio(radioSerial, cmdStr);
@@ -99,7 +99,7 @@ bool TransmitterCommandHandler::handlePC(const RadioCommand &command, ISerialCha
     if (command.type == CommandType::Answer) {
         int power = getIntParam(command, 0, -1);
         if (isValidPowerLevel(power)) {
-            state.transmitPower = power;
+            state.tx.transmitPower = power;
             // Update cache timestamp when we receive answer from radio
             state.commandCache.record("PC", esp_timer_get_time());
         }
@@ -364,7 +364,7 @@ bool TransmitterCommandHandler::handleTP(const RadioCommand &command, ISerialCha
         // TP; - Query TX tune power using standardized pattern
         return handleLocalQueryStandard(command, radioSerial, usbSerial, radioManager, "TP", TTL_STATUS,
                                         [this](const RadioState &st) {
-                                            int currentPower = st.txTunePower;
+                                            int currentPower = st.tx.txTunePower;
                                             if (currentPower == 0) currentPower = 10; // Default to 10W if not set
                                             return formatResponse3D("TP", currentPower);
                                         });
@@ -378,7 +378,7 @@ bool TransmitterCommandHandler::handleTP(const RadioCommand &command, ISerialCha
         }
 
         // Update state
-        state.txTunePower = power;
+        state.tx.txTunePower = power;
 
         // Update cache timestamp when state changes
         uint64_t currentTime = esp_timer_get_time();
@@ -397,7 +397,7 @@ bool TransmitterCommandHandler::handleTP(const RadioCommand &command, ISerialCha
         int power = parseLevel(command);
         if (power >= 0) {
             // Update state from radio response
-            state.txTunePower = power;
+            state.tx.txTunePower = power;
 
             // Update cache timestamp for AI mode compatibility
             uint64_t currentTime = esp_timer_get_time();
@@ -421,7 +421,7 @@ bool TransmitterCommandHandler::handlePR(const RadioCommand &command, ISerialCha
     if (isQuery(command)) {
         if (command.isCatClient()) {
             // Respond from cached speech processor state (PRP1; P1: 0=OFF, 1=ON)
-            const bool processorOn = radioManager.getState().processor.load() != 0;
+            const bool processorOn = radioManager.getState().tx.processor.load() != 0;
             respondToSource(command, buildCommand("PR", processorOn ? "1" : "0"), usbSerial, radioManager);
         } else if (shouldSendToRadio(command)) {
             sendQuery(radioSerial, radioManager, "PR", buildCommand("PR"));
@@ -438,12 +438,12 @@ bool TransmitterCommandHandler::handlePR(const RadioCommand &command, ISerialCha
 
         // PROC and DATA are mutually exclusive.  When PROC is requested from
         // any CAT source, turn DATA off first so PR1 is never sent with DATA on.
-        if (enabled == 1 && radioManager.getState().dataMode.load() != 0) {
+        if (enabled == 1 && radioManager.getState().vfo.dataMode.load() != 0) {
             (void)radioManager.dispatchMessage(radioManager.getPanelCATHandler(), "DA0;");
         }
 
         // Update local state
-        radioManager.getState().processor = enabled == 1;
+        radioManager.getState().tx.processor = enabled == 1;
 
         if (shouldSendToRadio(command)) {
             std::string cmdStr = buildCommand("PR", std::to_string(enabled));
@@ -462,10 +462,10 @@ bool TransmitterCommandHandler::handlePR(const RadioCommand &command, ISerialCha
             return false;
         }
 
-        if (enabled == 1 && radioManager.getState().dataMode.load() != 0) {
+        if (enabled == 1 && radioManager.getState().vfo.dataMode.load() != 0) {
             (void)radioManager.dispatchMessage(radioManager.getPanelCATHandler(), "DA0;");
         }
-        radioManager.getState().processor.store(enabled == 1);
+        radioManager.getState().tx.processor.store(enabled == 1);
         std::string response = buildCommand("PR", std::to_string(enabled));
         routeAnswerResponse(command, response, usbSerial, radioManager);
         return true;
@@ -483,8 +483,8 @@ bool TransmitterCommandHandler::handlePL(const RadioCommand &command, ISerialCha
     if (isQuery(command)) {
         if (command.isCatClient()) {
             // Return default levels
-            int inLevel = state.speechProcessorInLevel;
-            int outLevel = state.speechProcessorOutLevel;
+            int inLevel = state.tx.speechProcessorInLevel;
+            int outLevel = state.tx.speechProcessorOutLevel;
             auto response = formatResponseDual3D("PL", inLevel, outLevel);
             respondToSource(command, response, usbSerial, radioManager);
         } else if (shouldSendToRadio(command)) {
@@ -515,8 +515,8 @@ bool TransmitterCommandHandler::handlePL(const RadioCommand &command, ISerialCha
         }
 
         // Update local state
-        state.speechProcessorInLevel = inLevel;
-        state.speechProcessorOutLevel = outLevel;
+        state.tx.speechProcessorInLevel = inLevel;
+        state.tx.speechProcessorOutLevel = outLevel;
 
         if (shouldSendToRadio(command)) {
             auto cmdStr = formatResponseDual3D("PL", inLevel, outLevel);
@@ -535,8 +535,8 @@ bool TransmitterCommandHandler::handlePL(const RadioCommand &command, ISerialCha
             const auto inLevel = cat::ParserUtils::parseNumber<int>(getStringParam(command, 0));
             const auto outLevel = cat::ParserUtils::parseNumber<int>(getStringParam(command, 1));
             if (inLevel && outLevel && *inLevel >= 0 && *inLevel <= 100 && *outLevel >= 0 && *outLevel <= 100) {
-                state.speechProcessorInLevel = *inLevel;
-                state.speechProcessorOutLevel = *outLevel;
+                state.tx.speechProcessorInLevel = *inLevel;
+                state.tx.speechProcessorOutLevel = *outLevel;
             } else {
                 ESP_LOGW(TAG, "PL answer: invalid levels '%s'", command.originalMessage.c_str());
             }
@@ -561,7 +561,7 @@ bool TransmitterCommandHandler::handleVX(const RadioCommand &command, ISerialCha
     if (isQuery(command)) {
         if (command.isCatClient()) {
             // Respond from cached VOX enable state (VXP1; P1: 0=OFF, 1=ON)
-            const bool voxOn = radioManager.getState().voxEnabled.load();
+            const bool voxOn = radioManager.getState().tx.voxEnabled.load();
             respondToSource(command, buildCommand("VX", voxOn ? "1" : "0"), usbSerial, radioManager);
         } else if (shouldSendToRadio(command)) {
             sendQuery(radioSerial, radioManager, "VX", buildCommand("VX"));
@@ -577,7 +577,7 @@ bool TransmitterCommandHandler::handleVX(const RadioCommand &command, ISerialCha
         }
 
         // Update local state (VXP1; P1: 0=OFF, non-zero=ON)
-        radioManager.getState().voxEnabled = (voxMode != 0);
+        radioManager.getState().tx.voxEnabled = (voxMode != 0);
 
         if (shouldSendToRadio(command)) {
             std::string cmdStr = buildCommand("VX", std::to_string(voxMode));
@@ -592,7 +592,7 @@ bool TransmitterCommandHandler::handleVX(const RadioCommand &command, ISerialCha
         // Update local state from radio response (VXP1; P1: 0=OFF, non-zero=ON)
         int voxMode = parseNumericValue(command);
         if (voxMode >= 0) {
-            radioManager.getState().voxEnabled = (voxMode != 0);
+            radioManager.getState().tx.voxEnabled = (voxMode != 0);
         }
 
         // Update cache timestamp when we receive answer from radio
@@ -615,7 +615,7 @@ bool TransmitterCommandHandler::handleVD(const RadioCommand &command, ISerialCha
     if (isQuery(command)) {
         return handleLocalQueryStandard(
             command, radioSerial, usbSerial, radioManager, "VD", TTL_STATUS,
-            [](const RadioState &st) { return formatResponse4D("VD", st.voxDelay.load()); });
+            [](const RadioState &st) { return formatResponse4D("VD", st.tx.voxDelay.load()); });
     }
 
     if (isSet(command)) {
@@ -626,7 +626,7 @@ bool TransmitterCommandHandler::handleVD(const RadioCommand &command, ISerialCha
             return false;
         }
         const int delay = static_cast<int>(fields->number(0));
-        radioManager.getState().voxDelay = delay;
+        radioManager.getState().tx.voxDelay = delay;
 
         if (shouldSendToRadio(command)) {
             sendToRadio(radioSerial, frame->view());
@@ -642,7 +642,7 @@ bool TransmitterCommandHandler::handleVD(const RadioCommand &command, ISerialCha
             ESP_LOGW(TAG, "VD answer with invalid delay '%s', not forwarding", command.originalMessage.c_str());
             return true;
         }
-        radioManager.getState().voxDelay = delay;
+        radioManager.getState().tx.voxDelay = delay;
         radioManager.getState().commandCache.record("VD", esp_timer_get_time());
         routeAnswerResponse(command, formatResponse4D("VD", delay), usbSerial, radioManager);
         return true;

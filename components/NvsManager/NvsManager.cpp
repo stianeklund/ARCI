@@ -220,13 +220,13 @@ esp_err_t NvsManager::saveRadioState()
 
     const auto &state = m_radioManager.getState();
 
-    err = nvs_set_u64(guard.handle, "vfoA", state.vfoAFrequency.load());
+    err = nvs_set_u64(guard.handle, "vfoA", state.vfo.vfoAFrequency.load());
     if (err != ESP_OK) return err;
 
-    err = nvs_set_u64(guard.handle, "vfoB", state.vfoBFrequency.load());
+    err = nvs_set_u64(guard.handle, "vfoB", state.vfo.vfoBFrequency.load());
     if (err != ESP_OK) return err;
 
-    err = nvs_set_i8(guard.handle, "mode", state.mode.load());
+    err = nvs_set_i8(guard.handle, "mode", state.vfo.mode.load());
     if (err != ESP_OK) return err;
 
     err = nvs_set_u16(guard.handle, "atu_bands", state.arci.tunerConfiguredBands.load(std::memory_order_relaxed));
@@ -264,7 +264,7 @@ esp_err_t NvsManager::loadRadioState()
     uint64_t vfoA = 0;
     err = nvs_get_u64(my_handle, "vfoA", &vfoA);
     if (err == ESP_OK) {
-        state.vfoAFrequency.store(vfoA);
+        state.vfo.vfoAFrequency.store(vfoA);
     } else if (err != ESP_ERR_NVS_NOT_FOUND) {
         return err;
     }
@@ -272,7 +272,7 @@ esp_err_t NvsManager::loadRadioState()
     uint64_t vfoB = 0;
     err = nvs_get_u64(my_handle, "vfoB", &vfoB);
     if (err == ESP_OK) {
-        state.vfoBFrequency.store(vfoB);
+        state.vfo.vfoBFrequency.store(vfoB);
     } else if (err != ESP_ERR_NVS_NOT_FOUND) {
         return err;
     }
@@ -280,7 +280,7 @@ esp_err_t NvsManager::loadRadioState()
     int8_t mode = 0;
     err = nvs_get_i8(my_handle, "mode", &mode);
     if (err == ESP_OK) {
-        state.mode.store(mode);
+        state.vfo.mode.store(mode);
     } else if (err != ESP_ERR_NVS_NOT_FOUND) {
         nvs_close(my_handle);
         return err;

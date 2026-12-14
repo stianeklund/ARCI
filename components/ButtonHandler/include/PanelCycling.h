@@ -107,7 +107,7 @@ constexpr const char *bandName(const int band)
     return hasBandSlots(band) ? kBandNames[static_cast<size_t>(band)] : "Unknown";
 }
 
-// RadioState::mode is -1 until the first MD answer.
+// RadioState::vfo.mode is -1 until the first MD answer.
 constexpr const char *modeName(const int mode)
 {
     return (mode >= 0 && static_cast<size_t>(mode) < kModeNames.size()) ? kModeNames[static_cast<size_t>(mode)]

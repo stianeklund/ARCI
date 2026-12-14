@@ -69,8 +69,8 @@ enum class ToggleTarget {
 // advance is resolved under dispatchMutex_, same guarantee as ToggleTarget but for
 // settings that step through >2 states instead of flipping a boolean.
 enum class CycleTarget {
-    NoiseReduction,     // NR: OFF -> NR1 -> NR2 -> OFF        (state_.noiseReductionMode)
-    NoiseBlanker,       // NB: OFF -> NB1 -> NB2 -> NB3 -> OFF (state_.noiseBlanker)
+    NoiseReduction,     // NR: OFF -> NR1 -> NR2 -> OFF        (state_.rx.noiseReductionMode)
+    NoiseBlanker,       // NB: OFF -> NB1 -> NB2 -> NB3 -> OFF (state_.rx.noiseBlanker)
     NoiseBlankerActive, // NB: NB1 -> NB2 -> NB3 -> NB1 (skip OFF; used while the NB level popup is open)
 };
 
@@ -343,7 +343,7 @@ public:
          */
     uint64_t getVfoAFrequency() const __attribute__((hot))
     {
-        return state_.vfoAFrequency.load(std::memory_order_relaxed);
+        return state_.vfo.vfoAFrequency.load(std::memory_order_relaxed);
     }
 
     /**
@@ -353,7 +353,7 @@ public:
          */
     uint64_t getVfoBFrequency() const __attribute__((hot))
     {
-        return state_.vfoBFrequency.load(std::memory_order_relaxed);
+        return state_.vfo.vfoBFrequency.load(std::memory_order_relaxed);
     }
 
     /**
@@ -376,13 +376,13 @@ public:
          * @brief Get current operating mode
          * @return Mode value (1-9 for TS-590SG)
          */
-    int getCurrentMode() const { return state_.mode.load(); }
+    int getCurrentMode() const { return state_.vfo.mode.load(); }
 
     /**
          * @brief Get current data mode status
          * @return Data mode (0=off, 1=on)
          */
-    int getDataMode() const { return state_.dataMode.load(); }
+    int getDataMode() const { return state_.vfo.dataMode.load(); }
 
     /**
          * @brief Update operating mode
@@ -403,13 +403,13 @@ public:
          * @brief Get current RX VFO
          * @return RX VFO selection (0=VFO A, 1=VFO B, 2=Memory)
          */
-    int getRxVfo() const { return state_.currentRxVfo.load(); }
+    int getRxVfo() const { return state_.vfo.currentRxVfo.load(); }
 
     /**
          * @brief Get current TX VFO
          * @return TX VFO selection (0=VFO A, 1=VFO B, 2=Memory)
          */
-    int getTxVfo() const { return state_.currentTxVfo.load(); }
+    int getTxVfo() const { return state_.vfo.currentTxVfo.load(); }
 
     /**
          * @brief Update RX VFO selection
@@ -478,14 +478,14 @@ public:
      * @brief Get current operating mode
      * @return Mode value (1-9 for TS-590SG)
      */
-    int getMode() const { return state_.mode.load(); }
+    int getMode() const { return state_.vfo.mode.load(); }
 
     // Split control methods
     /**
          * @brief Check if split is enabled
          * @return true if split is enabled
          */
-    bool isSplitEnabled() const { return state_.split.load(); }
+    bool isSplitEnabled() const { return state_.vfo.split.load(); }
 
     /**
          * @brief Update split enabled state
@@ -509,13 +509,13 @@ public:
          * @brief Check if RIT is enabled
          * @return true if RIT is enabled
          */
-    bool isRitEnabled() const { return state_.ritOn.load(); }
+    bool isRitEnabled() const { return state_.vfo.ritOn.load(); }
 
     /**
          * @brief Check if XIT is enabled
          * @return true if XIT is enabled
          */
-    bool isXitEnabled() const { return state_.xitOn.load(); }
+    bool isXitEnabled() const { return state_.vfo.xitOn.load(); }
 
     /**
          * @brief Update RIT enabled state
@@ -535,7 +535,7 @@ public:
          * @brief Get current RIT offset
          * @return RIT offset in Hz
          */
-    int getRitOffset() const { return state_.ritXitOffset.load(); }
+    int getRitOffset() const { return state_.vfo.ritXitOffset.load(); }
 
     /**
          * @brief Update RIT offset
@@ -651,7 +651,7 @@ public:
     /**
          * @brief Get preamp state (used by tests)
          */
-    bool getPreamp() const { return state_.preAmplifier; }
+    bool getPreamp() const { return state_.rx.preAmplifier; }
 
     // === UI POPUPS (PanelUiController; UIState is guarded by the dispatch lock) ===
 

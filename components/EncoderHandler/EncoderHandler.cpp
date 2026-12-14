@@ -413,7 +413,8 @@ void EncoderHandler::task(const bool movementDetected)
             // Latch active VFO at start of turn; remain constant during this turn
             // Active VFO = TX VFO when transmitting, RX VFO when receiving
             const bool isTxActive = state.transmitOwnership.isTransmitting();
-            m_cachedTuneVfo = isTxActive ? (int8_t)state.currentTxVfo.load() : (int8_t)state.currentRxVfo.load();
+            m_cachedTuneVfo =
+                isTxActive ? (int8_t)state.vfo.currentTxVfo.load() : (int8_t)state.vfo.currentRxVfo.load();
             ENCODER_LOGD("Local tuning started (VFO %c, %s mode)", m_cachedTuneVfo == 1 ? 'B' : 'A',
                          isTxActive ? "TX" : "RX");
         }
@@ -447,10 +448,10 @@ void EncoderHandler::task(const bool movementDetected)
 
         // Snapshot frequently-read radio state once to reduce redundant atomic loads
         const bool isTxActive = state.transmitOwnership.isTransmitting();
-        const uint8_t currentRxVfo = state.currentRxVfo.load();
-        const uint8_t currentTxVfo = state.currentTxVfo.load();
-        const uint64_t vfoAFreq = state.vfoAFrequency.load();
-        const uint64_t vfoBFreq = state.vfoBFrequency.load();
+        const uint8_t currentRxVfo = state.vfo.currentRxVfo.load();
+        const uint8_t currentTxVfo = state.vfo.currentTxVfo.load();
+        const uint64_t vfoAFreq = state.vfo.vfoAFrequency.load();
+        const uint64_t vfoBFreq = state.vfo.vfoBFrequency.load();
 
         // Determine which VFO is currently active for tuning
         // Active VFO = TX VFO when transmitting, RX VFO when receiving
@@ -496,8 +497,8 @@ void EncoderHandler::task(const bool movementDetected)
         ENCODER_LOGV("Working frequency: %llu", workingFrequency);
 
         // TS-590: fixed step by mode + [FINE], with optional discrete acceleration bands
-        const bool fine = state.fineTune;
-        const Mode mode = static_cast<Mode>(state.mode.load());
+        const bool fine = state.vfo.fineTune;
+        const Mode mode = static_cast<Mode>(state.vfo.mode.load());
         // Hardware step size without acceleration; with acceleration on it only feeds the log.
         [[maybe_unused]] const int32_t radioStepHz = pickKenwoodStepHz(fine, mode);
         ENCODER_LOGV("Step calculation: fine=%s, mode=%d, baseStepSize=%ld Hz", fine ? "true" : "false",
