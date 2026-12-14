@@ -201,10 +201,9 @@ bool CommandDispatcher::dispatchCommand(const RadioCommand &command, ::ISerialCh
         // Parameterised reads (SQ0;, EQ00;, MR0 05;, ...) are typed Read by the
         // parser from cat::PARAMETERIZED_READ_FORMS, so setters such as AI0;
         // never create a pending query.
-        if (command.type == CommandType::Read) {
-            radioManager.getState()
-                .accessForwardState(command.source)
-                .localQueryTracker.recordQuery(command.command, esp_timer_get_time());
+        if (const auto port = toCatPort(command.source); port && command.type == CommandType::Read) {
+            radioManager.getState().catPorts[*port].forward.localQueryTracker.recordQuery(command.command,
+                                                                                          esp_timer_get_time());
         }
 
         // Remember every local Set/Read that is about to reach the radio (see

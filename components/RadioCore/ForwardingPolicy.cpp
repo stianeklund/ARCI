@@ -104,117 +104,21 @@ uint64_t fnv1a64(const std::string_view data)
 
 } // namespace
 
-bool ForwardingPolicy::shouldForwardToUSB(const std::string_view response, const RadioState &state,
-                                          const uint64_t currentTime)
+bool ForwardingPolicy::shouldForwardTo(const CatPort port, const std::string_view response, const RadioState &state,
+                                       const uint64_t currentTime)
 {
-    // Backward-compat: default to CDC0 decision
-    return shouldForwardToUsbCdc0(response, state, currentTime);
-}
-
-bool ForwardingPolicy::shouldForwardToUsbCdc0(std::string_view response, const RadioState &state, uint64_t currentTime)
-{
-    const uint8_t ai = state.usbCdc0AiMode.load();
-    auto &sinkState = state.accessForwardState(CommandSource::UsbCdc0);
-
-    // DEBUG: Add special logging for IF responses
-    if (response.length() >= 2 && response.substr(0, 2) == "IF") {
-        ESP_LOGV(TAG, "IF DECISION CDC0: ai=%d, response='%.*s'", ai, (int)response.length(), response.data());
-    }
-
-    ESP_LOGV(TAG, "shouldForwardToUsbCdc0: response='%.*s', ai=%d", (int)response.length(), response.data(), ai);
-    if (response.length() < 2) return false;
-
-    bool result = false;
-    if (ai == 2 || ai == 4) {
-        result = shouldForwardInAIMode(response, ai, state, sinkState, currentTime);
-    } else {
-        result = shouldForwardInNonAIMode(response, state, sinkState, currentTime, ai);
-    }
-
-    // DEBUG: Add result logging for IF responses
-    if (response.length() >= 2 && response.substr(0, 2) == "IF") {
-        ESP_LOGV(TAG, "IF RESULT CDC0: %s (ai=%d)", result ? "FORWARD" : "BLOCK", ai);
-    }
-
-    return result;
-}
-
-bool ForwardingPolicy::shouldForwardToUsbCdc1(std::string_view response, const RadioState &state, uint64_t currentTime)
-{
-    const uint8_t ai = state.usbCdc1AiMode.load();
-    auto &sinkState = state.accessForwardState(CommandSource::UsbCdc1);
-
-    // DEBUG: Add special logging for IF responses
-    if (response.length() >= 2 && response.substr(0, 2) == "IF") {
-        ESP_LOGV(TAG, "IF DECISION CDC1: ai=%d, response='%.*s'", ai, (int)response.length(), response.data());
-    }
-
-    ESP_LOGV(TAG, "shouldForwardToUsbCdc1: response='%.*s', ai=%d", (int)response.length(), response.data(), ai);
-    if (response.length() < 2) return false;
-
-    bool result = false;
-    if (ai == 2 || ai == 4) {
-        result = shouldForwardInAIMode(response, ai, state, sinkState, currentTime);
-    } else {
-        result = shouldForwardInNonAIMode(response, state, sinkState, currentTime, ai);
-    }
-
-    // DEBUG: Add result logging for IF responses
-    if (response.length() >= 2 && response.substr(0, 2) == "IF") {
-        ESP_LOGV(TAG, "IF RESULT CDC1: %s (ai=%d)", result ? "FORWARD" : "BLOCK", ai);
-    }
-
-    return result;
-}
-
-bool ForwardingPolicy::shouldForwardToTcp0(const std::string_view response, const RadioState &state,
-                                           const uint64_t currentTime)
-{
-    const uint8_t ai = state.tcp0AiMode.load();
-    auto &sinkState = state.accessForwardState(CommandSource::Tcp0);
-
-    ESP_LOGV(TAG, "shouldForwardToTcp0: response='%.*s', ai=%d", (int)response.length(), response.data(), ai);
-    if (response.length() < 2) return false;
-
-    if (ai == 2 || ai == 4) {
-        return shouldForwardInAIMode(response, ai, state, sinkState, currentTime, CommandSource::Tcp0);
-    } else {
-        return shouldForwardInNonAIMode(response, state, sinkState, currentTime, ai);
-    }
-}
-
-bool ForwardingPolicy::shouldForwardToTcp1(const std::string_view response, const RadioState &state,
-                                           const uint64_t currentTime)
-{
-    const uint8_t ai = state.tcp1AiMode.load();
-    auto &sinkState = state.accessForwardState(CommandSource::Tcp1);
-
-    ESP_LOGV(TAG, "shouldForwardToTcp1: response='%.*s', ai=%d", (int)response.length(), response.data(), ai);
-    if (response.length() < 2) return false;
-
-    if (ai == 2 || ai == 4) {
-        return shouldForwardInAIMode(response, ai, state, sinkState, currentTime, CommandSource::Tcp1);
-    } else {
-        return shouldForwardInNonAIMode(response, state, sinkState, currentTime, ai);
-    }
-}
-
-bool ForwardingPolicy::shouldForwardToDisplay(std::string_view response, const RadioState &state, uint64_t currentTime)
-{
-    const uint8_t displayAiMode = state.displayAiMode.load();
-    auto &sinkState = state.accessForwardState(CommandSource::Display);
-
-    ESP_LOGV(TAG, "shouldForwardToDisplay: response='%.*s', displayAiMode=%d", (int)response.length(), response.data(),
-             displayAiMode);
-
-    // Get command prefix (first 2 characters)
     if (response.length() < 2) {
         return false;
     }
-
-    // Tuning suppression: Block IF/FA/FB updates during active tuning to prevent display flicker
+    const AiMode aiMode = state.catPorts.aiMode(port);
+    auto &sinkState = state.catPorts[port].forward;
     const std::string_view prefix = getCommandPrefix(response);
-    if (prefix == "IF" || prefix == "FA" || prefix == "FB") {
+
+    ESP_LOGV(TAG, "shouldForwardTo port=%d: response='%.*s', ai=%d", static_cast<int>(port),
+             static_cast<int>(response.length()), response.data(), aiModeValue(aiMode));
+
+    // Tuning suppression: Block IF/FA/FB updates to the display during active tuning to prevent flicker
+    if (port == CatPort::Display && (prefix == "IF" || prefix == "FA" || prefix == "FB")) {
         constexpr uint64_t TUNING_DEBOUNCE_US =
             150000; // 150ms (post-last-edge settle; vfoKnobActive still gates during the turn)
         const bool vfoKnobActive = state.vfoKnobActive.load();
@@ -232,19 +136,17 @@ bool ForwardingPolicy::shouldForwardToDisplay(std::string_view response, const R
         }
     }
 
-    // For display AI2/AI4 modes, use AI mode logic with display-specific rate limits
-    if (displayAiMode == 2 || displayAiMode == 4) {
-        return shouldForwardInAIMode(response, displayAiMode, state, sinkState, currentTime, CommandSource::Display);
+    if (sendsAutoInformation(aiMode)) {
+        return shouldForwardInAIMode(response, aiMode, state, sinkState, currentTime, port);
     }
-
-    // For non-AI modes, use query tracking logic
-    return shouldForwardInNonAIMode(response, state, sinkState, currentTime, displayAiMode);
+    return shouldForwardInAi0(response, sinkState, currentTime);
 }
 
-bool ForwardingPolicy::shouldForwardInAIMode(std::string_view response, uint8_t aiMode, const RadioState &state,
-                                             RadioState::InterfaceForwardState &sinkState, uint64_t currentTime,
-                                             CommandSource sink)
+bool ForwardingPolicy::shouldForwardInAIMode(const std::string_view response, const AiMode mode,
+                                             const RadioState &state, ForwardState &sinkState,
+                                             const uint64_t currentTime, const CatPort sink)
 {
+    const int aiMode = aiModeValue(mode);
     const std::string_view prefix = getCommandPrefix(response);
 
     // Even in AI mode, some commands should not be forwarded unsolicited
@@ -260,7 +162,7 @@ bool ForwardingPolicy::shouldForwardInAIMode(std::string_view response, uint8_t 
 
     if (!handleDeduplication(response, sinkState, currentTime, false)) {
         ESP_LOGV(TAG, "AI mode %d: skipping %.*s (dedup)", aiMode, static_cast<int>(prefix.length()), prefix.data());
-        if (sink == CommandSource::Display && prefix == "FA") {
+        if (sink == CatPort::Display && prefix == "FA") {
             DisplayLatencyProfiler::instance().markDisplaySuppressed(
                 DisplayLatencyProfiler::SuppressReason::Deduplication);
         }
@@ -270,7 +172,7 @@ bool ForwardingPolicy::shouldForwardInAIMode(std::string_view response, uint8_t 
     if (!handleRateLimiting(response, sinkState, currentTime, sink)) {
         ESP_LOGV(TAG, "AI mode %d: skipping %.*s (rate limited)", aiMode, static_cast<int>(prefix.length()),
                  prefix.data());
-        if (sink == CommandSource::Display && prefix == "FA") {
+        if (sink == CatPort::Display && prefix == "FA") {
             DisplayLatencyProfiler::instance().markDisplaySuppressed(
                 DisplayLatencyProfiler::SuppressReason::RateLimited);
         }
@@ -284,63 +186,28 @@ bool ForwardingPolicy::shouldForwardInAIMode(std::string_view response, uint8_t 
     return true;
 }
 
-bool ForwardingPolicy::shouldForwardInNonAIMode(std::string_view response, const RadioState &state,
-                                                RadioState::InterfaceForwardState &sinkState, uint64_t currentTime,
-                                                uint8_t aiMode)
+bool ForwardingPolicy::shouldForwardInAi0(const std::string_view response, ForwardState &sinkState,
+                                          const uint64_t currentTime)
 {
     const std::string_view prefix = getCommandPrefix(response);
 
-    if (aiMode == 0) {
-        // AI0 = no unsolicited updates, but query responses MUST still be forwarded.
-        // Use per-interface tracker so queries from OTHER interfaces (e.g. display
-        // polling IF) don't cause responses to leak to this AI0 interface.
-        if (sinkState.localQueryTracker.wasRecentlyQueried(prefix, currentTime)) {
-            // Consume the tracker entry so only one response is forwarded per query.
-            // Without this, the 5s TTL window would leak unsolicited updates
-            // (e.g. encoder-driven FA changes) to AI0 interfaces.
-            sinkState.localQueryTracker.invalidate(prefix);
-            ESP_LOGV(TAG, "AI0 forwarding query response: %.*s", (int)prefix.length(), prefix.data());
-            return true;
-        }
-        ESP_LOGV(TAG, "AI0 suppressing unsolicited: %.*s", (int)prefix.length(), prefix.data());
-        return false;
-    }
-
-    // For non-AI0 modes, use the global query tracker
-    const bool recentlyQueried = state.queryTracker.wasRecentlyQueried(prefix, currentTime);
-
-    // Detailed forwarding decisions are protocol trace data, not failures.
-    if (prefix == "IF") {
-        ESP_LOGV(TAG, "IF non-AI check: prefix='%.*s' recentlyQueried=%s", (int)prefix.length(), prefix.data(),
-                 recentlyQueried ? "YES" : "NO");
-    }
-
-    if (prefix == "XO") {
-        ESP_LOGV(TAG, "XO non-AI check: prefix='%.*s' recentlyQueried=%s aiMode=%d", (int)prefix.length(),
-                 prefix.data(), recentlyQueried ? "YES" : "NO", aiMode);
-    }
-
-    if (recentlyQueried) {
-        ESP_LOGV(TAG, "shouldForwardInNonAIMode: Forwarding %.*s - recently queried", (int)prefix.length(),
-                 prefix.data());
+    // AI0 = no unsolicited updates, but query responses MUST still be forwarded.
+    // Use per-interface tracker so queries from OTHER interfaces (e.g. display
+    // polling IF) don't cause responses to leak to this AI0 interface.
+    if (sinkState.localQueryTracker.wasRecentlyQueried(prefix, currentTime)) {
+        // Consume the tracker entry so only one response is forwarded per query.
+        // Without this, the 5s TTL window would leak unsolicited updates
+        // (e.g. encoder-driven FA changes) to AI0 interfaces.
+        sinkState.localQueryTracker.invalidate(prefix);
+        ESP_LOGV(TAG, "AI0 forwarding query response: %.*s", static_cast<int>(prefix.length()), prefix.data());
         return true;
     }
-
-    // Forward some rare but requested readouts by default to mimic TS-590SG behavior
-    // Note: EX commands removed - they should only be forwarded if specifically queried
-    // TX/RX are status notifications that should always be forwarded (not query responses)
-    if (prefix == "VV" || prefix == "SS" || prefix == "SU" || prefix == "TX" || prefix == "RX") {
-        return true;
-    }
-
-    // For other commands without specific query tracking,
-    // don't forward in non-AI modes to avoid unsolicited responses
-    ESP_LOGV(TAG, "shouldForwardInNonAIMode: Not forwarding %.*s - not queried", (int)prefix.length(), prefix.data());
+    ESP_LOGV(TAG, "AI0 suppressing unsolicited: %.*s", static_cast<int>(prefix.length()), prefix.data());
     return false;
 }
 
-bool ForwardingPolicy::handleDeduplication(std::string_view response, RadioState::InterfaceForwardState &sinkState,
-                                           uint64_t /*currentTime*/, bool commit)
+bool ForwardingPolicy::handleDeduplication(std::string_view response, ForwardState &sinkState, uint64_t /*currentTime*/,
+                                           bool commit)
 {
     const std::string_view prefix = getCommandPrefix(response);
 
@@ -424,13 +291,13 @@ bool ForwardingPolicy::handleDeduplication(std::string_view response, RadioState
     return true;
 }
 
-bool ForwardingPolicy::handleRateLimiting(std::string_view response, RadioState::InterfaceForwardState &sinkState,
-                                          uint64_t currentTime, CommandSource sink)
+bool ForwardingPolicy::handleRateLimiting(std::string_view response, ForwardState &sinkState, uint64_t currentTime,
+                                          const CatPort sink)
 {
 
     if (const std::string_view prefix = getCommandPrefix(response); prefix == "SM") {
         // Use display-specific rate limit for display sink, standard limit for others
-        const uint64_t smRateLimit = (sink == CommandSource::Display) ? SM_MIN_INTERVAL_DISPLAY_US : SM_MIN_INTERVAL_US;
+        const uint64_t smRateLimit = (sink == CatPort::Display) ? SM_MIN_INTERVAL_DISPLAY_US : SM_MIN_INTERVAL_US;
 
         if (const uint64_t lastSmTime = sinkState.lastSMTime.load(std::memory_order_relaxed);
             lastSmTime != 0 && (currentTime - lastSmTime) < smRateLimit) {
@@ -459,7 +326,7 @@ bool ForwardingPolicy::handleRateLimiting(std::string_view response, RadioState:
     return true;
 }
 
-void ForwardingPolicy::invalidateDedup(const std::string_view response, RadioState::InterfaceForwardState &sinkState)
+void ForwardingPolicy::invalidateDedup(const std::string_view response, ForwardState &sinkState)
 {
     const std::string_view prefix = getCommandPrefix(response);
 

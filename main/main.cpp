@@ -499,12 +499,12 @@ constexpr uint32_t INGRESS_DRAIN_BATCH =
                     const bool wasHandled = (outcome == radio::DispatchOutcome::Handled);
 
                     // Forward to USB if not handled by a command handler
-                    if (!wasHandled && radioManager.shouldForwardToUSB(messageResult.second)) {
+                    if (!wasHandled && radioManager.shouldForwardTo(radio::CatPort::UsbCdc0, messageResult.second)) {
                         usbSerial.sendMessage(messageResult.second);
                     }
 
                     // Forward to Display (tuning suppression handled by ForwardingPolicy)
-                    if (!wasHandled && radioManager.shouldForwardToDisplay(messageResult.second)) {
+                    if (!wasHandled && radioManager.shouldForwardTo(radio::CatPort::Display, messageResult.second)) {
                         // Block bare query commands (3 chars like "FA;") except RX/TX status notifications
                         const bool isStatusNotification =
                             messageResult.second.size() >= 2 &&
@@ -515,7 +515,7 @@ constexpr uint32_t INGRESS_DRAIN_BATCH =
 
                         if (!isBareQuery) {
                             // The display sink honours UIDE0 and undoes the dedup commit
-                            // made by shouldForwardToDisplay() when the frame does not arrive.
+                            // made by shouldForwardTo() when the frame does not arrive.
                             radioManager.sendToDisplay(messageResult.second);
                         }
                     }
@@ -829,9 +829,13 @@ static void startStoppedTcpBridges()
                 // Per-interface AI mode diagnostic (helps diagnose forwarding lag)
                 {
                     const auto &s = radioManager.getState();
-                    ESP_LOGV(TAG, "AI modes: radio=%u CDC0=%u CDC1=%u TCP0=%u TCP1=%u disp=%u", s.aiMode.load(),
-                             s.usbCdc0AiMode.load(), s.usbCdc1AiMode.load(), s.tcp0AiMode.load(), s.tcp1AiMode.load(),
-                             s.displayAiMode.load());
+                    using radio::CatPort;
+                    ESP_LOGV(TAG, "AI modes: radio=%u CDC0=%d CDC1=%d TCP0=%d TCP1=%d disp=%d", s.aiMode.load(),
+                             radio::aiModeValue(s.catPorts.aiMode(CatPort::UsbCdc0)),
+                             radio::aiModeValue(s.catPorts.aiMode(CatPort::UsbCdc1)),
+                             radio::aiModeValue(s.catPorts.aiMode(CatPort::Tcp0)),
+                             radio::aiModeValue(s.catPorts.aiMode(CatPort::Tcp1)),
+                             radio::aiModeValue(s.catPorts.aiMode(CatPort::Display)));
 
                     [[maybe_unused]] const uint64_t tuningStopUs = s.tuningStopTime.load();
                     [[maybe_unused]] const uint64_t pendingAUs = s.vfoAPendingTime.load();
