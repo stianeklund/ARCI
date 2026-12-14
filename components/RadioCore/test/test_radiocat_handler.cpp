@@ -174,7 +174,7 @@ void test_radioCATHandler_parseRemoteResponse_VS()
     radioCatHandler->parseMessage("VS30000500000000005050000000051000002;");
 
     // Should have forwarded to USB (assuming AI mode allows it)
-    // Note: This depends on the shouldForwardToUSB logic
+    // Note: This depends on the ForwardingPolicy::shouldForwardTo logic
     tearDown_RadioCATHandler();
 }
 

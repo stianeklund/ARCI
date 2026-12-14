@@ -200,8 +200,9 @@ void BaseCommandHandler::respondToSource(const RadioCommand &command, const std:
     // Query served directly (e.g. from cache) — invalidate the local query tracker
     // entry so the forwarding policy won't route subsequent radio answers (unsolicited
     // updates, encoder changes) to this AI0 interface as spurious extra responses.
-    if (response.size() >= 2 && RadioCommand::isCatClientSource(command.source)) {
-        radioManager.getState().accessForwardState(command.source).localQueryTracker.invalidate(response.substr(0, 2));
+    if (const auto port = toCatPort(command.source);
+        response.size() >= 2 && port && RadioCommand::isCatClientSource(command.source)) {
+        radioManager.getState().catPorts[*port].forward.localQueryTracker.invalidate(response.substr(0, 2));
     }
 }
 
@@ -229,70 +230,45 @@ void BaseCommandHandler::routeAnswerResponse(const RadioCommand &command, const 
         strictPairedSource = radioManager.routeMatchedAnswerWithSource(prefix, response, currentTime);
     }
 
-    // Always check AI forwarding policy regardless of strict pairing
-    // This ensures AI-enabled interfaces receive unsolicited updates
-    // Skip interfaces that already received the message via strict pairing
-
-    // Check if should forward to USB CDC0 using policy (avoid duplicate)
-    const bool shouldForwardCdc0 =
-        ForwardingPolicy::shouldForwardToUsbCdc0(response, radioManager.getState(), currentTime);
-
-    // DEBUG: Add special logging for IF responses
-    if (response.length() >= 2 && response.substr(0, 2) == "IF") {
-        ESP_LOGV(BaseCommandHandler::TAG, "IF ROUTE: strictPaired=%s, shouldForward=%s",
-                 strictPairedSource == CommandSource::UsbCdc0 ? "CDC0" : "OTHER", shouldForwardCdc0 ? "YES" : "NO");
-    }
-
-    if (strictPairedSource != CommandSource::UsbCdc0 && shouldForwardCdc0) {
-        ESP_LOGV(BaseCommandHandler::TAG, "Routing answer to CDC0: %.*s", static_cast<int>(response.size()),
-                 response.data());
-        sendToUSB(usbSerial, response);
-        if (response.length() >= 2 && response.substr(0, 2) == "FA") {
-            DisplayLatencyProfiler::instance().markUsbCdc0Forwarded();
+    // AI forwarding for every port except a duplicate to the one strict pairing answered.
+    const std::string_view prefix = response.substr(0, std::min<size_t>(2, response.size()));
+    for (const CatPort port : ALL_CAT_PORTS) {
+        const CommandSource destination = toCommandSource(port);
+        const bool answeredByPairing = strictPairedSource == destination;
+        // A USB/TCP port that was just answered still runs the policy: that consumes its
+        // pending AI0 query (else unsolicited updates of this command leak to it for the
+        // tracker TTL, see 9503bca) and records the value for dedup. The display has no
+        // pending queries (CommandDispatcher records USB/TCP only), and the policy's dedup
+        // commit would land after DisplaySink rolled back a failed write (e457811), so a
+        // paired display answer skips it.
+        if (answeredByPairing && port == CatPort::Display) {
+            continue;
         }
-    }
-    // Check if should forward to USB CDC1 using policy (avoid duplicate)
-    const bool shouldForwardCdc1 =
-        ForwardingPolicy::shouldForwardToUsbCdc1(response, radioManager.getState(), currentTime);
-
-    // DEBUG: Add special logging for IF responses
-    if (response.length() >= 2 && response.substr(0, 2) == "IF") {
-        ESP_LOGV(BaseCommandHandler::TAG, "IF ROUTE CDC1: strictPaired=%s, shouldForward=%s",
-                 strictPairedSource == CommandSource::UsbCdc1 ? "CDC1" : "OTHER", shouldForwardCdc1 ? "YES" : "NO");
-    }
-
-    if (strictPairedSource != CommandSource::UsbCdc1 && shouldForwardCdc1) {
-        ESP_LOGD(BaseCommandHandler::TAG, "Routing answer to USB1: %.*s", static_cast<int>(response.size()),
-                 response.data());
-        radioManager.sendToSource(CommandSource::UsbCdc1, response);
-    }
-
-    // Check if should forward to TCP0 using policy (avoid duplicate)
-    if (strictPairedSource != CommandSource::Tcp0 &&
-        ForwardingPolicy::shouldForwardToTcp0(response, radioManager.getState(), currentTime)) {
-        ESP_LOGD(BaseCommandHandler::TAG, "Routing answer to TCP0: %.*s", static_cast<int>(response.size()),
-                 response.data());
-        radioManager.sendToSource(CommandSource::Tcp0, response);
-    }
-
-    // Check if should forward to TCP1 using policy (avoid duplicate)
-    if (strictPairedSource != CommandSource::Tcp1 &&
-        ForwardingPolicy::shouldForwardToTcp1(response, radioManager.getState(), currentTime)) {
-        ESP_LOGD(BaseCommandHandler::TAG, "Routing answer to TCP1: %.*s", static_cast<int>(response.size()),
-                 response.data());
-        radioManager.sendToSource(CommandSource::Tcp1, response);
-    }
-
-    // Check if should forward to display using policy (avoid duplicate)
-    if (strictPairedSource != CommandSource::Display &&
-        ForwardingPolicy::shouldForwardToDisplay(response, radioManager.getState(), currentTime)) {
-        ESP_LOGD(BaseCommandHandler::TAG, "Routing answer to Display: %.*s", static_cast<int>(response.size()),
-                 response.data());
-        radioManager.sendToDisplay(response);
-        if (response.length() >= 2 && response.substr(0, 2) == "FA") {
-            auto &profiler = DisplayLatencyProfiler::instance();
-            profiler.markDisplayForwarded();
-            profiler.markDisplayForwardInterval();
+        if (!ForwardingPolicy::shouldForwardTo(port, response, radioManager.getState(), currentTime) ||
+            answeredByPairing) {
+            continue;
+        }
+        ESP_LOGD(BaseCommandHandler::TAG, "Routing answer to %.*s: %.*s",
+                 static_cast<int>(RadioCommand::sourceName(destination).size()),
+                 RadioCommand::sourceName(destination).data(), static_cast<int>(response.size()), response.data());
+        switch (port) {
+        case CatPort::UsbCdc0:
+            sendToUSB(usbSerial, response);
+            if (prefix == "FA") {
+                DisplayLatencyProfiler::instance().markUsbCdc0Forwarded();
+            }
+            break;
+        case CatPort::Display:
+            radioManager.sendToDisplay(response);
+            if (prefix == "FA") {
+                auto &profiler = DisplayLatencyProfiler::instance();
+                profiler.markDisplayForwarded();
+                profiler.markDisplayForwardInterval();
+            }
+            break;
+        default:
+            radioManager.sendToSource(destination, response);
+            break;
         }
     }
 }
@@ -307,39 +283,18 @@ void BaseCommandHandler::routeSetCommandToAIInterfaces(const RadioCommand &origi
 
     const uint64_t currentTime = esp_timer_get_time();
 
-    // Don't echo back to the originating interface to avoid loops
-    // But do send to other AI-enabled interfaces to keep them in sync
-
-    // Check and route to USB CDC0 if AI mode is enabled and not the origin
-    if (originCommand.source != CommandSource::UsbCdc0 &&
-        ForwardingPolicy::shouldForwardToUsbCdc0(response, radioManager.getState(), currentTime)) {
-        ESP_LOGD(BaseCommandHandler::TAG, "Routing SET to USB0: %.*s", static_cast<int>(response.size()),
-                 response.data());
-        radioManager.sendToSource(CommandSource::UsbCdc0, response);
-    }
-
-    // Check and route to USB CDC1 if AI mode is enabled and not the origin
-    if (originCommand.source != CommandSource::UsbCdc1 &&
-        ForwardingPolicy::shouldForwardToUsbCdc1(response, radioManager.getState(), currentTime)) {
-        ESP_LOGD(BaseCommandHandler::TAG, "Routing SET to USB1: %.*s", static_cast<int>(response.size()),
-                 response.data());
-        radioManager.sendToSource(CommandSource::UsbCdc1, response);
-    }
-
-    // Check and route to TCP0 if AI mode is enabled and not the origin
-    if (originCommand.source != CommandSource::Tcp0 &&
-        ForwardingPolicy::shouldForwardToTcp0(response, radioManager.getState(), currentTime)) {
-        ESP_LOGD(BaseCommandHandler::TAG, "Routing SET to TCP0: %.*s", static_cast<int>(response.size()),
-                 response.data());
-        radioManager.sendToSource(CommandSource::Tcp0, response);
-    }
-
-    // Check and route to TCP1 if AI mode is enabled and not the origin
-    if (originCommand.source != CommandSource::Tcp1 &&
-        ForwardingPolicy::shouldForwardToTcp1(response, radioManager.getState(), currentTime)) {
-        ESP_LOGD(BaseCommandHandler::TAG, "Routing SET to TCP1: %.*s", static_cast<int>(response.size()),
-                 response.data());
-        radioManager.sendToSource(CommandSource::Tcp1, response);
+    // Don't echo back to the originating interface to avoid loops, but keep the other
+    // AI-enabled CAT clients in sync. The display is handled below.
+    for (const CatPort port : ALL_CAT_PORTS) {
+        const CommandSource destination = toCommandSource(port);
+        if (port == CatPort::Display || originCommand.source == destination ||
+            !ForwardingPolicy::shouldForwardTo(port, response, radioManager.getState(), currentTime)) {
+            continue;
+        }
+        ESP_LOGD(BaseCommandHandler::TAG, "Routing SET to %.*s: %.*s",
+                 static_cast<int>(RadioCommand::sourceName(destination).size()),
+                 RadioCommand::sourceName(destination).data(), static_cast<int>(response.size()), response.data());
+        radioManager.sendToSource(destination, response);
     }
 
     // Always send to display for UI updates (unless display is the origin)
@@ -520,8 +475,8 @@ bool BaseCommandHandler::handleLocalQueryStandard(const RadioCommand &command, I
             // Invalidate per-interface query tracker so the background refresh
             // response from the radio is NOT also forwarded by ForwardingPolicy
             // (avoids duplicate response to the client that already got cached data).
-            if (command.isCatClient()) {
-                radioManager.getState().accessForwardState(command.source).localQueryTracker.invalidate(key);
+            if (const auto port = toCatPort(command.source); port && command.isCatClient()) {
+                radioManager.getState().catPorts[*port].forward.localQueryTracker.invalidate(key);
             }
             ESP_LOGD(BaseCommandHandler::TAG, "Cache stale for %.*s (last=%llu us) - served cached data and refreshing",
                      static_cast<int>(key.size()), key.data(), static_cast<unsigned long long>(lastUpdateUs));

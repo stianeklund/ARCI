@@ -22,9 +22,9 @@ AiLogTracker g_aiLogTracker;
 
 void maybeLogAiCoordination(const radio::RadioState &state, const int radioAiMode)
 {
-    const int cdc0 = state.usbCdc0AiMode.load();
-    const int cdc1 = state.usbCdc1AiMode.load();
-    const int display = state.displayAiMode.load();
+    const int cdc0 = radio::aiModeValue(state.catPorts.aiMode(radio::CatPort::UsbCdc0));
+    const int cdc1 = radio::aiModeValue(state.catPorts.aiMode(radio::CatPort::UsbCdc1));
+    const int display = radio::aiModeValue(state.catPorts.aiMode(radio::CatPort::Display));
 
     const int prevCdc0 = g_aiLogTracker.lastCdc0.load();
     const int prevCdc1 = g_aiLogTracker.lastCdc1.load();
@@ -88,12 +88,11 @@ bool InterfaceSystemCommandHandler::handleCommand(const RadioCommand &cmd, ISeri
 // interface explicitly requests the backup-information mode.
 int InterfaceSystemCommandHandler::calculateRadioAIMode(const RadioState &state)
 {
-    const int cdc0 = state.usbCdc0AiMode.load();
-    const int cdc1 = state.usbCdc1AiMode.load();
-    const int tcp0 = state.tcp0AiMode.load();
-    const int tcp1 = state.tcp1AiMode.load();
-    const int display = state.displayAiMode.load();
-    return std::max(AI_ON, std::max({cdc0, cdc1, tcp0, tcp1, display}));
+    int radioMode = AI_ON;
+    for (const CatPort port : ALL_CAT_PORTS) {
+        radioMode = std::max(radioMode, aiModeValue(state.catPorts.aiMode(port)));
+    }
+    return radioMode;
 }
 
 void InterfaceSystemCommandHandler::logAiCoordinationSnapshot(const RadioState &state)
@@ -103,43 +102,23 @@ void InterfaceSystemCommandHandler::logAiCoordinationSnapshot(const RadioState &
 }
 
 // Helper function to update client AI preference and coordinate radio
-void InterfaceSystemCommandHandler::updateClientAIMode(CommandSource source, int mode, ISerialChannel &radioSerial,
-                                                       RadioManager &radioManager) const
+void InterfaceSystemCommandHandler::updateClientAIMode(const CatPort port, const AiMode mode,
+                                                       ISerialChannel &radioSerial, RadioManager &radioManager) const
 {
     auto &state = radioManager.getState();
-
-    // Update client-specific AI preference
-    switch (source) {
-    case CommandSource::UsbCdc0:
-        state.usbCdc0AiMode.store(mode);
-        break;
-    case CommandSource::UsbCdc1:
-        state.usbCdc1AiMode.store(mode);
-        break;
-    case CommandSource::Tcp0:
-        state.tcp0AiMode.store(mode);
-        break;
-    case CommandSource::Tcp1:
-        state.tcp1AiMode.store(mode);
-        break;
-    case CommandSource::Display:
-        state.displayAiMode.store(mode);
-        break;
-    default:
-        ESP_LOGW(TAG, "Unexpected AI set source: %d", (int)source);
-        return;
-    }
+    state.catPorts[port].aiMode.store(mode);
 
     // Auto-sync display AI mode with USB AI modes for forwarding
     // When any USB interface enables AI2/AI4, enable display forwarding too
     // NOTE: We only auto-enable, never auto-disable. Display maintains its own
     // preference (default AI2) to ensure the radio stays in AI2 mode for rapid
     // display updates, even when USB clients request AI0.
-    if (source == CommandSource::UsbCdc0 || source == CommandSource::UsbCdc1) {
-        const int maxUsbAiMode = std::max(state.usbCdc0AiMode.load(), state.usbCdc1AiMode.load());
-        if (maxUsbAiMode >= 2) {
-            state.displayAiMode.store(maxUsbAiMode);
-            ESP_LOGD(TAG, "Auto-enabled display AI mode %d (following USB AI mode)", maxUsbAiMode);
+    if (port == CatPort::UsbCdc0 || port == CatPort::UsbCdc1) {
+        const AiMode maxUsbAiMode =
+            std::max(state.catPorts.aiMode(CatPort::UsbCdc0), state.catPorts.aiMode(CatPort::UsbCdc1));
+        if (sendsAutoInformation(maxUsbAiMode)) {
+            state.catPorts[CatPort::Display].aiMode.store(maxUsbAiMode);
+            ESP_LOGD(TAG, "Auto-enabled display AI mode %d (following USB AI mode)", aiModeValue(maxUsbAiMode));
         }
         // Intentionally do NOT auto-disable display AI when USB goes to AI0
         // This preserves display's preference and keeps radio in AI2 mode
@@ -191,58 +170,52 @@ bool InterfaceSystemCommandHandler::handleAI(const RadioCommand &command, ISeria
     auto &state = radioManager.getState();
 
     if (isQuery(command)) {
-        int responseMode = 0;
-
         // Each client gets their own AI preference back, not the radio's mode
-        switch (command.source) {
-        case CommandSource::UsbCdc0:
-            responseMode = state.usbCdc0AiMode.load();
-            ESP_LOGV(TAG, "AI query from %s -> AI%d;", RadioCommand::sourceName(command.source).data(), responseMode);
-            respondToSource(command, formatAIResponse(responseMode), usbSerial, radioManager);
-            break;
-        case CommandSource::UsbCdc1:
-            responseMode = state.usbCdc1AiMode.load();
-            ESP_LOGV(TAG, "AI query from %s -> AI%d;", RadioCommand::sourceName(command.source).data(), responseMode);
-            respondToSource(command, formatAIResponse(responseMode), usbSerial, radioManager);
-            break;
-        case CommandSource::Tcp0:
-            responseMode = state.tcp0AiMode.load();
-            ESP_LOGV(TAG, "AI query from %s -> AI%d;", RadioCommand::sourceName(command.source).data(), responseMode);
-            radioManager.sendToSource(CommandSource::Tcp0, formatAIResponse(responseMode));
-            break;
-        case CommandSource::Tcp1:
-            responseMode = state.tcp1AiMode.load();
-            ESP_LOGV(TAG, "AI query from %s -> AI%d;", RadioCommand::sourceName(command.source).data(), responseMode);
-            radioManager.sendToSource(CommandSource::Tcp1, formatAIResponse(responseMode));
-            break;
-        case CommandSource::Display:
-            responseMode = state.displayAiMode.load();
-            ESP_LOGV(TAG, "AI query from %s -> AI%d;", RadioCommand::sourceName(command.source).data(), responseMode);
-            radioManager.sendToDisplay(formatAIResponse(responseMode));
-            break;
-        default:
-            ESP_LOGW(TAG, "Unexpected AI query from source: %d", (int)command.source);
+        const auto port = toCatPort(command.source);
+        if (!port) {
+            ESP_LOGW(TAG, "Unexpected AI query from source: %d", static_cast<int>(command.source));
             return false;
+        }
+        const std::string response = formatAIResponse(aiModeValue(state.catPorts.aiMode(*port)));
+        ESP_LOGV(TAG, "AI query from %s -> %s", RadioCommand::sourceName(command.source).data(), response.c_str());
+        switch (*port) {
+        case CatPort::UsbCdc0:
+        case CatPort::UsbCdc1:
+            respondToSource(command, response, usbSerial, radioManager);
+            break;
+        case CatPort::Display:
+            radioManager.sendToDisplay(response);
+            break;
+        case CatPort::Tcp0:
+        case CatPort::Tcp1:
+            radioManager.sendToSource(command.source, response);
+            break;
         }
         // AI queries are served locally (never sent to radio). Invalidate the
         // local query tracker for TCP/Display paths that bypass respondToSource.
         // (CDC paths are handled by respondToSource's generic invalidation.)
-        if (command.isTcp() || command.source == CommandSource::Display) {
-            state.accessForwardState(command.source).localQueryTracker.invalidate("AI");
+        if (command.isTcp() || *port == CatPort::Display) {
+            state.catPorts[*port].forward.localQueryTracker.invalidate("AI");
         }
         return true;
     }
 
     if (isSet(command)) {
-        const int mode = getIntParam(command, 0, -1);
-        if (!isValidAIMode(mode)) {
-            ESP_LOGW(TAG, "Invalid AI mode: %d", mode);
+        const int value = getIntParam(command, 0, -1);
+        const auto mode = toAiMode(value);
+        if (!mode) {
+            ESP_LOGW(TAG, "Invalid AI mode: %d", value);
             return false;
+        }
+        const auto port = toCatPort(command.source);
+        if (!port) {
+            ESP_LOGW(TAG, "Unexpected AI set source: %d", static_cast<int>(command.source));
+            return true;
         }
 
         ESP_LOGV(TAG, "AI SET from %s: %s -> client mode AI%d;", RadioCommand::sourceName(command.source).data(),
-                 command.originalMessage.c_str(), mode);
-        updateClientAIMode(command.source, mode, radioSerial, radioManager);
+                 command.originalMessage.c_str(), value);
+        updateClientAIMode(*port, *mode, radioSerial, radioManager);
         return true;
     }
 

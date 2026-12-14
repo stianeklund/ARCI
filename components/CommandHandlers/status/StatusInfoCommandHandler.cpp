@@ -908,7 +908,7 @@ bool StatusInfoCommandHandler::handleBY(const RadioCommand &cmd, ISerialChannel 
     }
 
     if (cmd.type == CommandType::Answer) {
-        if (rm.shouldForwardToUSB(cmd.originalMessage)) {
+        if (rm.shouldForwardTo(CatPort::UsbCdc0, cmd.originalMessage)) {
             // Forward the answer from radio to USB
             const int busy = getIntParam(cmd, 0, 0);
             const int reserved = getIntParam(cmd, 1, 0);

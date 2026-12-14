@@ -698,13 +698,15 @@ void EncoderHandler::task(const bool movementDetected)
             const std::string_view response(ifaceCmd);
 
             // Check and route to USB CDC0 if AI mode is enabled
-            if (radio::ForwardingPolicy::shouldForwardToUsbCdc0(response, state, static_cast<uint64_t>(currentTime))) {
+            if (radio::ForwardingPolicy::shouldForwardTo(radio::CatPort::UsbCdc0, response, state,
+                                                         static_cast<uint64_t>(currentTime))) {
                 ENCODER_LOGD("Encoder: routing frequency update to USB0: %s", ifaceCmd);
                 m_radioManager->sendToSource(radio::CommandSource::UsbCdc0, response);
             }
 
             // Check and route to USB CDC1 if AI mode is enabled
-            if (radio::ForwardingPolicy::shouldForwardToUsbCdc1(response, state, static_cast<uint64_t>(currentTime))) {
+            if (radio::ForwardingPolicy::shouldForwardTo(radio::CatPort::UsbCdc1, response, state,
+                                                         static_cast<uint64_t>(currentTime))) {
                 ENCODER_LOGD("Encoder: routing frequency update to USB1: %s", ifaceCmd);
                 m_radioManager->sendToSource(radio::CommandSource::UsbCdc1, response);
             }
