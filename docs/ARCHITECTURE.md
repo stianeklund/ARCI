@@ -244,7 +244,7 @@ UI/feature components (ButtonHandler, EncoderHandler, etc.) should not embed CAT
 
 **State access:**
 - `radioManager.getState()` for direct state access
-- `radioManager.getVfoAFrequency()`, `radioManager.getDataMode()`, etc. for convenience getters
+- `radioManager.getVfoAFrequency()` / `getVfoBFrequency()` for the RX/TX frequency getters
 
 Rationale: keeps protocol details centralized, enables future protocol support without touching UI code.
 
