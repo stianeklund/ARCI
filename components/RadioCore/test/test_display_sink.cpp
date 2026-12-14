@@ -147,7 +147,7 @@ const DisplayPath kDisplayPaths[] = {
     {"UICommandHandler reply (UIXD;)",
      [](radio::RadioManager &rm, int) { rm.getLocalCATHandler().parseMessage("UIXD;"); }},
     {"radio answer forwarded to the display",
-     [](radio::RadioManager &rm, int round) {
+     [](radio::RadioManager &rm, const int round) {
          rm.getRemoteCATHandler().parseMessage(round == 0 ? "FA00014150000;" : "FA00014160000;");
      }},
     {"panel SET mirrored to the display",

@@ -9,12 +9,12 @@
 
 namespace {
 
-tinyusb_cdcacm_itf_t toTinyUsbInterface(uint8_t instance)
+tinyusb_cdcacm_itf_t toTinyUsbInterface(const uint8_t instance)
 {
     return instance == 0 ? TINYUSB_CDC_ACM_0 : TINYUSB_CDC_ACM_1;
 }
 
-const char *instanceTag(uint8_t instance)
+const char *instanceTag(const uint8_t instance)
 {
     return instance == 0 ? "CDC0" : "CDC1";
 }
@@ -25,8 +25,7 @@ std::string_view trimLeadingControl(const std::string_view frame)
 {
     size_t start = 0;
     while (start < frame.size()) {
-        const auto c = static_cast<unsigned char>(frame[start]);
-        if (c > 0x1F || c == ';') {
+        if (const auto c = static_cast<unsigned char>(frame[start]); c > 0x1F || c == ';') {
             break;
         }
         ++start;

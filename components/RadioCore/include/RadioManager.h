@@ -720,7 +720,7 @@ private:
     // TestRadioManager.
 protected:
     // RadioTxScheduler::sendBackground (see there). Never call under dispatchMutex_.
-    bool sendBackgroundRadioCommand(std::string_view command) const { return radioTx_.sendBackground(command); }
+    bool sendBackgroundRadioCommand(const std::string_view command) const { return radioTx_.sendBackground(command); }
 
     PowerSession &powerSession() { return powerSession_; }
     BandTunerPolicy &bandTunerPolicy() { return bandTuner_; }
@@ -741,7 +741,7 @@ private:
 
     // RadioTxScheduler::send (see there): true when handed off or suppressed by the
     // power-off gate, false when rejected or dropped on a full queue.
-    bool sendRadioCommand(std::string_view command) const { return radioTx_.send(command); }
+    bool sendRadioCommand(const std::string_view command) const { return radioTx_.send(command); }
     bool sendRadioCommand(const char *command) const;
 
     // Frames dropped on a full radio-TX queue since boot (PacedRadioChannel diagnostics).
@@ -762,7 +762,7 @@ public:
     // queue, direct write when it is full, and an RX cancels every TX queued before
     // it. True only on real delivery (queued, or written and accepted). See
     // RadioTxScheduler::sendUrgent.
-    bool sendUrgentRadioCommand(std::string_view command) const { return radioTx_.sendUrgent(command); }
+    bool sendUrgentRadioCommand(const std::string_view command) const { return radioTx_.sendUrgent(command); }
 
     // Last frame written to the radio UART and when (wire time, not dispatch time).
     // CommandDispatcher attributes the radio's ?; / E; / O; replies to it.

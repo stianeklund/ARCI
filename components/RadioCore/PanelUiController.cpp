@@ -114,6 +114,7 @@ void PanelUiController::enter(const UIControl control, const int initialValue, c
         return;
     }
 
+    // ReSharper disable once CppUseStructuredBinding
     auto &ui = state_.uiState;
     const uint64_t now = esp_timer_get_time();
     const uint64_t timeout = timeoutUs > 0 ? timeoutUs : UIState::UI_TIMEOUT_DEFAULT_US;
@@ -324,7 +325,7 @@ void PanelUiController::setFilterWidth(const int delta)
     }
 
     // The radio's answer updates the cached width. LSB/USB/AM use setHighCut/setLowCut.
-    const int mode = state_.mode.load();
+    const int8_t mode = state_.mode.load();
     int width = -1;
     if (isCw(mode)) {
         width = stepCwBandwidthHz(state_.dspFilterBandwidth.load(), delta);
@@ -356,8 +357,7 @@ void PanelUiController::setIfShift(const int valueHz)
         return;
     }
 
-    const int mode = state_.mode.load();
-    if (!isCw(mode)) {
+    if (const int8_t mode = state_.mode.load(); !isCw(mode)) {
         ESP_LOGW(TAG, "IF Shift only available in CW/CW-R modes (current mode: %d)", mode);
         return;
     }
@@ -368,8 +368,7 @@ void PanelUiController::setIfShift(const int valueHz)
     dispatchPanel(cmd);
 
     // Transient IF-shift popup: refresh it while open, else open it with a short timeout.
-    auto &ui = state_.uiState;
-    if (ui.isActive() && ui.getActiveControl() == UIControl::IfShift) {
+    if (auto &ui = state_.uiState; ui.isActive() && ui.getActiveControl() == UIControl::IfShift) {
         ui.currentValue.store(static_cast<int16_t>(value));
         ui.lastUpdateTime.store(esp_timer_get_time());
         showOnDisplay(UICommandHandler::formatUIIS(value));
@@ -388,7 +387,7 @@ void PanelUiController::resetIfShift()
     if (!isCw(state_.mode.load())) {
         return;
     }
-    // Centre the passband on the CW pitch (EX040, cached by the EX sweep). Before
+    // Center the passband on the CW pitch (EX040, cached by the EX sweep). Before
     // the sweep has read it, use the middle of the shift range.
     int targetHz = cat::cw_if_shift::kMidHz;
     const std::string_view pitchSetting = rm_.getExtendedMenuState().getValue("040");

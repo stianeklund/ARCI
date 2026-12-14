@@ -27,7 +27,7 @@ constexpr uint64_t FNV_PRIME = 1099511628211ULL;
          * @return Parsed value or nullopt on error
          */
 template <typename T>
-std::optional<T> parseNumericPayload(std::string_view response, size_t prefixLen = 2)
+std::optional<T> parseNumericPayload(const std::string_view response, const size_t prefixLen = 2)
 {
     if (response.length() <= prefixLen + 1) {
         return std::nullopt;
@@ -49,34 +49,33 @@ std::optional<T> parseNumericPayload(std::string_view response, size_t prefixLen
     }
 
     T value = 0;
-    const auto result = std::from_chars(begin, ptr, value);
-    if (result.ec != std::errc()) {
+    if (const auto result = std::from_chars(begin, ptr, value); result.ec != std::errc()) {
         return std::nullopt;
     }
     return value;
 }
 
 // Convenience aliases for common types
-inline std::optional<uint64_t> parseFrequencyPayload(std::string_view response)
+inline std::optional<uint64_t> parseFrequencyPayload(const std::string_view response)
 {
     return parseNumericPayload<uint64_t>(response);
 }
 
-inline std::optional<int> parseSmValue(std::string_view response)
+inline std::optional<int> parseSmValue(const std::string_view response)
 {
     return parseNumericPayload<int>(response);
 }
 
 // Parse RM response: RMP1P2P2P2P2; where P1 is meter type, P2 is 4-digit value
 // Returns {meter_type (1-3), value (0-30)} or nullopt on error
-std::optional<std::pair<int, int>> parseRmValue(std::string_view response)
+std::optional<std::pair<int, int>> parseRmValue(const std::string_view response)
 {
     // Minimum: RM + P1 + P2P2P2P2 = 7 chars
     if (response.length() < 7) {
         return std::nullopt;
     }
 
-    char meterType = response[2];
+    const char meterType = response[2];
     if (meterType < '1' || meterType > '3') {
         return std::nullopt; // Only interested in meter types 1, 2, 3
     }
@@ -86,18 +85,17 @@ std::optional<std::pair<int, int>> parseRmValue(std::string_view response)
     const char *end = begin + 4;
 
     int value = 0;
-    const auto result = std::from_chars(begin, end, value);
-    if (result.ec != std::errc()) {
+    if (const auto [ptr, ec] = std::from_chars(begin, end, value); ec != std::errc()) {
         return std::nullopt;
     }
 
     return std::make_pair(meterType - '0', value);
 }
 
-uint64_t fnv1a64(std::string_view data)
+uint64_t fnv1a64(const std::string_view data)
 {
     uint64_t hash = FNV_OFFSET_BASIS;
-    for (unsigned char ch : data) {
+    for (const unsigned char ch : data) {
         hash ^= ch;
         hash *= FNV_PRIME;
     }
@@ -106,7 +104,8 @@ uint64_t fnv1a64(std::string_view data)
 
 } // namespace
 
-bool ForwardingPolicy::shouldForwardToUSB(std::string_view response, const RadioState &state, uint64_t currentTime)
+bool ForwardingPolicy::shouldForwardToUSB(const std::string_view response, const RadioState &state,
+                                          const uint64_t currentTime)
 {
     // Backward-compat: default to CDC0 decision
     return shouldForwardToUsbCdc0(response, state, currentTime);
@@ -168,7 +167,8 @@ bool ForwardingPolicy::shouldForwardToUsbCdc1(std::string_view response, const R
     return result;
 }
 
-bool ForwardingPolicy::shouldForwardToTcp0(std::string_view response, const RadioState &state, uint64_t currentTime)
+bool ForwardingPolicy::shouldForwardToTcp0(const std::string_view response, const RadioState &state,
+                                           const uint64_t currentTime)
 {
     const uint8_t ai = state.tcp0AiMode.load();
     auto &sinkState = state.accessForwardState(CommandSource::Tcp0);
@@ -183,7 +183,8 @@ bool ForwardingPolicy::shouldForwardToTcp0(std::string_view response, const Radi
     }
 }
 
-bool ForwardingPolicy::shouldForwardToTcp1(std::string_view response, const RadioState &state, uint64_t currentTime)
+bool ForwardingPolicy::shouldForwardToTcp1(const std::string_view response, const RadioState &state,
+                                           const uint64_t currentTime)
 {
     const uint8_t ai = state.tcp1AiMode.load();
     auto &sinkState = state.accessForwardState(CommandSource::Tcp1);
@@ -293,8 +294,7 @@ bool ForwardingPolicy::shouldForwardInNonAIMode(std::string_view response, const
         // AI0 = no unsolicited updates, but query responses MUST still be forwarded.
         // Use per-interface tracker so queries from OTHER interfaces (e.g. display
         // polling IF) don't cause responses to leak to this AI0 interface.
-        const bool locallyQueried = sinkState.localQueryTracker.wasRecentlyQueried(prefix, currentTime);
-        if (locallyQueried) {
+        if (sinkState.localQueryTracker.wasRecentlyQueried(prefix, currentTime)) {
             // Consume the tracker entry so only one response is forwarded per query.
             // Without this, the 5s TTL window would leak unsolicited updates
             // (e.g. encoder-driven FA changes) to AI0 interfaces.
@@ -351,8 +351,7 @@ bool ForwardingPolicy::handleDeduplication(std::string_view response, RadioState
         }
 
         auto &slot = (prefix == "FA") ? sinkState.lastFAMessage : sinkState.lastFBMessage;
-        const uint64_t previous = slot.load(std::memory_order_relaxed);
-        if (previous == *frequency) {
+        if (const uint64_t previous = slot.load(std::memory_order_relaxed); previous == *frequency) {
             return false;
         }
         if (commit) {
@@ -364,8 +363,7 @@ bool ForwardingPolicy::handleDeduplication(std::string_view response, RadioState
     if (prefix == "IF") {
         const uint64_t hash = fnv1a64(response);
         auto &slot = sinkState.lastIFMessage;
-        const uint64_t previous = slot.load(std::memory_order_relaxed);
-        if (previous == hash) {
+        if (const uint64_t previous = slot.load(std::memory_order_relaxed); previous == hash) {
             return false;
         }
         if (commit) {
@@ -380,8 +378,7 @@ bool ForwardingPolicy::handleDeduplication(std::string_view response, RadioState
             return true;
         }
         auto &slot = sinkState.lastSMValue;
-        const int previous = slot.load(std::memory_order_relaxed);
-        if (previous == *smValue) {
+        if (const int previous = slot.load(std::memory_order_relaxed); previous == *smValue) {
             return false;
         }
         if (commit) {
@@ -413,8 +410,7 @@ bool ForwardingPolicy::handleDeduplication(std::string_view response, RadioState
             return true; // Unknown meter type, forward anyway
         }
 
-        const int previous = slot->load(std::memory_order_relaxed);
-        if (previous == value) {
+        if (const int previous = slot->load(std::memory_order_relaxed); previous == value) {
             ESP_LOGV(TAG, "RM%d dedup: value=%d unchanged", meterType, value);
             return false;
         }
@@ -431,22 +427,21 @@ bool ForwardingPolicy::handleDeduplication(std::string_view response, RadioState
 bool ForwardingPolicy::handleRateLimiting(std::string_view response, RadioState::InterfaceForwardState &sinkState,
                                           uint64_t currentTime, CommandSource sink)
 {
-    const std::string_view prefix = getCommandPrefix(response);
 
-    if (prefix == "SM") {
+    if (const std::string_view prefix = getCommandPrefix(response); prefix == "SM") {
         // Use display-specific rate limit for display sink, standard limit for others
         const uint64_t smRateLimit = (sink == CommandSource::Display) ? SM_MIN_INTERVAL_DISPLAY_US : SM_MIN_INTERVAL_US;
 
-        const uint64_t lastSmTime = sinkState.lastSMTime.load(std::memory_order_relaxed);
-        if (lastSmTime != 0 && (currentTime - lastSmTime) < smRateLimit) {
+        if (const uint64_t lastSmTime = sinkState.lastSMTime.load(std::memory_order_relaxed);
+            lastSmTime != 0 && (currentTime - lastSmTime) < smRateLimit) {
             ESP_LOGV(TAG, "SM rate limited: dt=%lluus < %lluus (sink=%d)",
                      static_cast<unsigned long long>(currentTime - lastSmTime),
                      static_cast<unsigned long long>(smRateLimit), static_cast<int>(sink));
             return false;
         }
 
-        const uint64_t lastForward = sinkState.lastForwardTime.load(std::memory_order_relaxed);
-        if (lastForward != 0 && (currentTime - lastForward) < FAIRNESS_WINDOW_US &&
+        if (const uint64_t lastForward = sinkState.lastForwardTime.load(std::memory_order_relaxed);
+            lastForward != 0 && (currentTime - lastForward) < FAIRNESS_WINDOW_US &&
             sinkState.lastForwardedWasSM.load(std::memory_order_relaxed)) {
             ESP_LOGV(TAG, "SM fairness drop: dt=%lluus < %lluus",
                      static_cast<unsigned long long>(currentTime - lastForward),
@@ -464,7 +459,7 @@ bool ForwardingPolicy::handleRateLimiting(std::string_view response, RadioState:
     return true;
 }
 
-void ForwardingPolicy::invalidateDedup(std::string_view response, RadioState::InterfaceForwardState &sinkState)
+void ForwardingPolicy::invalidateDedup(const std::string_view response, RadioState::InterfaceForwardState &sinkState)
 {
     const std::string_view prefix = getCommandPrefix(response);
 
@@ -520,7 +515,7 @@ void ForwardingPolicy::invalidateDedup(std::string_view response, RadioState::In
     // Unknown prefix: no dedup state tracked for it, nothing to invalidate.
 }
 
-std::string_view ForwardingPolicy::getCommandPrefix(std::string_view response)
+std::string_view ForwardingPolicy::getCommandPrefix(const std::string_view response)
 {
     if (response.length() >= 2) {
         return response.substr(0, 2);
