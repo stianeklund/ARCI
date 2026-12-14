@@ -314,14 +314,15 @@ void SimpleQuadratureEncoder::encoderTask(void *param)
 
         // Periodic heartbeat log (every 10 seconds) with ISR diagnostics
         if (++loopCount % 1000 == 0) {
-            const uint32_t isrFires = encoder->m_isrFireCount.load();
-            const uint32_t validTrans = encoder->m_validTransitionCount.load();
-            const uint32_t rejectedTrans = encoder->m_rejectedTransitionCount.load();
+            [[maybe_unused]] const uint32_t isrFires = encoder->m_isrFireCount.load();
+            [[maybe_unused]] const uint32_t validTrans = encoder->m_validTransitionCount.load();
+            [[maybe_unused]] const uint32_t rejectedTrans = encoder->m_rejectedTransitionCount.load();
 
             // Manual GPIO reads to verify hardware (bypass ISR)
-            const int levelA = gpio_get_level(encoder->m_pinA);
-            const int levelB = gpio_get_level(encoder->m_pinB);
-            const int levelSW = encoder->m_pinSW != GPIO_NUM_NC ? gpio_get_level(encoder->m_pinSW) : -1;
+            [[maybe_unused]] const int levelA = gpio_get_level(encoder->m_pinA);
+            [[maybe_unused]] const int levelB = gpio_get_level(encoder->m_pinB);
+            [[maybe_unused]] const int levelSW =
+                encoder->m_pinSW != GPIO_NUM_NC ? gpio_get_level(encoder->m_pinSW) : -1;
 
             ESP_LOGD(TAG, "Heartbeat: count=%ld, ISR=%lu, valid=%lu, reject=%lu | GPIO: A=%d B=%d SW=%d",
                      encoder->m_count.load(), isrFires, validTrans, rejectedTrans, levelA, levelB, levelSW);

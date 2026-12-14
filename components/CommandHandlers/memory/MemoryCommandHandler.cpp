@@ -227,8 +227,8 @@ bool MemoryCommandHandler::handleSV(const RadioCommand &command, ISerialChannel 
     // SV - Memory Transfer (VFO to Memory)
     // This command uses the currently selected memory channel (from MC command).
     if (command.type == CommandType::Set) {
-        uint16_t currentMemChannel = radioManager.getState().memoryChannel.load();
-        ESP_LOGD(MemoryCommandHandler::TAG, "Memory transfer VFO to current channel %d", currentMemChannel);
+        ESP_LOGD(MemoryCommandHandler::TAG, "Memory transfer VFO to current channel %u",
+                 static_cast<unsigned>(radioManager.getState().memoryChannel.load()));
 
         // Forward to radio if from local source
         if (shouldSendToRadio(command)) {

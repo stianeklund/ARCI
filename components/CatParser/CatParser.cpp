@@ -35,8 +35,7 @@ void CatParser::parseMessage(const std::string_view message, CommandSource sourc
              static_cast<int>(message.length()), message.data(), message.length());
 
     // Split message into individual CAT frames
-    // ReSharper disable once CppDFAUnusedValue
-    size_t frameCount =
+    [[maybe_unused]] const size_t frameCount =
         cat::ParserUtils::splitCATMessage(message, [this, source, &callback](const std::string_view frame) {
             if (const auto command = parseFrame(frame, source); command.has_value()) {
                 callback(command.value());

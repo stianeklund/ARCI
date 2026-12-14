@@ -7,6 +7,7 @@
 #include "tinyusb_cdc_acm.h"
 #include "tusb.h"
 #include "esp_timer.h"
+#include <cinttypes>
 #include <cstdint>
 #include <cstring>
 
@@ -91,8 +92,7 @@ static void cdc_line_state_callback(int itf, cdcacm_event_t *event)
 {
     if (event->type == CDC_EVENT_LINE_STATE_CHANGED) {
         bool dtr = event->line_state_changed_data.dtr;
-        bool rts = event->line_state_changed_data.rts;
-        ESP_LOGD("UsbCdc", "CDC%d line state: DTR=%d, RTS=%d", itf, dtr, rts);
+        ESP_LOGD("UsbCdc", "CDC%d line state: DTR=%d, RTS=%d", itf, dtr, event->line_state_changed_data.rts);
         UsbCdc::onLineStateChanged(static_cast<uint8_t>(itf), dtr);
     }
 }
@@ -101,8 +101,8 @@ static void cdc_line_state_callback(int itf, cdcacm_event_t *event)
 static void cdc_line_coding_callback(int itf, cdcacm_event_t *event)
 {
     if (event->type == CDC_EVENT_LINE_CODING_CHANGED) {
-        uint32_t baud_rate = event->line_coding_changed_data.p_line_coding->bit_rate;
-        ESP_LOGD("UsbCdc", "CDC%d line coding: baud=%ul", itf, baud_rate);
+        ESP_LOGD("UsbCdc", "CDC%d line coding: baud=%" PRIu32, itf,
+                 event->line_coding_changed_data.p_line_coding->bit_rate);
     }
 }
 
