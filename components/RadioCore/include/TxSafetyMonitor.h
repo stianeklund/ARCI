@@ -16,7 +16,7 @@ class RadioTxScheduler;
      *
      * tx_timeout (1 s tick): a TX held past its timeout is force-released and the radio
      * is sent RX through the panel handler (urgent path), with a direct urgent RX as the
-     * fallback. A stale isTuning flag is cleared (shouldClearStuckTuning). While
+     * fallback. A stale vfoKnobActive flag is cleared (shouldClearStuckTuning). While
      * transmitting, IF; is polled every 500 ms unless a fresh IF answer exists, so the
      * RX transition is seen.
      *
@@ -32,10 +32,9 @@ public:
     static constexpr uint64_t STUCK_TUNING_TIMEOUT_US = 1'000'000;
 
     /**
-         * isTuning is normally cleared by the RX/TX0/TX1 Answer paths or the IF P8=RX
-         * branch, but a missed or raced Answer can leave it set forever, and then
-         * ForwardingPolicy's tuning suppression blocks IF/FA/FB updates to the display.
-         * True when isTuning is set, the radio is not transmitting, and no encoder
+         * Backstop for a missed encoder gesture end, which can leave display
+         * IF/FA/FB forwarding suppressed. True when a VFO gesture is marked
+         * active, the radio is not transmitting, and no encoder
          * activity was seen for over STUCK_TUNING_TIMEOUT_US. Pure.
          */
     static bool shouldClearStuckTuning(const RadioState &state, uint64_t nowUs);

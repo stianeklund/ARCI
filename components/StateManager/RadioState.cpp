@@ -7,7 +7,7 @@ namespace radio {
 
 static const char *TAG = "RadioState";
 
-bool RadioState::tryAcquireTx(CommandSource source, uint64_t currentTime)
+bool RadioState::tryAcquireTx(CommandSource source, uint64_t currentTime, std::optional<TransmitMode> mode)
 {
     RtosLockGuard<RtosMutex> lock(txMutex);
 
@@ -39,6 +39,9 @@ bool RadioState::tryAcquireTx(CommandSource source, uint64_t currentTime)
     if (ownershipChanged || txWasInactive) {
         txActivationTime.store(currentTime);
     }
+    if (mode || ownershipChanged || txWasInactive) {
+        transmitMode.store(mode.value_or(TransmitMode::Send));
+    }
     isTx.store(true);
 
     // Only log INFO when ownership changes or TX goes from inactive to active
@@ -67,6 +70,7 @@ bool RadioState::releaseTx(CommandSource source, uint64_t currentTime)
     // Release TX ownership
     txOwner.store(-1);
     txActivationTime.store(0);
+    transmitMode.store(TransmitMode::Send);
     isTx.store(false);
 
     ESP_LOGI(TAG, "TX released by source %d at time %" PRIu64, static_cast<int>(source), currentTime);
@@ -86,6 +90,7 @@ bool RadioState::forceReleaseTx(uint64_t currentTime)
     // Force release TX ownership
     txOwner.store(-1);
     txActivationTime.store(0);
+    transmitMode.store(TransmitMode::Send);
     isTx.store(false);
 
     ESP_LOGW(TAG, "TX force released (previous owner: %d) at time %" PRIu64, currentOwner, currentTime);

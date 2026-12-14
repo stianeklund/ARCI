@@ -2,6 +2,7 @@
 
 #include <array>
 #include <atomic>
+#include <optional>
 #include <string>
 #include <string_view>
 #include "rtos_mutex.h"
@@ -244,6 +245,8 @@ struct UIState {
     }
 };
 
+enum class TransmitMode : uint8_t { Send = 0, DataSend = 1, Tune = 2 };
+
 /**
      * @brief Single authoritative data model for all radio state
      *
@@ -257,17 +260,17 @@ struct RadioState {
     std::atomic<uint64_t> vfoBFrequency{0};
 
     // Mode, VFO selection and TX state (MD/DA/FR/FT/TX/RX/PS)
-    std::atomic<int8_t> mode{-1};                   // Operating mode (LSB, USB, CW, etc.)
-    std::atomic<int8_t> dataMode{0};                // Data mode setting
-    std::atomic<uint8_t> currentRxVfo{0};           // Current receive VFO (FR command)
-    std::atomic<uint8_t> currentTxVfo{0};           // Current transmit VFO (FT command)
-    std::atomic<uint8_t> splitSetting{0};           // Split setting status (0=off, 1=in-progress)
-    std::atomic<bool> split{false};                 // Split operation status
+    std::atomic<int8_t> mode{-1};         // Operating mode (LSB, USB, CW, etc.)
+    std::atomic<int8_t> dataMode{0};      // Data mode setting
+    std::atomic<uint8_t> currentRxVfo{0}; // Current receive VFO (FR command)
+    std::atomic<uint8_t> currentTxVfo{0}; // Current transmit VFO (FT command)
+    std::atomic<uint8_t> splitSetting{0}; // Split setting status (0=off, 1=in-progress)
+    std::atomic<bool> split{false};       // Split operation status
+    std::atomic<TransmitMode> transmitMode{TransmitMode::Send};
     std::atomic<bool> isTx{false};                  // Transmit status
     std::atomic<bool> powerOn{false};               // Radio power state
     std::atomic<bool> powerStateEstablished{false}; // Has PS answer been received from radio?
 
-    std::atomic<bool> isTuning{false};       // Currently tuning flag
     std::atomic<bool> radioConnected{false}; // Physical radio connection status
 
     // Pending VFO sets awaiting radio confirmation
@@ -279,6 +282,7 @@ struct RadioState {
     std::atomic<uint64_t> vfoBPendingValue{0};
 
     // Panel activity and display state
+    std::atomic<bool> vfoKnobActive{false};  // Local VFO encoder gesture
     std::atomic<uint64_t> tuningStopTime{0}; // When tuning ended (for grace period)
     std::atomic<uint64_t> lastButtonActivityTime{0};
     std::atomic<uint64_t> lastEncoderActivityTime{0};
@@ -598,7 +602,7 @@ struct RadioState {
          * @param currentTime Current timestamp in microseconds
          * @return true if TX was acquired successfully
          */
-    bool tryAcquireTx(CommandSource source, uint64_t currentTime);
+    bool tryAcquireTx(CommandSource source, uint64_t currentTime, std::optional<TransmitMode> mode = std::nullopt);
 
     /**
          * @brief Release TX ownership

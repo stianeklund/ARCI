@@ -460,9 +460,10 @@ bool StatusInfoCommandHandler::handleIF(const RadioCommand &command, ISerialChan
         const auto &state = radioManager.getState();
         const uint64_t nowUs = esp_timer_get_time();
         const uint64_t lastIfUpdateUs = state.commandCache.get("IF");
-        const uint64_t ageMs = lastIfUpdateUs ? (nowUs - lastIfUpdateUs) / 1000 : 0;
-        ESP_LOGD(TAG, "IF QUERY: src=%d tx=%d tune=%d vfoA=%llu vfoB=%llu age=%llums", static_cast<int>(command.source),
-                 state.isTx.load(), state.isTuning.load(), static_cast<unsigned long long>(state.vfoAFrequency.load()),
+        [[maybe_unused]] const uint64_t ageMs = lastIfUpdateUs ? (nowUs - lastIfUpdateUs) / 1000 : 0;
+        ESP_LOGD(TAG, "IF QUERY: src=%d tx=%d knob=%d vfoA=%llu vfoB=%llu age=%llums", static_cast<int>(command.source),
+                 state.isTx.load(), state.vfoKnobActive.load(),
+                 static_cast<unsigned long long>(state.vfoAFrequency.load()),
                  static_cast<unsigned long long>(state.vfoBFrequency.load()), static_cast<unsigned long long>(ageMs));
 
         return handleLocalQueryStandard(command, radioSerial, usbSerial, radioManager, "IF", TTL_HIGH_FREQ,
@@ -543,7 +544,7 @@ bool StatusInfoCommandHandler::handleIF(const RadioCommand &command, ISerialChan
                 if (freqParseResult.ec == std::errc{} && frequency > 0) {
                     int targetVfo = reportedVfo;
 
-                    if (!state.isTuning.load()) {
+                    if (!state.vfoKnobActive.load()) {
 
                         if (targetVfo < 0 || targetVfo > 2) {
                             const int fallbackVfo =
@@ -664,11 +665,6 @@ bool StatusInfoCommandHandler::handleIF(const RadioCommand &command, ISerialChan
                     const bool locallyTrackedAsTx = state.isTx.load();
                     const int currentOwner = state.getTxOwner();
 
-                    // Radio is the ultimate authority: whenever IF reports RX, any
-                    // in-progress tune is over, regardless of which ownership branch
-                    // below applies (mirrors the clear in the RX/TX0/TX1 Answer paths).
-                    state.isTuning.store(false);
-
                     // Force release TX ownership if:
                     // 1. Response came from radio, AND
                     // 2. We locally think we're in TX (state mismatch), AND
@@ -714,6 +710,7 @@ bool StatusInfoCommandHandler::handleIF(const RadioCommand &command, ISerialChan
                         // Normal case: update TX state to match radio
                         state.isTx.store(false);
                         state.txActivationTime.store(0);
+                        state.transmitMode.store(TransmitMode::Send);
                         ESP_LOGD(TAG, "IF: Radio RX confirmed, state updated (queried=%s, owner=%d)",
                                  ifWasQueried ? "yes" : "no", currentOwner);
                     }
