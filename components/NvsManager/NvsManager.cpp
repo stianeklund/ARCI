@@ -390,7 +390,7 @@ esp_err_t NvsManager::saveExtendedMenu()
 
     // Snapshot copies the values under ExtendedMenuState's lock; the flash write below
     // runs after the lock is released, so it never blocks the dispatch task.
-    const size_t populated = m_radioManager.getExtendedMenuState().snapshot(data.values);
+    [[maybe_unused]] const size_t populated = m_radioManager.getExtendedMenuState().snapshot(data.values);
 
     esp_err_t err = saveExMenuBlob(data);
     if (err == ESP_OK) {

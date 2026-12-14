@@ -331,7 +331,8 @@ void TcpCatBridge::processClientInput(int clientIdx, const uint8_t *data, size_t
     while (inputPos < length) {
         size_t frameLen = 0;
         bool gotFrame = false;
-        bool frameAuthed = false;
+        // Read only when AUTH_ENABLED (CONFIG_TCP_CAT_BRIDGE_AUTH_TOKEN set).
+        [[maybe_unused]] bool frameAuthed = false;
 
         {
             RtosLockGuard<RtosMutex> lock(clientsMutex_);
@@ -591,7 +592,7 @@ void TcpCatBridge::releaseClientLocked(int clientIdx)
 
 void TcpCatBridge::reapClientsLocked()
 {
-    const TickType_t now = xTaskGetTickCount();
+    [[maybe_unused]] const TickType_t now = xTaskGetTickCount(); // auth deadline only
     const TickType_t authDeadline = pdMS_TO_TICKS(AUTH_DEADLINE_MS);
     for (int i = 0; i < MAX_CLIENTS; ++i) {
         ClientState &client = clients_[i];

@@ -141,7 +141,7 @@ bool VisualScanCommandHandler::handleVS2(const RadioCommand &command, ISerialCha
             sendToRadio(radioSerial, frame->view());
         }
 
-        const int span = static_cast<int>(fields->number(0));
+        [[maybe_unused]] const int span = static_cast<int>(fields->number(0));
         const char *spanStr[] = {"20kHz", "50kHz", "100kHz", "200kHz", "500kHz", "1MHz", "2MHz"};
         ESP_LOGD(TAG, "Visual scan span set to %s (%d)", spanStr[span], span);
         return true;
