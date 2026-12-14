@@ -98,13 +98,6 @@ bool FrequencyVfoCommandHandler::handleFA(const RadioCommand &cmd, ISerialChanne
         // FA; - Query VFO A frequency
         ESP_LOGD(TAG, "FA Query received - source: %s", cmd.isLocal() ? "LOCAL" : "REMOTE");
 
-        // Block external USB queries during tuning to prevent interference
-        /*if (rm.getState().isTuning.load() && cmd.isUsb()) {
-                ESP_LOGW(TAG, "Blocking FA query from USB - radio is tuning");
-                return false;
-            }
-            */
-
         if (cmd.isCatClient()) {
             // A locally set value the radio has not yet echoed is never "fresh":
             // serve it, but refresh from the radio so the client converges on truth.
@@ -188,7 +181,7 @@ bool FrequencyVfoCommandHandler::handleFA(const RadioCommand &cmd, ISerialChanne
 
         // During tuning, suppress FA SET commands from AI2 clients to prevent feedback loops
         // AI2 clients receive frequency broadcasts from radio that get parsed as SET commands
-        if (rm.getState().isTuning.load()) {
+        if (rm.getState().vfoKnobActive.load()) {
             bool isAI2Client = false;
             if (cmd.source == CommandSource::UsbCdc0) {
                 isAI2Client = (rm.getState().usbCdc0AiMode.load() >= 2);
@@ -251,7 +244,7 @@ bool FrequencyVfoCommandHandler::handleFA(const RadioCommand &cmd, ISerialChanne
 
         // During active local tuning, keep ESP32S3 authoritative: ignore radio freq updates
         const auto &state = rm.getState();
-        if (state.isTuning.load()) {
+        if (state.vfoKnobActive.load()) {
             ESP_LOGD(TAG, "FA during tuning: ignoring radio frequency update to prevent flicker");
             profiler.markDisplaySuppressed(DisplayLatencyProfiler::SuppressReason::IsTuning);
             return true; // Suppress both state update and routing while tuning
@@ -335,12 +328,6 @@ bool FrequencyVfoCommandHandler::handleFB(const RadioCommand &cmd, ISerialChanne
     if (isQuery(cmd)) {
         // FB; - Query VFO B frequency
 
-        /*// Block external USB queries during tuning to prevent interference
-            if (rm.getState().isTuning.load() && cmd.isUsb()) {
-                ESP_LOGW(TAG, "Blocking FB query from USB - radio is tuning");
-                return false;
-            }*/
-
         if (cmd.isCatClient()) {
             const bool cacheFresh =
                 isCacheFresh(rm, "FB", TTL_REALTIME) && !isAwaitingRadioConfirmation(rm.getState(), Vfo::B);
@@ -421,7 +408,7 @@ bool FrequencyVfoCommandHandler::handleFB(const RadioCommand &cmd, ISerialChanne
 
         // During tuning, suppress FB SET commands from AI2 clients to prevent feedback loops
         // AI2 clients receive frequency broadcasts from radio that get parsed as SET commands
-        if (rm.getState().isTuning.load()) {
+        if (rm.getState().vfoKnobActive.load()) {
             bool isAI2Client = false;
             if (cmd.source == CommandSource::UsbCdc0) {
                 isAI2Client = (rm.getState().usbCdc0AiMode.load() >= 2);
@@ -480,7 +467,7 @@ bool FrequencyVfoCommandHandler::handleFB(const RadioCommand &cmd, ISerialChanne
 
         // During active local tuning, keep ESP32S3 authoritative: ignore radio freq updates
         const auto &state = rm.getState();
-        if (state.isTuning.load()) {
+        if (state.vfoKnobActive.load()) {
             ESP_LOGD(TAG, "FB during tuning: ignoring radio frequency update to prevent flicker");
             return true; // Suppress both state update and routing while tuning
         }
@@ -1502,7 +1489,7 @@ bool FrequencyVfoCommandHandler::isAwaitingRadioConfirmation(const RadioState &s
 {
     // While the encoder is turning, radio FA/FB answers are suppressed and the
     // TX path coalesces sets; refreshing from the radio then would only add load.
-    if (state.isTuning.load()) {
+    if (state.vfoKnobActive.load()) {
         return false;
     }
     return (vfo == Vfo::A) ? state.vfoAFrequencyPending.load() : state.vfoBFrequencyPending.load();
