@@ -156,5 +156,6 @@ private:
     void handleBandButton(MatrixButton &button, panel::Step step);
     void changeBand(panel::Step step);
     void cycleBandMemorySlot(panel::Step step);
+    uint64_t rxVfoFrequency() const;
     void toggleRxVfo();
 };
