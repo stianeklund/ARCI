@@ -1,6 +1,7 @@
 #pragma once
 
 #include "BaseCommandHandler.h"
+#include "ToneFunction.h"
 #include <optional>
 
 namespace radio {
@@ -37,6 +38,8 @@ private:
 
     bool handleCT(const RadioCommand &command, ISerialChannel &radioSerial, ISerialChannel &usbSerial,
                   RadioManager &radioManager);
+    // Stores the tone function and marks TO and CT fresh
+    static void recordToneFunction(RadioState &state, ToneFunction function);
 
     static bool handleSQ(const RadioCommand &cmd, ISerialChannel &radioSerial, ISerialChannel &usbSerial,
                          RadioManager &rm);
