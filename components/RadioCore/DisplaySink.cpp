@@ -24,7 +24,7 @@ esp_err_t DisplaySink::sendMessage(const std::string_view frames)
 
     if (!state_.displayCommunicationEnabled.load(std::memory_order_relaxed)) {
         // Not delivered: the next identical value must not be deduped after UIDE1.
-        ForwardingPolicy::invalidateDedup(frames, state_.accessForwardState(CommandSource::Display));
+        ForwardingPolicy::invalidateDedup(frames, state_.catPorts[CatPort::Display].forward);
         ESP_LOGV(TAG, "UIDE0: dropped '%.*s'", static_cast<int>(frames.size()), frames.data());
         return ESP_ERR_INVALID_STATE;
     }
@@ -47,10 +47,10 @@ esp_err_t DisplaySink::write(ISerialChannel &uart, const std::string_view frames
         return ESP_OK;
     }
 
-    // ForwardingPolicy::shouldForwardToDisplay() committed the dedup slot for this
+    // ForwardingPolicy::shouldForwardTo() committed the dedup slot for this
     // frame's prefix before the write; undo it so an identical follow-up value is
     // not suppressed forever.
-    ForwardingPolicy::invalidateDedup(frames, state_.accessForwardState(CommandSource::Display));
+    ForwardingPolicy::invalidateDedup(frames, state_.catPorts[CatPort::Display].forward);
 
     const uint64_t nowUs = esp_timer_get_time();
     uint64_t lastLogUs = lastFailureLogUs_.load(std::memory_order_relaxed);

@@ -239,14 +239,8 @@ public:
          */
     void refreshDisplayFrequencies() const;
 
-    /**
-         * @brief Check if a radio response should be forwarded to USB
-         * @param response
-         * @return true if response should be forwarded to USB
-         */
-    bool shouldForwardToUSB(const std::string_view &response) const;
-
-    bool shouldForwardToDisplay(const std::string_view &response) const;
+    /// ForwardingPolicy::shouldForwardTo with the current time.
+    bool shouldForwardTo(CatPort port, std::string_view response) const;
 
     /**
          * @brief Record button activity timestamp (used for tuning debounce)

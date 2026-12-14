@@ -88,15 +88,15 @@ void setUpTestRadioManager()
 
     // The suite reuses one shared RadioManager, so per-client AI modes set by
     // an earlier AI test leak into later ones. Restore each field to its
-    // RadioState default (displayAiMode defaults to AI2, the rest to AI0) so
+    // RadioState default (the display defaults to AI2, the rest to AI0) so
     // AI-dependent tests start from a known baseline.
     auto &state = testRadioManager->getState();
     state.aiMode.store(0);
-    state.usbCdc0AiMode.store(0);
-    state.usbCdc1AiMode.store(0);
-    state.tcp0AiMode.store(0);
-    state.tcp1AiMode.store(0);
-    state.displayAiMode.store(2);
+    state.catPorts[radio::CatPort::UsbCdc0].aiMode.store(radio::AiMode::Off);
+    state.catPorts[radio::CatPort::UsbCdc1].aiMode.store(radio::AiMode::Off);
+    state.catPorts[radio::CatPort::Tcp0].aiMode.store(radio::AiMode::Off);
+    state.catPorts[radio::CatPort::Tcp1].aiMode.store(radio::AiMode::Off);
+    state.catPorts[radio::CatPort::Display].aiMode.store(radio::AiMode::On);
 
     // General isolation for band/memory tests.
     state.bandNumber.store(0);
@@ -636,9 +636,10 @@ void test_AI_auto_information_commands()
 
     // Reset AI coordination state to prevent debouncing from previous tests
     testRadioManager->getState().lastAiCoordinationTime.store(0);
-    testRadioManager->getState().usbCdc0AiMode.store(0);
-    testRadioManager->getState().usbCdc1AiMode.store(0);
-    testRadioManager->getState().displayAiMode.store(2); // Default display mode
+    testRadioManager->getState().catPorts[radio::CatPort::UsbCdc0].aiMode.store(radio::AiMode::Off);
+    testRadioManager->getState().catPorts[radio::CatPort::UsbCdc1].aiMode.store(radio::AiMode::Off);
+    testRadioManager->getState().catPorts[radio::CatPort::Display].aiMode.store(
+        radio::AiMode::On); // Default display mode
 
     // The physical radio is an ARCI collector and therefore stays at least AI2.
     // So AI0 from USB still results in AI2 being sent to the radio.
@@ -666,17 +667,17 @@ void test_AI0_set_suppresses_internal_radio_AI_and_unsolicited_updates()
 
     auto &state = testRadioManager->getState();
     state.lastAiCoordinationTime.store(0);
-    state.usbCdc0AiMode.store(0);
-    state.usbCdc1AiMode.store(0);
-    state.tcp0AiMode.store(0);
-    state.tcp1AiMode.store(0);
-    state.displayAiMode.store(0);
+    state.catPorts[radio::CatPort::UsbCdc0].aiMode.store(radio::AiMode::Off);
+    state.catPorts[radio::CatPort::UsbCdc1].aiMode.store(radio::AiMode::Off);
+    state.catPorts[radio::CatPort::Tcp0].aiMode.store(radio::AiMode::Off);
+    state.catPorts[radio::CatPort::Tcp1].aiMode.store(radio::AiMode::Off);
+    state.catPorts[radio::CatPort::Display].aiMode.store(radio::AiMode::Off);
     mockRadioSerial.clearSentMessages();
     mockUsbSerial.clearSentMessages();
 
     // This is a SET on CDC0. ARCI still keeps the physical radio in collector mode.
     testRadioManager->getLocalCATHandler().parseMessage("AI0;");
-    TEST_ASSERT_EQUAL(0, state.usbCdc0AiMode.load());
+    TEST_ASSERT_TRUE(state.catPorts.aiMode(radio::CatPort::UsbCdc0) == radio::AiMode::Off);
     test_utils::CATTestHelper::assertForwardedToRadio(mockRadioSerial, "AI2;");
 
     // The AI2 answer belongs to ARCI's internal coordination query, not to CDC0.
@@ -700,10 +701,10 @@ void test_radio_AI_answer_is_not_exposed_to_CAT_clients()
     setUpTestRadioManager();
 
     auto &state = testRadioManager->getState();
-    state.usbCdc0AiMode.store(2);
-    state.usbCdc1AiMode.store(2);
-    state.tcp0AiMode.store(2);
-    state.tcp1AiMode.store(2);
+    state.catPorts[radio::CatPort::UsbCdc0].aiMode.store(radio::AiMode::On);
+    state.catPorts[radio::CatPort::UsbCdc1].aiMode.store(radio::AiMode::On);
+    state.catPorts[radio::CatPort::Tcp0].aiMode.store(radio::AiMode::On);
+    state.catPorts[radio::CatPort::Tcp1].aiMode.store(radio::AiMode::On);
     mockUsbSerial.clearSentMessages();
 
     // AI2; is the physical collector's acknowledgement, not an external
@@ -711,10 +712,10 @@ void test_radio_AI_answer_is_not_exposed_to_CAT_clients()
     testRadioManager->getRemoteCATHandler().parseMessage("AI2;");
     TEST_ASSERT_TRUE_MESSAGE(mockUsbSerial.sentMessages.empty(),
                              "Physical radio AI answer must remain internal to ARCI");
-    state.usbCdc0AiMode.store(0);
-    state.usbCdc1AiMode.store(0);
-    state.tcp0AiMode.store(0);
-    state.tcp1AiMode.store(0);
+    state.catPorts[radio::CatPort::UsbCdc0].aiMode.store(radio::AiMode::Off);
+    state.catPorts[radio::CatPort::UsbCdc1].aiMode.store(radio::AiMode::Off);
+    state.catPorts[radio::CatPort::Tcp0].aiMode.store(radio::AiMode::Off);
+    state.catPorts[radio::CatPort::Tcp1].aiMode.store(radio::AiMode::Off);
     tearDownTestRadioManager();
 }
 
@@ -1144,8 +1145,8 @@ void test_LK_lock_commands()
     // A change from the panel is announced to an AI2 client; one from that client is not
     // echoed back to it, and setting the current state announces nothing
     auto &state = testRadioManager->getState();
-    const uint8_t savedAi = state.usbCdc0AiMode.load();
-    state.usbCdc0AiMode.store(2);
+    const radio::AiMode savedAi = state.catPorts.aiMode(radio::CatPort::UsbCdc0);
+    state.catPorts[radio::CatPort::UsbCdc0].aiMode.store(radio::AiMode::On);
     mockUsbSerial.sentMessages.clear();
     testRadioManager->setPanelLock(true, radio::CommandSource::Panel);
     TEST_ASSERT_EQUAL_UINT32(1, mockUsbSerial.sentMessages.size());
@@ -1156,15 +1157,13 @@ void test_LK_lock_commands()
     TEST_ASSERT_FALSE(panelLock.load());
     TEST_ASSERT_EQUAL_UINT32(1, mockUsbSerial.sentMessages.size());
 
-    // AI0 and AI1 clients never get the announcement, even right after their own LK; read
-    for (const uint8_t ai : {uint8_t{0}, uint8_t{1}}) {
-        state.usbCdc0AiMode.store(ai);
-        testRadioManager->getLocalCATHandler().parseMessage("LK;");
-        mockUsbSerial.sentMessages.clear();
-        testRadioManager->setPanelLock(!panelLock.load(), radio::CommandSource::Panel);
-        TEST_ASSERT_TRUE(mockUsbSerial.sentMessages.empty());
-    }
-    state.usbCdc0AiMode.store(savedAi);
+    // An AI0 client never gets the announcement, even right after its own LK; read
+    state.catPorts[radio::CatPort::UsbCdc0].aiMode.store(radio::AiMode::Off);
+    testRadioManager->getLocalCATHandler().parseMessage("LK;");
+    mockUsbSerial.sentMessages.clear();
+    testRadioManager->setPanelLock(!panelLock.load(), radio::CommandSource::Panel);
+    TEST_ASSERT_TRUE(mockUsbSerial.sentMessages.empty());
+    state.catPorts[radio::CatPort::UsbCdc0].aiMode.store(savedAi);
     tearDownTestRadioManager();
 }
 
@@ -1544,7 +1543,7 @@ void test_SM_S_meter_commands()
     // The physical radio's AI mode controls polling. Even an AI0 client must
     // be served from the unsolicited stream cache while the radio is in AI2.
     state.aiMode.store(2);
-    state.usbCdc0AiMode.store(0);
+    state.catPorts[radio::CatPort::UsbCdc0].aiMode.store(radio::AiMode::Off);
     state.meterSmRaw.store(12);
     testRadioManager->getLocalCATHandler().parseMessage("SM0;");
     TEST_ASSERT_TRUE_MESSAGE(mockRadioSerial.sentMessages.empty(), "Physical AI2 must suppress SM0 radio polling");
@@ -1742,19 +1741,19 @@ void test_UIDE_display_communication_enable()
 
 // --- Fix 2: display dedup must be invalidated when delivery actually fails ---
 //
-// shouldForwardToDisplay() commits the dedup slot (FA/FB/IF/SM/RM) before the
+// shouldForwardTo() commits the dedup slot (FA/FB/IF/SM/RM) before the
 // caller writes the frame to the display. If that write fails, the slot must be
 // rolled back (ForwardingPolicy::invalidateDedup inside DisplaySink)
 // so an identical follow-up value is not wrongly suppressed forever.
 
 void test_display_dedup_invalidated_on_FA_forward_failure()
 {
-    setUpTestRadioManager(); // displayAiMode defaults to AI2 (dedup path)
+    setUpTestRadioManager(); // the display defaults to AI2 (dedup path)
 
     ErrorMockSerialHandler errorDisplaySerial;
     testRadioManager->setDisplaySerial(&errorDisplaySerial);
 
-    auto &displayForwardState = testRadioManager->getState().accessForwardState(radio::CommandSource::Display);
+    auto &displayForwardState = testRadioManager->getState().catPorts[radio::CatPort::Display].forward;
 
     // Unsolicited FA answer from the radio; delivery to the display will fail.
     testRadioManager->getRemoteCATHandler().parseMessage("FA00014150000;");
@@ -1779,12 +1778,12 @@ void test_display_dedup_invalidated_on_FA_forward_failure()
 
 void test_display_dedup_invalidated_on_SM_forward_failure()
 {
-    setUpTestRadioManager(); // displayAiMode defaults to AI2 (dedup path)
+    setUpTestRadioManager(); // the display defaults to AI2 (dedup path)
 
     ErrorMockSerialHandler errorDisplaySerial;
     testRadioManager->setDisplaySerial(&errorDisplaySerial);
 
-    auto &displayForwardState = testRadioManager->getState().accessForwardState(radio::CommandSource::Display);
+    auto &displayForwardState = testRadioManager->getState().catPorts[radio::CatPort::Display].forward;
 
     // Unsolicited SM (S-meter) answer from the radio; delivery to the display will fail.
     testRadioManager->getRemoteCATHandler().parseMessage("SM00005;");
@@ -1804,14 +1803,53 @@ void test_display_dedup_invalidated_on_SM_forward_failure()
     tearDownTestRadioManager();
 }
 
+// A radio answer paired back to the TCP client that queried it must consume that
+// client's pending AI0 query, or later unsolicited updates of the same command leak to it.
+void test_paired_answer_consumes_tcp_ai0_pending_query()
+{
+    setUpTestRadioManager();
+    auto &state = testRadioManager->getState();
+    auto &tracker = state.catPorts[radio::CatPort::Tcp0].forward.localQueryTracker;
+    state.catPorts[radio::CatPort::Tcp0].aiMode.store(radio::AiMode::Off);
+
+    const uint64_t queriedUs = esp_timer_get_time();
+    tracker.recordQuery("SM", queriedUs);
+    testRadioManager->noteQueryOrigin("SM", radio::CommandSource::Tcp0, queriedUs);
+    testRadioManager->getRemoteCATHandler().parseMessage("SM00005;");
+
+    const bool stillPending = tracker.wasRecentlyQueried("SM", esp_timer_get_time());
+    tearDownTestRadioManager();
+
+    TEST_ASSERT_FALSE_MESSAGE(stillPending, "paired answer must consume the TCP client's pending query");
+}
+
+// An answer paired to the display whose write fails is rolled back by DisplaySink;
+// nothing may record it as delivered afterwards.
+void test_paired_display_answer_failure_leaves_dedup_rolled_back()
+{
+    setUpTestRadioManager(); // the display defaults to AI2 (dedup path)
+    ErrorMockSerialHandler errorDisplaySerial;
+    testRadioManager->setDisplaySerial(&errorDisplaySerial);
+    auto &displayForwardState = testRadioManager->getState().catPorts[radio::CatPort::Display].forward;
+
+    testRadioManager->noteQueryOrigin("SM", radio::CommandSource::Display, esp_timer_get_time());
+    testRadioManager->getRemoteCATHandler().parseMessage("SM00005;");
+
+    const int lastSm = displayForwardState.lastSMValue.load();
+    testRadioManager->setDisplaySerial(nullptr);
+    tearDownTestRadioManager();
+
+    TEST_ASSERT_EQUAL_INT_MESSAGE(-1, lastSm, "failed paired display write must stay rolled back");
+}
+
 void test_display_dedup_invalidated_on_IF_forward_failure()
 {
-    setUpTestRadioManager(); // displayAiMode defaults to AI2 (dedup path)
+    setUpTestRadioManager(); // the display defaults to AI2 (dedup path)
 
     ErrorMockSerialHandler errorDisplaySerial;
     testRadioManager->setDisplaySerial(&errorDisplaySerial);
 
-    auto &displayForwardState = testRadioManager->getState().accessForwardState(radio::CommandSource::Display);
+    auto &displayForwardState = testRadioManager->getState().catPorts[radio::CatPort::Display].forward;
 
     const std::string ifFrame = "IF00014150000      000000003020010080;";
 
@@ -2145,7 +2183,7 @@ void test_AI0_forwards_query_responses()
     setUpTestRadioManager();
 
     // CDC0 AI mode defaults to 0 (which is what programmers set)
-    TEST_ASSERT_EQUAL(0, testRadioManager->getState().usbCdc0AiMode.load());
+    TEST_ASSERT_TRUE(testRadioManager->getState().catPorts.aiMode(radio::CatPort::UsbCdc0) == radio::AiMode::Off);
 
     // Clear cache so SC query goes to radio
     testRadioManager->clearCommandCache();
@@ -2188,7 +2226,7 @@ void test_AI0_suppresses_unsolicited_responses()
     setUpTestRadioManager();
 
     // CDC0 AI mode defaults to 0
-    TEST_ASSERT_EQUAL(0, testRadioManager->getState().usbCdc0AiMode.load());
+    TEST_ASSERT_TRUE(testRadioManager->getState().catPorts.aiMode(radio::CatPort::UsbCdc0) == radio::AiMode::Off);
 
     mockUsbSerial.sentMessages.clear();
 
@@ -2234,7 +2272,7 @@ void test_programmer_startup_sequence()
     setUpTestRadioManager();
 
     // CDC0 AI mode defaults to 0 (programmer behavior)
-    TEST_ASSERT_EQUAL(0, testRadioManager->getState().usbCdc0AiMode.load());
+    TEST_ASSERT_TRUE(testRadioManager->getState().catPorts.aiMode(radio::CatPort::UsbCdc0) == radio::AiMode::Off);
 
     // Step 1: Programmer sends TC 1; (terminal control on)
     testRadioManager->getLocalCATHandler().parseMessage("TC 1;");
@@ -2324,7 +2362,7 @@ void test_MR_AI0_forwards_query_response()
 {
     setUpTestRadioManager();
 
-    TEST_ASSERT_EQUAL(0, testRadioManager->getState().usbCdc0AiMode.load());
+    TEST_ASSERT_TRUE(testRadioManager->getState().catPorts.aiMode(radio::CatPort::UsbCdc0) == radio::AiMode::Off);
     testRadioManager->clearCommandCache();
     mockRadioSerial.sentMessages.clear();
     mockUsbSerial.sentMessages.clear();
@@ -2368,7 +2406,7 @@ void test_EX_parameterized_read_AI0()
 {
     setUpTestRadioManager();
 
-    TEST_ASSERT_EQUAL(0, testRadioManager->getState().usbCdc0AiMode.load());
+    TEST_ASSERT_TRUE(testRadioManager->getState().catPorts.aiMode(radio::CatPort::UsbCdc0) == radio::AiMode::Off);
     testRadioManager->clearCommandCache();
     mockRadioSerial.sentMessages.clear();
     mockUsbSerial.sentMessages.clear();
@@ -2408,7 +2446,7 @@ void test_AG_parameterized_read_AI0()
 {
     setUpTestRadioManager();
 
-    TEST_ASSERT_EQUAL(0, testRadioManager->getState().usbCdc0AiMode.load());
+    TEST_ASSERT_TRUE(testRadioManager->getState().catPorts.aiMode(radio::CatPort::UsbCdc0) == radio::AiMode::Off);
     testRadioManager->clearCommandCache();
     mockRadioSerial.sentMessages.clear();
     mockUsbSerial.sentMessages.clear();
@@ -2447,7 +2485,7 @@ void test_SU_parameterized_read_AI0()
 {
     setUpTestRadioManager();
 
-    TEST_ASSERT_EQUAL(0, testRadioManager->getState().usbCdc0AiMode.load());
+    TEST_ASSERT_TRUE(testRadioManager->getState().catPorts.aiMode(radio::CatPort::UsbCdc0) == radio::AiMode::Off);
     testRadioManager->clearCommandCache();
     mockRadioSerial.sentMessages.clear();
     mockUsbSerial.sentMessages.clear();
@@ -2486,7 +2524,7 @@ void test_SS_parameterized_read_AI0()
 {
     setUpTestRadioManager();
 
-    TEST_ASSERT_EQUAL(0, testRadioManager->getState().usbCdc0AiMode.load());
+    TEST_ASSERT_TRUE(testRadioManager->getState().catPorts.aiMode(radio::CatPort::UsbCdc0) == radio::AiMode::Off);
     testRadioManager->clearCommandCache();
     mockRadioSerial.sentMessages.clear();
     mockUsbSerial.sentMessages.clear();
@@ -2525,7 +2563,7 @@ void test_MR_error_response_forwarded_to_CDC0()
 {
     setUpTestRadioManager();
 
-    TEST_ASSERT_EQUAL(0, testRadioManager->getState().usbCdc0AiMode.load());
+    TEST_ASSERT_TRUE(testRadioManager->getState().catPorts.aiMode(radio::CatPort::UsbCdc0) == radio::AiMode::Off);
     testRadioManager->clearCommandCache();
     mockRadioSerial.sentMessages.clear();
     mockUsbSerial.sentMessages.clear();
@@ -2565,7 +2603,7 @@ void test_unsolicited_error_suppressed()
 {
     setUpTestRadioManager();
 
-    TEST_ASSERT_EQUAL(0, testRadioManager->getState().usbCdc0AiMode.load());
+    TEST_ASSERT_TRUE(testRadioManager->getState().catPorts.aiMode(radio::CatPort::UsbCdc0) == radio::AiMode::Off);
     testRadioManager->clearCommandCache();
     // Clear the query tracker so prior tests don't leave stale pending queries
     testRadioManager->getState().queryTracker.clear();
@@ -2678,7 +2716,7 @@ void test_origin_pending_count_delivers_each_answer_in_burst()
 // the other's pending query. The linear-scan tracker must keep both.
 void test_light_query_tracker_no_collision_between_vd_and_md()
 {
-    radio::RadioState::InterfaceForwardState::LightQueryTracker tracker;
+    radio::LightQueryTracker tracker;
     const uint64_t t = 1000;
 
     tracker.recordQuery("VD", t);
@@ -2696,7 +2734,7 @@ void test_light_query_tracker_no_collision_between_vd_and_md()
 // distinct prefix must evict the globally oldest entry and keep the other 16.
 void test_light_query_tracker_saturation_overwrites_oldest()
 {
-    radio::RadioState::InterfaceForwardState::LightQueryTracker tracker;
+    radio::LightQueryTracker tracker;
     static const char *const prefixes[] = {"AA", "AB", "AC", "AD", "AE", "AF", "AG", "AH", "AI",
                                            "AJ", "AK", "AL", "AM", "AN", "AO", "AP", "AQ"};
     const uint64_t base = 1000;
@@ -3185,7 +3223,7 @@ void test_TC_answer_forwards_radio_state()
 {
     setUpTestRadioManager();
     auto &state = testRadioManager->getState();
-    state.usbCdc0AiMode.store(2);
+    state.catPorts[radio::CatPort::UsbCdc0].aiMode.store(radio::AiMode::On);
     const auto usbSent = [](const char *frame) {
         return std::find(mockUsbSerial.sentMessages.begin(), mockUsbSerial.sentMessages.end(), frame) !=
                mockUsbSerial.sentMessages.end();
@@ -3200,7 +3238,7 @@ void test_TC_answer_forwards_radio_state()
     testRadioManager->getRemoteCATHandler().parseMessage("TC 5;");
     TEST_ASSERT_FALSE_MESSAGE(usbSent("TC 1;"), "an invalid TC answer must not be forwarded as TC 1;");
 
-    state.usbCdc0AiMode.store(0);
+    state.catPorts[radio::CatPort::UsbCdc0].aiMode.store(radio::AiMode::Off);
     tearDownTestRadioManager();
 }
 
@@ -3416,6 +3454,8 @@ extern "C" void run_radiomanager_cat_tests(void)
     RUN_TEST(test_display_dedup_invalidated_on_FA_forward_failure);
     RUN_TEST(test_display_dedup_invalidated_on_SM_forward_failure);
     RUN_TEST(test_display_dedup_invalidated_on_IF_forward_failure);
+    RUN_TEST(test_paired_answer_consumes_tcp_ai0_pending_query);
+    RUN_TEST(test_paired_display_answer_failure_leaves_dedup_rolled_back);
     RUN_TEST(test_shouldClearStuckTuning_helper);
     RUN_TEST(test_fa_answer_during_tx_tune_updates_vfo_and_display);
     RUN_TEST(test_if_answer_during_tx_tune_reaches_display);

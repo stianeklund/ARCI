@@ -197,20 +197,11 @@ void RadioManager::sendToSource(const CommandSource src, const std::string_view 
 
 void RadioManager::announceToAIClients(const std::string_view frame, const CommandSource origin) const
 {
-    // Unsolicited output, as a radio sends it: only interfaces in AI2/AI4 get it. AI0 and
-    // AI1 clients never do, even with a recent read of the same command pending.
-    struct Sink {
-        CommandSource source;
-        const std::atomic<uint8_t> &aiMode;
-    };
-    const std::array<Sink, 5> sinks{{{CommandSource::UsbCdc0, state_.usbCdc0AiMode},
-                                     {CommandSource::UsbCdc1, state_.usbCdc1AiMode},
-                                     {CommandSource::Tcp0, state_.tcp0AiMode},
-                                     {CommandSource::Tcp1, state_.tcp1AiMode},
-                                     {CommandSource::Display, state_.displayAiMode}}};
-    for (const auto &[source, aiMode] : sinks) {
-        const uint8_t ai = aiMode.load(std::memory_order_relaxed);
-        if (source != origin && (ai == 2 || ai == 4)) {
+    // Unsolicited output, as a radio sends it: only interfaces in AI2/AI4 get it. AI0
+    // clients never do, even with a recent read of the same command pending.
+    for (const CatPort port : ALL_CAT_PORTS) {
+        if (const CommandSource source = toCommandSource(port);
+            source != origin && sendsAutoInformation(state_.catPorts.aiMode(port))) {
             sendToSource(source, frame);
         }
     }
@@ -747,16 +738,9 @@ uint64_t RadioManager::getCurrentTimestamp()
     return esp_timer_get_time();
 }
 
-bool RadioManager::shouldForwardToUSB(const std::string_view &response) const
+bool RadioManager::shouldForwardTo(const CatPort port, const std::string_view response) const
 {
-    const uint64_t currentTime = esp_timer_get_time();
-    return ForwardingPolicy::shouldForwardToUSB(response, state_, currentTime);
-}
-
-bool RadioManager::shouldForwardToDisplay(const std::string_view &response) const
-{
-    const uint64_t currentTime = esp_timer_get_time();
-    return ForwardingPolicy::shouldForwardToDisplay(response, state_, currentTime);
+    return ForwardingPolicy::shouldForwardTo(port, response, state_, esp_timer_get_time());
 }
 
 void RadioManager::recordButtonActivity()

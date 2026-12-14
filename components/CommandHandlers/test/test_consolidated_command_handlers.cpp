@@ -1814,6 +1814,39 @@ void test_c2_fb_set_rejects_non_digit_frequency()
     TEST_ASSERT_FALSE(c2SentPrefix(*mockRadioSerial, "FB"));
 }
 
+// While the VFO knob turns, an FA set from any AI2 client is its own echo of a broadcast
+// and is dropped; TCP clients were missing from that check. An AI0 client's set goes through.
+void test_fa_set_from_ai2_tcp_client_suppressed_while_knob_turns()
+{
+    initializeTestObjects();
+    FrequencyVfoCommandHandler handler;
+    auto &state = testRadioManager->getState();
+    testRadioManager->updateVfoAFrequency(7'000'000ULL);
+    state.vfoKnobActive.store(true);
+
+    state.catPorts[CatPort::Tcp0].aiMode.store(AiMode::On);
+    mockRadioSerial->clearSentMessages();
+    const bool ai2Handled = handler.handleCommand(c2Command("FA00014074000;", CommandType::Set, CommandSource::Tcp0),
+                                                  *mockRadioSerial, *mockUsbSerial, *testRadioManager);
+    const bool ai2Sent = c2SentPrefix(*mockRadioSerial, "FA");
+    const auto ai2Freq = static_cast<uint32_t>(testRadioManager->getVfoAFrequency());
+
+    state.catPorts[CatPort::Tcp0].aiMode.store(AiMode::Off);
+    mockRadioSerial->clearSentMessages();
+    const bool ai0Handled = handler.handleCommand(c2Command("FA00014074000;", CommandType::Set, CommandSource::Tcp0),
+                                                  *mockRadioSerial, *mockUsbSerial, *testRadioManager);
+    const bool ai0Sent = c2Sent(*mockRadioSerial, "FA00014074000;");
+
+    state.vfoKnobActive.store(false);
+    testRadioManager->releasePrimaryControl(CommandSource::Tcp0);
+
+    TEST_ASSERT_TRUE(ai2Handled);
+    TEST_ASSERT_FALSE_MESSAGE(ai2Sent, "AI2 TCP client's FA set must be dropped while the knob turns");
+    TEST_ASSERT_EQUAL_UINT32(7'000'000UL, ai2Freq);
+    TEST_ASSERT_TRUE(ai0Handled);
+    TEST_ASSERT_TRUE_MESSAGE(ai0Sent, "AI0 TCP client's FA set must reach the radio");
+}
+
 void test_c2_fa_client_set_is_pending_until_radio_confirms()
 {
     initializeTestObjects();
@@ -2136,6 +2169,7 @@ void run_audit_ws_c2_tests()
     RUN_TEST(test_c2_fa_set_rejects_partial_frequency);
     RUN_TEST(test_c2_fa_set_rejects_out_of_range_frequency);
     RUN_TEST(test_c2_fb_set_rejects_non_digit_frequency);
+    RUN_TEST(test_fa_set_from_ai2_tcp_client_suppressed_while_knob_turns);
     RUN_TEST(test_c2_fa_client_set_is_pending_until_radio_confirms);
     RUN_TEST(test_c2_fa_pending_ignores_stale_answer);
     RUN_TEST(test_c2_ru_rd_apply_step_change);

@@ -24,6 +24,6 @@ set(srcs
 idf_component_register(
     SRCS ${srcs}
     INCLUDE_DIRS "include"
-    REQUIRES "CatParser" "StateManager" "ISerialChannel" "CommonConstants" "FrequencyFormatter" "MacroStorage" "RadioMacroManager"
+    REQUIRES "CatParser" "StateManager" "CatPorts" "ISerialChannel" "CommonConstants" "FrequencyFormatter" "MacroStorage" "RadioMacroManager"
     PRIV_REQUIRES "esp_timer" "RadioCore"
 )

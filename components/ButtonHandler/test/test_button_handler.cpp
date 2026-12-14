@@ -1042,8 +1042,8 @@ void test_lock_key_announces_lk_to_ai_clients()
     constexpr auto kEnt = TCA8418Handler::MatrixKey::KEY_0x31;
     resetPanelFixture();
     auto &state = radioManager->getState();
-    const uint8_t savedAi = state.usbCdc0AiMode.load();
-    state.usbCdc0AiMode.store(2);
+    const radio::AiMode savedAi = state.catPorts.aiMode(radio::CatPort::UsbCdc0);
+    state.catPorts[radio::CatPort::UsbCdc0].aiMode.store(radio::AiMode::On);
     mockUsbSerial->sentMessages.clear();
 
     // A lock change is announced to an AI2 client as LK10;/LK00;, once per change
@@ -1056,7 +1056,7 @@ void test_lock_key_announces_lk_to_ai_clients()
     TEST_ASSERT_EQUAL_UINT32(1, usbFrameCount("LK00;"));
     TEST_ASSERT_FALSE(radioSentFrameWithPrefix("LK"));
 
-    state.usbCdc0AiMode.store(savedAi);
+    state.catPorts[radio::CatPort::UsbCdc0].aiMode.store(savedAi);
     resetPanelFixture();
 }
 

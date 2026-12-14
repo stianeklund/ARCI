@@ -21,6 +21,7 @@ idf_component_register(
          "../SerialHandler/test/test_serial_handler_queue.cpp"
          "../SerialHandler/mock/MockSerialHandler.cpp"
          "../TransmitControl/test/test_transmit_control.cpp"
+         "../CatPorts/test/test_cat_ports.cpp"
     INCLUDE_DIRS "include"
                  "../ButtonHandler/include"
                  "../SerialHandler/mock/include"
@@ -32,6 +33,7 @@ idf_component_register(
                  "../EncoderHandler/include"
                  "../RadioMacroManager/include"
                  "../TransmitControl/include"
+                 "../CatPorts/include"
     REQUIRES unity 
              ButtonHandler 
              SerialHandler
@@ -45,6 +47,7 @@ idf_component_register(
              EncoderHandler 
              RadioMacroManager
              TransmitControl
+             CatPorts
 )
 
 # Add explicit include directories for the test files

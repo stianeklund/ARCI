@@ -1,6 +1,8 @@
 #pragma once
 
 #include "BaseCommandHandler.h"
+#include "AiMode.h"
+#include "CatPort.h"
 
 namespace radio {
 
@@ -71,8 +73,7 @@ private:
     static std::string formatPSResponse(int state);
 
     // AI coordination helper methods
-    void updateClientAIMode(CommandSource source, int mode, ISerialChannel &radioSerial,
-                            RadioManager &radioManager) const;
+    void updateClientAIMode(CatPort port, AiMode mode, ISerialChannel &radioSerial, RadioManager &radioManager) const;
 
     static std::string formatLKResponse(int state);
 
