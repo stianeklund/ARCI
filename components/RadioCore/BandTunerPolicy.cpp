@@ -33,10 +33,10 @@ void BandTunerPolicy::setCurrentBandTunerEnabled(const bool enabled)
     const int band = bandFromFrequency(frequency);
     const uint16_t bit = bandBit(band);
 
-    const uint16_t previousConfigured = state_.tunerConfiguredBands.fetch_or(bit, std::memory_order_relaxed);
+    const uint16_t previousConfigured = state_.arci.tunerConfiguredBands.fetch_or(bit, std::memory_order_relaxed);
     const uint16_t previousEnabled =
-        enabled ? state_.tunerEnabledBands.fetch_or(bit, std::memory_order_relaxed)
-                : state_.tunerEnabledBands.fetch_and(static_cast<uint16_t>(~bit), std::memory_order_relaxed);
+        enabled ? state_.arci.tunerEnabledBands.fetch_or(bit, std::memory_order_relaxed)
+                : state_.arci.tunerEnabledBands.fetch_and(static_cast<uint16_t>(~bit), std::memory_order_relaxed);
 
     if (!preferenceChanged(previousConfigured, previousEnabled, bit, enabled)) {
         return;
@@ -67,11 +67,11 @@ void BandTunerPolicy::applyCurrentBandTunerSetting()
 
     const int band = bandFromFrequency(frequency);
     const uint16_t bit = bandBit(band);
-    const uint16_t configured = state_.tunerConfiguredBands.load(std::memory_order_relaxed);
+    const uint16_t configured = state_.arci.tunerConfiguredBands.load(std::memory_order_relaxed);
     // A band that has never been configured is deliberately bypassed. That lets
     // enabling the ATU on one band turn it off automatically on every other band.
     const bool enabled =
-        (configured & bit) != 0 && (state_.tunerEnabledBands.load(std::memory_order_relaxed) & bit) != 0;
+        (configured & bit) != 0 && (state_.arci.tunerEnabledBands.load(std::memory_order_relaxed) & bit) != 0;
     // On boot there is no AC response cached yet. In that case the default false
     // state is not evidence that the physical tuner is bypassed, so still issue
     // the command to restore the persisted policy.

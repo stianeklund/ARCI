@@ -64,6 +64,7 @@ extern "C" void run_serial_handler_queue_tests(void);
 extern "C" void run_transmit_control_tests(void);
 extern "C" void run_cat_ports_tests(void);
 extern "C" void run_query_bookkeeping_tests(void);
+extern "C" void run_nvs_schema_tests(void);
 
 extern "C" void run_all_tests(void)
 {
@@ -86,6 +87,7 @@ extern "C" void run_all_tests(void)
     runTestSuiteWithFailureTracking("TransmitControl", run_transmit_control_tests);
     runTestSuiteWithFailureTracking("CatPorts", run_cat_ports_tests);
     runTestSuiteWithFailureTracking("QueryBookkeeping", run_query_bookkeeping_tests);
+    runTestSuiteWithFailureTracking("NvsSchema", run_nvs_schema_tests);
     runTestSuiteWithFailureTracking("RadioTxScheduler", run_radio_tx_scheduler_tests);
     runTestSuiteWithFailureTracking("PowerSession", run_power_session_tests);
     runTestSuiteWithFailureTracking("BandTunerPolicy", run_band_tuner_policy_tests);

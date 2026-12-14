@@ -715,7 +715,7 @@ bool UICommandHandler::handleUIXD(const RadioCommand &cmd, RadioManager &rm) con
     auto &state = rm.getState();
 
     if (isQuery(cmd)) {
-        const bool enabled = state.transverterOffsetEnabled.load(std::memory_order_relaxed);
+        const bool enabled = state.arci.transverterOffsetEnabled.load(std::memory_order_relaxed);
         const std::string response = formatUIXD(enabled);
         sendToDisplayOnly(response, rm);
         ESP_LOGI(TAG, "UIXD query: transverter display offset is %s", enabled ? "enabled" : "disabled");
@@ -729,7 +729,7 @@ bool UICommandHandler::handleUIXD(const RadioCommand &cmd, RadioManager &rm) con
             return false;
         }
 
-        state.transverterOffsetEnabled.store(value == 1, std::memory_order_relaxed);
+        state.arci.transverterOffsetEnabled.store(value == 1, std::memory_order_relaxed);
         ESP_LOGI(TAG, "UIXD set: transverter display offset %s", value ? "enabled" : "disabled");
 
         // Send confirmation to display
@@ -746,7 +746,7 @@ bool UICommandHandler::handleUIXD(const RadioCommand &cmd, RadioManager &rm) con
     if (cmd.type == CommandType::Answer) {
         const int value = getIntParam(cmd, 0, -1);
         if (value == 0 || value == 1) {
-            state.transverterOffsetEnabled.store(value == 1, std::memory_order_relaxed);
+            state.arci.transverterOffsetEnabled.store(value == 1, std::memory_order_relaxed);
             ESP_LOGD(TAG, "UIXD answer from display: %d", value);
         }
         return true;
@@ -764,7 +764,7 @@ bool UICommandHandler::handleUIFF(const RadioCommand &cmd, RadioManager &rm) con
     auto &state = rm.getState();
 
     if (isQuery(cmd)) {
-        const bool enabled = state.autoFilterBSplitCw.load(std::memory_order_relaxed);
+        const bool enabled = state.arci.autoFilterBSplitCw.load(std::memory_order_relaxed);
         const std::string response = formatUIFF(enabled);
         sendToDisplayOnly(response, rm);
         ESP_LOGI(TAG, "UIFF query: IF-filter follow on split+CW is %s", enabled ? "enabled" : "disabled");
@@ -778,7 +778,7 @@ bool UICommandHandler::handleUIFF(const RadioCommand &cmd, RadioManager &rm) con
             return false;
         }
 
-        state.autoFilterBSplitCw.store(value == 1, std::memory_order_relaxed);
+        state.arci.autoFilterBSplitCw.store(value == 1, std::memory_order_relaxed);
         ESP_LOGI(TAG, "UIFF set: IF-filter follow on split+CW %s", value ? "enabled" : "disabled");
 
         // Send confirmation to display
@@ -795,7 +795,7 @@ bool UICommandHandler::handleUIFF(const RadioCommand &cmd, RadioManager &rm) con
     if (cmd.type == CommandType::Answer) {
         const int value = getIntParam(cmd, 0, -1);
         if (value == 0 || value == 1) {
-            state.autoFilterBSplitCw.store(value == 1, std::memory_order_relaxed);
+            state.arci.autoFilterBSplitCw.store(value == 1, std::memory_order_relaxed);
             ESP_LOGD(TAG, "UIFF answer from display: %d", value);
         }
         return true;
