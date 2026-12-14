@@ -1,0 +1,16 @@
+menu "Diagnostics"
+
+    config DIAGNOSTICS_REPORT_ENABLE
+        bool "Periodic diagnostics report"
+        default n
+        help
+            Start a low-priority task that logs, at INFO level every 60 seconds:
+            CPU load per core and per task, heap (SRAM and PSRAM), task stack
+            usage, command and parser counters, and radio error statistics.
+            It also warns when a monitored task has used more than 80% of its stack.
+
+            Off by default: the task costs a 4 KB stack plus a periodic
+            uxTaskGetSystemState() scan, and its output is for bench work.
+            The I2C scans and button test mode do not depend on this option.
+
+endmenu
