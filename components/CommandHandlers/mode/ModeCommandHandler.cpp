@@ -66,7 +66,7 @@ bool ModeCommandHandler::handleMD(const RadioCommand &command, ISerialChannel &r
         // MD; - Query current mode using standardized pattern
         return handleLocalQueryStandard(command, radioSerial, usbSerial, radioManager, "MD", TTL_MID_FREQ,
                                         [](const RadioState &st) {
-                                            const int mode = st.mode.load();
+                                            const int mode = st.vfo.mode.load();
                                             return buildCommand("MD", std::to_string(mode));
                                         });
     }
@@ -141,7 +141,7 @@ bool ModeCommandHandler::handleDA(const RadioCommand &command, ISerialChannel &r
         // Data mode changes infrequently - use 5s TTL like MD
         return handleLocalQueryStandard(command, radioSerial, usbSerial, radioManager, "DA", TTL_STATUS,
                                         [](const RadioState &st) {
-                                            const int dataMode = st.dataMode.load();
+                                            const int dataMode = st.vfo.dataMode.load();
                                             return buildCommand("DA", std::to_string(dataMode));
                                         });
     }
@@ -163,7 +163,7 @@ bool ModeCommandHandler::handleDA(const RadioCommand &command, ISerialChannel &r
         // DATA and PROC must never be active together.  Send PR0 before DA1;
         // dispatching through the panel handler updates the cache and radio in
         // the same dispatch critical section.
-        if (dataMode == 1 && radioManager.getState().processor.load()) {
+        if (dataMode == 1 && radioManager.getState().tx.processor.load()) {
             (void)radioManager.dispatchMessage(radioManager.getPanelCATHandler(), "PR0;");
         }
 
@@ -194,7 +194,7 @@ bool ModeCommandHandler::handleDA(const RadioCommand &command, ISerialChannel &r
 
         // A physical-radio answer can also arrive with DATA enabled while PROC
         // is cached on.  Correct the radio and cache before accepting DA1.
-        if (dataMode == 1 && radioManager.getState().processor.load()) {
+        if (dataMode == 1 && radioManager.getState().tx.processor.load()) {
             (void)radioManager.dispatchMessage(radioManager.getPanelCATHandler(), "PR0;");
         }
 
@@ -312,14 +312,14 @@ bool ModeCommandHandler::handleASSet(const RadioCommand &command, ISerialChannel
         return false;
     }
     static_assert(cat::spec::findCommand("AS")->params[1].max <
-                      static_cast<int>(std::tuple_size_v<decltype(RadioState::autoModeChannels)>),
+                      static_cast<int>(std::tuple_size_v<decltype(MemoryMirror::autoModeChannels)>),
                   "every spec AS channel indexes autoModeChannels");
     const auto channel = static_cast<size_t>(fields->number(1));
     const auto frequency = static_cast<uint64_t>(fields->number(2));
     const auto mode = static_cast<int>(fields->number(3));
     const bool dataMode = fields->number(4) == 1;
 
-    auto &autoChannel = radioManager.getState().autoModeChannels[channel];
+    auto &autoChannel = radioManager.getState().memory.autoModeChannels[channel];
     autoChannel.frequency.store(frequency);
     autoChannel.mode.store(mode);
     autoChannel.dataMode.store(dataMode);
@@ -359,7 +359,7 @@ bool ModeCommandHandler::handleBU(const RadioCommand &command, ISerialChannel &r
         }
 
         // Update band state
-        state.bandNumber.store(band, std::memory_order_relaxed);
+        state.vfo.bandNumber.store(band, std::memory_order_relaxed);
         return true;
     }
 
@@ -394,7 +394,7 @@ bool ModeCommandHandler::handleBD(const RadioCommand &command, ISerialChannel &r
         }
 
         // Update band state
-        state.bandNumber.store(band, std::memory_order_relaxed);
+        state.vfo.bandNumber.store(band, std::memory_order_relaxed);
         return true;
     }
 

@@ -186,10 +186,10 @@ bool VoiceMessageCommandHandler::handlePB(const RadioCommand &command, ISerialCh
         return handleLocalQueryStandard(
             command, radioSerial, usbSerial, radioManager, "PB", TTL_DYNAMIC, [](const RadioState &st) {
                 // Compose from state; clamp to valid ranges
-                int ch = st.playbackChannel;
-                int q1 = st.playbackQueue[0];
-                int q2 = st.playbackQueue[1];
-                int q3 = st.playbackQueue[2];
+                int ch = st.tx.playbackChannel;
+                int q1 = st.tx.playbackQueue[0];
+                int q2 = st.tx.playbackQueue[1];
+                int q3 = st.tx.playbackQueue[2];
                 if (ch < 0 || ch > 5) ch = 0;
                 if (q1 < 0 || q1 > 5) q1 = 0;
                 if (q2 < 0 || q2 > 5) q2 = 0;
@@ -213,10 +213,10 @@ bool VoiceMessageCommandHandler::handlePB(const RadioCommand &command, ISerialCh
         // Update local playbackChannel for non-zero actions
         auto &state = radioManager.getState();
         if (action == PB_STOP) {
-            state.playbackChannel = 0;
+            state.tx.playbackChannel = 0;
         } else {
             // 1..4 or 5 (constant)
-            state.playbackChannel = action;
+            state.tx.playbackChannel = action;
         }
         return true;
     }
@@ -244,10 +244,10 @@ bool VoiceMessageCommandHandler::handlePB(const RadioCommand &command, ISerialCh
         if (q3 < 0 || q3 > 5) q3 = 0;
 
         auto &state = radioManager.getState();
-        state.playbackChannel = ch;
-        state.playbackQueue[0] = q1;
-        state.playbackQueue[1] = q2;
-        state.playbackQueue[2] = q3;
+        state.tx.playbackChannel = ch;
+        state.tx.playbackQueue[0] = q1;
+        state.tx.playbackQueue[1] = q2;
+        state.tx.playbackQueue[2] = q3;
 
         const std::string response = std::string("PB") + static_cast<char>('0' + ch) + static_cast<char>('0' + q1) +
                                      static_cast<char>('0' + q2) + static_cast<char>('0' + q3) + ";";

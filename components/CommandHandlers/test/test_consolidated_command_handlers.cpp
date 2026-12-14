@@ -363,8 +363,8 @@ void test_pl_set_rejects_non_numeric()
     initializeTestObjects();
 
     // Seed non-default state so a "still zero" pass can't hide a bug.
-    testRadioManager->getState().speechProcessorInLevel.store(42);
-    testRadioManager->getState().speechProcessorOutLevel.store(37);
+    testRadioManager->getState().tx.speechProcessorInLevel.store(42);
+    testRadioManager->getState().tx.speechProcessorOutLevel.store(37);
 
     // PLABC050; - CatParser splits this into P1="ABC", P2="050". "ABC" is not
     // numeric; the handler must reject it instead of calling std::stoi/abort.
@@ -379,16 +379,16 @@ void test_pl_set_rejects_non_numeric()
     TEST_ASSERT_TRUE(usbIt != mockUsbSerial->sentMessages.end());
 
     // State must remain untouched (proves rejection, not merely default values)
-    TEST_ASSERT_EQUAL_INT(42, testRadioManager->getState().speechProcessorInLevel.load());
-    TEST_ASSERT_EQUAL_INT(37, testRadioManager->getState().speechProcessorOutLevel.load());
+    TEST_ASSERT_EQUAL_INT(42, testRadioManager->getState().tx.speechProcessorInLevel.load());
+    TEST_ASSERT_EQUAL_INT(37, testRadioManager->getState().tx.speechProcessorOutLevel.load());
 }
 
 void test_pl_set_rejects_out_of_range()
 {
     initializeTestObjects();
 
-    testRadioManager->getState().speechProcessorInLevel.store(42);
-    testRadioManager->getState().speechProcessorOutLevel.store(37);
+    testRadioManager->getState().tx.speechProcessorInLevel.store(42);
+    testRadioManager->getState().tx.speechProcessorOutLevel.store(37);
 
     // PL200050; - both fields are numeric but "200" is outside the 0-100 range.
     testRadioManager->getLocalCATHandler().parseMessage("PL200050;");
@@ -397,8 +397,8 @@ void test_pl_set_rejects_out_of_range()
     const auto usbIt =
         std::find(mockUsbSerial->sentMessages.begin(), mockUsbSerial->sentMessages.end(), std::string{"?;"});
     TEST_ASSERT_TRUE(usbIt != mockUsbSerial->sentMessages.end());
-    TEST_ASSERT_EQUAL_INT(42, testRadioManager->getState().speechProcessorInLevel.load());
-    TEST_ASSERT_EQUAL_INT(37, testRadioManager->getState().speechProcessorOutLevel.load());
+    TEST_ASSERT_EQUAL_INT(42, testRadioManager->getState().tx.speechProcessorInLevel.load());
+    TEST_ASSERT_EQUAL_INT(37, testRadioManager->getState().tx.speechProcessorOutLevel.load());
 }
 
 void test_pl_answer_updates_levels_and_forwards_full_frame()
@@ -410,8 +410,8 @@ void test_pl_answer_updates_levels_and_forwards_full_frame()
     // of the full "PL050060;" frame.
     initializeTestObjects();
 
-    testRadioManager->getState().speechProcessorInLevel.store(0);
-    testRadioManager->getState().speechProcessorOutLevel.store(0);
+    testRadioManager->getState().tx.speechProcessorInLevel.store(0);
+    testRadioManager->getState().tx.speechProcessorOutLevel.store(0);
 
     // Record a pending PL query from USB so the answer will be routed back
     const uint64_t nowUs = esp_timer_get_time();
@@ -422,8 +422,8 @@ void test_pl_answer_updates_levels_and_forwards_full_frame()
 
     testRadioManager->getRemoteCATHandler().parseMessage("PL050060;");
 
-    TEST_ASSERT_EQUAL_INT(50, testRadioManager->getState().speechProcessorInLevel.load());
-    TEST_ASSERT_EQUAL_INT(60, testRadioManager->getState().speechProcessorOutLevel.load());
+    TEST_ASSERT_EQUAL_INT(50, testRadioManager->getState().tx.speechProcessorInLevel.load());
+    TEST_ASSERT_EQUAL_INT(60, testRadioManager->getState().tx.speechProcessorOutLevel.load());
 
     const auto &messages = mockUsbSerial->sentMessages;
     const auto it = std::find(messages.begin(), messages.end(), std::string{"PL050060;"});
@@ -433,17 +433,17 @@ void test_pl_answer_updates_levels_and_forwards_full_frame()
 void test_pr_query_reflects_state()
 {
     // Regression test: PR; used to always answer "PR0;" regardless of the
-    // actual RadioState::processor value. It must now reflect state, like the
+    // actual RadioState::tx.processor value. It must now reflect state, like the
     // VX handler does for voxEnabled.
     initializeTestObjects();
 
     // Keep dataMode at 0 so setting PR1 doesn't also dispatch DA0; (another test
     // in this binary, e.g. the XI VFO-A test, leaves dataMode == 1, so force it
     // rather than asserting a value that depends on Unity test ordering.)
-    testRadioManager->getState().dataMode.store(0);
+    testRadioManager->getState().vfo.dataMode.store(0);
 
     testRadioManager->getLocalCATHandler().parseMessage("PR1;");
-    TEST_ASSERT_TRUE(testRadioManager->getState().processor.load() != 0);
+    TEST_ASSERT_TRUE(testRadioManager->getState().tx.processor.load() != 0);
 
     mockUsbSerial->clearSentMessages();
     testRadioManager->getLocalCATHandler().parseMessage("PR;");
@@ -455,7 +455,7 @@ void test_pr_query_reflects_state()
 
     // Remote answer reports processor OFF
     testRadioManager->getRemoteCATHandler().parseMessage("PR0;");
-    TEST_ASSERT_TRUE(testRadioManager->getState().processor.load() == 0);
+    TEST_ASSERT_TRUE(testRadioManager->getState().tx.processor.load() == 0);
 
     mockUsbSerial->clearSentMessages();
     testRadioManager->getLocalCATHandler().parseMessage("PR;");
@@ -485,13 +485,13 @@ void test_sm_answer_rejects_non_numeric_value()
     initializeTestObjects();
 
     // Seed a non-default value so "unchanged" can't be confused with "left at 0".
-    testRadioManager->getState().meterSmRaw.store(1234);
+    testRadioManager->getState().meters.meterSmRaw.store(1234);
 
     // SMXXXX; - a malformed answer from the radio side. Must not crash and
     // must leave the cached meter value unchanged.
     testRadioManager->getRemoteCATHandler().parseMessage("SMXXXX;");
 
-    TEST_ASSERT_EQUAL_INT(1234, testRadioManager->getState().meterSmRaw.load());
+    TEST_ASSERT_EQUAL_INT(1234, testRadioManager->getState().meters.meterSmRaw.load());
 }
 
 // =============================================================================
@@ -529,7 +529,7 @@ void test_status_info_remote_if_rx_broadcasts_release()
     initializeTestObjects();
 
     auto &state = testRadioManager->getState();
-    state.mode.store(3); // ensure IF formatter emits valid mode digit
+    state.vfo.mode.store(3); // ensure IF formatter emits valid mode digit
 
     state.transmitOwnership.tryAcquire(CommandSource::Remote, esp_timer_get_time());
     const std::string ifTx = StatusInfoCommandHandler::formatIFResponse(state);
@@ -711,12 +711,12 @@ void test_status_info_if_answer_updates_split_vfo_targets()
     testRadioManager->getRemoteCATHandler().parseMessage(ifTx);
 
     TEST_ASSERT_EQUAL_UINT32_MESSAGE(static_cast<uint32_t>(initialVfoA),
-                                     static_cast<uint32_t>(testRadioManager->getState().vfoAFrequency.load()),
+                                     static_cast<uint32_t>(testRadioManager->getState().vfo.vfoAFrequency.load()),
                                      "IF TX frame should not disturb VFO A frequency");
     TEST_ASSERT_EQUAL_UINT32_MESSAGE(static_cast<uint32_t>(reportedTxFrequency),
-                                     static_cast<uint32_t>(testRadioManager->getState().vfoBFrequency.load()),
+                                     static_cast<uint32_t>(testRadioManager->getState().vfo.vfoBFrequency.load()),
                                      "IF TX frame should refresh VFO B frequency");
-    TEST_ASSERT_EQUAL_INT_MESSAGE(1, testRadioManager->getState().currentTxVfo.load(),
+    TEST_ASSERT_EQUAL_INT_MESSAGE(1, testRadioManager->getState().vfo.currentTxVfo.load(),
                                   "IF TX frame should confirm TX VFO selection");
 }
 
@@ -1899,8 +1899,8 @@ void test_c2_ru_rd_apply_step_change()
     initializeTestObjects();
     FrequencyVfoCommandHandler handler;
     auto &state = testRadioManager->getState();
-    state.ritOn.store(true);
-    state.scanStatus.store(0);
+    state.vfo.ritOn.store(true);
+    state.memory.scanStatus.store(0);
     testRadioManager->updateRitOffset(100);
     mockRadioSerial->clearSentMessages();
 
@@ -1932,8 +1932,8 @@ void test_c2_bare_ru_rd_step_reads_offset_back_from_radio()
     initializeTestObjects();
     FrequencyVfoCommandHandler handler;
     auto &state = testRadioManager->getState();
-    state.scanStatus.store(0);
-    state.ritOn.store(true);
+    state.memory.scanStatus.store(0);
+    state.vfo.ritOn.store(true);
     testRadioManager->updateRitOffset(0);
     mockRadioSerial->clearSentMessages();
 
@@ -1957,13 +1957,13 @@ void test_c2_bare_ru_rd_step_reads_offset_back_from_radio()
     TEST_ASSERT_TRUE(c2Sent(*mockRadioSerial, "IF;"));
 
     // Scan ON: RU; reads the scan speed, so no IF read-back
-    state.scanStatus.store(1);
+    state.memory.scanStatus.store(1);
     mockRadioSerial->clearSentMessages();
     TEST_ASSERT_TRUE(handler.handleCommand(c2Command("RU;", CommandType::Read, CommandSource::UsbCdc0),
                                            *mockRadioSerial, *mockUsbSerial, *testRadioManager));
     TEST_ASSERT_EQUAL_UINT32(1, mockRadioSerial->sentMessages.size());
     TEST_ASSERT_EQUAL_STRING("RU;", mockRadioSerial->sentMessages[0].c_str());
-    state.scanStatus.store(0);
+    state.memory.scanStatus.store(0);
 }
 
 void test_c2_ru_rejects_junk_and_ignores_when_rit_xit_off()
@@ -1971,8 +1971,8 @@ void test_c2_ru_rejects_junk_and_ignores_when_rit_xit_off()
     initializeTestObjects();
     FrequencyVfoCommandHandler handler;
     auto &state = testRadioManager->getState();
-    state.scanStatus.store(0);
-    state.ritOn.store(true);
+    state.memory.scanStatus.store(0);
+    state.vfo.ritOn.store(true);
     testRadioManager->updateRitOffset(100);
     mockRadioSerial->clearSentMessages();
 
@@ -1983,8 +1983,8 @@ void test_c2_ru_rejects_junk_and_ignores_when_rit_xit_off()
     TEST_ASSERT_EQUAL_INT(100, testRadioManager->getRitOffset());
     TEST_ASSERT_FALSE(c2SentPrefix(*mockRadioSerial, "RU"));
 
-    state.ritOn.store(false);
-    state.xitOn.store(false);
+    state.vfo.ritOn.store(false);
+    state.vfo.xitOn.store(false);
     TEST_ASSERT_TRUE(handler.handleCommand(c2Command("RU00050;", CommandType::Set, CommandSource::UsbCdc0),
                                            *mockRadioSerial, *mockUsbSerial, *testRadioManager));
     TEST_ASSERT_EQUAL_INT(100, testRadioManager->getRitOffset());
@@ -1995,7 +1995,7 @@ void test_c2_da_set_forwarded_even_when_unchanged()
 {
     initializeTestObjects();
     ModeCommandHandler handler;
-    testRadioManager->getState().processor.store(false);
+    testRadioManager->getState().tx.processor.store(false);
     testRadioManager->updateDataMode(1);
     mockRadioSerial->clearSentMessages();
 
@@ -2013,13 +2013,13 @@ void test_c2_sp_tracks_setting_not_split_enabled()
 
     TEST_ASSERT_TRUE(handler.handleCommand(c2Command("SP1;", CommandType::Answer, CommandSource::Remote),
                                            *mockRadioSerial, *mockUsbSerial, *testRadioManager));
-    TEST_ASSERT_EQUAL_UINT8(1, state.splitSetting.load());
-    TEST_ASSERT_TRUE(state.split.load());
+    TEST_ASSERT_EQUAL_UINT8(1, state.vfo.splitSetting.load());
+    TEST_ASSERT_TRUE(state.vfo.split.load());
 
     TEST_ASSERT_TRUE(handler.handleCommand(c2Command("SP0;", CommandType::Answer, CommandSource::Remote),
                                            *mockRadioSerial, *mockUsbSerial, *testRadioManager));
-    TEST_ASSERT_EQUAL_UINT8(0, state.splitSetting.load());
-    TEST_ASSERT_TRUE(state.split.load());
+    TEST_ASSERT_EQUAL_UINT8(0, state.vfo.splitSetting.load());
+    TEST_ASSERT_TRUE(state.vfo.split.load());
 
     // Cancel (set only) ends the setting operation; split itself is untouched
     mockRadioSerial->clearSentMessages();
@@ -2027,8 +2027,8 @@ void test_c2_sp_tracks_setting_not_split_enabled()
                                            *mockRadioSerial, *mockUsbSerial, *testRadioManager));
     TEST_ASSERT_TRUE(handler.handleCommand(c2Command("SP2;", CommandType::Set, CommandSource::UsbCdc0),
                                            *mockRadioSerial, *mockUsbSerial, *testRadioManager));
-    TEST_ASSERT_EQUAL_UINT8(0, state.splitSetting.load());
-    TEST_ASSERT_TRUE(state.split.load());
+    TEST_ASSERT_EQUAL_UINT8(0, state.vfo.splitSetting.load());
+    TEST_ASSERT_TRUE(state.vfo.split.load());
     TEST_ASSERT_TRUE(c2Sent(*mockRadioSerial, "SP2;"));
 
     TEST_ASSERT_TRUE(handler.handleCommand(c2Command("SP015;", CommandType::Set, CommandSource::UsbCdc0),
@@ -2042,11 +2042,11 @@ void test_c2_sp_tracks_setting_not_split_enabled()
     // Set 2 (SP0P2P3;): P1 must be 0, P2 0/1, P3 1-9 kHz; it confirms the setting automatically
     TEST_ASSERT_TRUE(handler.handleCommand(c2Command("SP1;", CommandType::Set, CommandSource::UsbCdc0),
                                            *mockRadioSerial, *mockUsbSerial, *testRadioManager));
-    TEST_ASSERT_EQUAL_UINT8(1, state.splitSetting.load());
+    TEST_ASSERT_EQUAL_UINT8(1, state.vfo.splitSetting.load());
     TEST_ASSERT_TRUE(handler.handleCommand(c2Command("SP019;", CommandType::Set, CommandSource::UsbCdc0),
                                            *mockRadioSerial, *mockUsbSerial, *testRadioManager));
     TEST_ASSERT_TRUE(c2Sent(*mockRadioSerial, "SP019;"));
-    TEST_ASSERT_EQUAL_UINT8(0, state.splitSetting.load());
+    TEST_ASSERT_EQUAL_UINT8(0, state.vfo.splitSetting.load());
     TEST_ASSERT_FALSE(handler.handleCommand(c2Command("SP110;", CommandType::Set, CommandSource::UsbCdc0),
                                             *mockRadioSerial, *mockUsbSerial, *testRadioManager));
     TEST_ASSERT_FALSE(handler.handleCommand(c2Command("SP010;", CommandType::Set, CommandSource::UsbCdc0),
@@ -2060,9 +2060,9 @@ void test_c2_if_local_frame_fields_are_fixed_width()
     initializeTestObjects();
     auto &state = testRadioManager->getState();
     testRadioManager->updateVfoAFrequency(7'100'000ULL);
-    state.memoryChannel.store(0);
-    state.mode.store(-1);
-    state.toneState.store(7);
+    state.memory.memoryChannel.store(0);
+    state.vfo.mode.store(-1);
+    state.tone.toneState.store(7);
 
     const std::string frame = StatusInfoCommandHandler::formatIFResponse(state);
 
@@ -2078,7 +2078,7 @@ void test_c2_xi_forwards_while_mode_unknown()
     initializeTestObjects();
     StatusInfoCommandHandler handler;
     testRadioManager->updateVfoAFrequency(7'100'000ULL);
-    testRadioManager->getState().mode.store(-1);
+    testRadioManager->getState().vfo.mode.store(-1);
     mockRadioSerial->clearSentMessages();
     mockUsbSerial->clearSentMessages();
 
@@ -2308,17 +2308,17 @@ void test_c1_mr_read_forwarded_not_fabricated()
 {
     c1Reset();
     auto &state = testRadioManager->getState();
-    state.memoryChannel.store(42);
+    state.memory.memoryChannel.store(42);
 
     testRadioManager->getLocalCATHandler().parseMessage("MR0 05;");
     TEST_ASSERT_TRUE(c1Sent(*mockRadioSerial, "MR0 05;"));
     TEST_ASSERT_FALSE(c1SentPrefix(*mockUsbSerial, "MR"));
-    TEST_ASSERT_EQUAL_UINT16(42, state.memoryChannel.load());
+    TEST_ASSERT_EQUAL_UINT16(42, state.memory.memoryChannel.load());
 
     const std::string answer = "MR0 0500014074000200000000000000000000000;";
     testRadioManager->getRemoteCATHandler().parseMessage(answer);
     TEST_ASSERT_TRUE(c1Sent(*mockUsbSerial, answer));
-    TEST_ASSERT_EQUAL_UINT16(42, state.memoryChannel.load());
+    TEST_ASSERT_EQUAL_UINT16(42, state.memory.memoryChannel.load());
 }
 
 // P1e: AC answers keep all three digits ("010" is RX THRU, TX IN, not stopped).
@@ -2327,9 +2327,9 @@ void test_c1_ac_three_digit_fields()
     c1Reset();
     auto &state = testRadioManager->getState();
     testRadioManager->getRemoteCATHandler().parseMessage("AC010;");
-    TEST_ASSERT_FALSE(state.rxAtIn.load());
-    TEST_ASSERT_TRUE(state.txAtIn.load());
-    TEST_ASSERT_FALSE(state.atTuning.load());
+    TEST_ASSERT_FALSE(state.rx.rxAtIn.load());
+    TEST_ASSERT_TRUE(state.tx.txAtIn.load());
+    TEST_ASSERT_FALSE(state.tx.atTuning.load());
 
     testRadioManager->getLocalCATHandler().parseMessage("AC011;");
     TEST_ASSERT_TRUE(c1Sent(*mockRadioSerial, "AC011;"));
@@ -2512,9 +2512,9 @@ void test_p2_su_set()
 void test_p2_as_set_and_dead_read_branch()
 {
     p2ExpectForwarded("AS0050000710000030;", "AS0050000710000030;");
-    TEST_ASSERT_EQUAL_UINT32(7'100'000UL,
-                             static_cast<uint32_t>(testRadioManager->getState().autoModeChannels[5].frequency.load()));
-    TEST_ASSERT_EQUAL_INT(3, testRadioManager->getState().autoModeChannels[5].mode.load());
+    TEST_ASSERT_EQUAL_UINT32(
+        7'100'000UL, static_cast<uint32_t>(testRadioManager->getState().memory.autoModeChannels[5].frequency.load()));
+    TEST_ASSERT_EQUAL_INT(3, testRadioManager->getState().memory.autoModeChannels[5].mode.load());
     p2ExpectRejected("AS032;");               // channel 00-31: not a read, not a set
     p2ExpectRejected("AS0050000710000080;");  // mode 8 is not in the spec enum
     p2ExpectRejected("AS00500007100000301;"); // one character too long
@@ -2566,7 +2566,7 @@ void test_p2_sd_set_spec_range()
 void test_p2_vd_set()
 {
     p2ExpectForwarded("VD0500;", "VD0500;");
-    TEST_ASSERT_EQUAL_INT(500, testRadioManager->getState().voxDelay.load());
+    TEST_ASSERT_EQUAL_INT(500, testRadioManager->getState().tx.voxDelay.load());
     p2ExpectRejected("VD3001;");
     p2ExpectRejected("VD500;"); // was padded to "VD0500;"
 }
@@ -2604,8 +2604,8 @@ void test_p2_vd_invalid_answer_not_forwarded()
 void test_p2_qr_set()
 {
     p2ExpectForwarded("QR12;", "QR12;");
-    TEST_ASSERT_TRUE(testRadioManager->getState().quickMemoryEnabled.load());
-    TEST_ASSERT_EQUAL_UINT8(2, testRadioManager->getState().quickMemoryChannel.load());
+    TEST_ASSERT_TRUE(testRadioManager->getState().memory.quickMemoryEnabled.load());
+    TEST_ASSERT_EQUAL_UINT8(2, testRadioManager->getState().memory.quickMemoryChannel.load());
     p2ExpectRejected("QR22;"); // P1 0/1
     p2ExpectRejected("QR1;");
 }

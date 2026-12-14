@@ -11,7 +11,7 @@ BandTunerPolicy::BandTunerPolicy(RadioState &state, RadioTxScheduler &radioTx) :
 
 void BandTunerPolicy::updateBandFromVfoA()
 {
-    if (const uint64_t freq = state_.vfoAFrequency.load(); freq > 0) {
+    if (const uint64_t freq = state_.vfo.vfoAFrequency.load(); freq > 0) {
         decodeBandFromFreq(freq);
     }
 }
@@ -20,7 +20,7 @@ void BandTunerPolicy::decodeBandFromFreq(const uint64_t frequencyHz)
 {
     if (frequencyHz == 0) return;
 
-    state_.bandNumber.store(bandFromFrequency(frequencyHz), std::memory_order_relaxed);
+    state_.vfo.bandNumber.store(bandFromFrequency(frequencyHz), std::memory_order_relaxed);
 }
 
 void BandTunerPolicy::setCurrentBandTunerEnabled(const bool enabled)
@@ -75,14 +75,14 @@ void BandTunerPolicy::applyCurrentBandTunerSetting()
     // On boot there is no AC response cached yet. In that case the default false
     // state is not evidence that the physical tuner is bypassed, so still issue
     // the command to restore the persisted policy.
-    if (state_.commandCache.get("AC") != 0 && state_.txAtIn.load(std::memory_order_relaxed) == enabled) {
+    if (state_.commandCache.get("AC") != 0 && state_.tx.txAtIn.load(std::memory_order_relaxed) == enabled) {
         return;
     }
 
-    state_.txAtIn.store(enabled, std::memory_order_relaxed);
+    state_.tx.txAtIn.store(enabled, std::memory_order_relaxed);
     // AC...0 explicitly stops a tune operation. Do not infer ATU completion from
     // RX; which only reports the transmitter state and may arrive independently.
-    state_.atTuning.store(false, std::memory_order_relaxed);
+    state_.tx.atTuning.store(false, std::memory_order_relaxed);
     state_.commandCache.record("AC", esp_timer_get_time());
     radioTx_.send(enabled ? "AC010;" : "AC000;");
     ESP_LOGD(TAG, "Applied saved ATU %s for band %d", enabled ? "IN" : "THRU", band);

@@ -109,7 +109,7 @@ void test_mode_button_data_mode_toggle()
 {
     // Set up keep alive state so button handler will work
     radioManager->getState().keepAlive.store(true);
-    radioManager->getState().mode.store(panel::kModeUsb); // CW repurposes PROC
+    radioManager->getState().vfo.mode.store(panel::kModeUsb); // CW repurposes PROC
 
     radioManager->setDataMode(0);
     clearMessages();
@@ -118,14 +118,14 @@ void test_mode_button_data_mode_toggle()
     // codes run the same cycle.
     keyTap(kProc, 1000);
     TEST_ASSERT_EQUAL(0, radioManager->getDataMode());
-    TEST_ASSERT_TRUE(radioManager->getState().processor.load());
+    TEST_ASSERT_TRUE(radioManager->getState().tx.processor.load());
     TEST_ASSERT_EQUAL_STRING("PR1;", mockRadioSerial->sentMessages.back().c_str());
 
     // PROC -> DATA must disable PROC before enabling DATA.
     clearMessages();
     keyTap(kProcAlt, 2000);
     TEST_ASSERT_EQUAL(1, radioManager->getDataMode());
-    TEST_ASSERT_FALSE(radioManager->getState().processor.load());
+    TEST_ASSERT_FALSE(radioManager->getState().tx.processor.load());
     bool sawProcessorOff = false;
     bool sawDataOnAfterProcessorOff = false;
     for (const auto &message : mockRadioSerial->sentMessages) {
@@ -138,7 +138,7 @@ void test_mode_button_data_mode_toggle()
     clearMessages();
     keyTap(kProc, 3000);
     TEST_ASSERT_EQUAL(0, radioManager->getDataMode());
-    TEST_ASSERT_FALSE(radioManager->getState().processor.load());
+    TEST_ASSERT_FALSE(radioManager->getState().tx.processor.load());
     // Not back(): with AI mode unknown the dispatcher follows the set with a DA; read.
     const auto &sent = mockRadioSerial->sentMessages;
     TEST_ASSERT_TRUE(std::find(sent.begin(), sent.end(), "DA0;") != sent.end());
@@ -171,8 +171,8 @@ void test_band_button_sequence()
         ESP_LOGI("TEST", "Testing band %zu: %s", i, expectedBands[i].c_str());
 
         // Set the band index explicitly for this test
-        radioManager->getState().bandNumber = static_cast<uint8_t>(i);
-        ESP_LOGI("TEST", "Set band number to %d", static_cast<int>(radioManager->getState().bandNumber));
+        radioManager->getState().vfo.bandNumber = static_cast<uint8_t>(i);
+        ESP_LOGI("TEST", "Set band number to %d", static_cast<int>(radioManager->getState().vfo.bandNumber));
 
         mockRadioSerial->sentMessages.clear();
 
@@ -205,7 +205,7 @@ void test_split_button_with_mode_specific_behavior()
 
     // Log the state after parsing
     ESP_LOGI("TestButtonHandler", "VFO A RadioManager after parse: %llu",
-             radioManager->getState().vfoAFrequency.load());
+             radioManager->getState().vfo.vfoAFrequency.load());
     ESP_LOGI("TestButtonHandler", "VFO A via get after parse: %llu", radioManager->getVfoAFrequency());
 
     // Verify the frequency was set correctly
@@ -221,7 +221,7 @@ void test_split_button_with_mode_specific_behavior()
     // Verify VFO B frequency is set correctly before VV command
     TEST_ASSERT_EQUAL_UINT32(14070000, static_cast<uint32_t>(radioManager->getVfoBFrequency()));
 
-    ESP_LOGI("ButtonHandlerTest", "Current VFO: %d", radioManager->getState().currentRxVfo.load());
+    ESP_LOGI("ButtonHandlerTest", "Current VFO: %d", radioManager->getState().vfo.currentRxVfo.load());
     // Update VFO B to a different frequency
     radioManager->getRemoteCATHandler().parseMessage("FB00018100000;");
 
@@ -235,7 +235,7 @@ void test_split_button_with_mode_specific_behavior()
     // Seed split directly: SP reports split-setting status only and no longer changes split.
     radioManager->updateSplitEnabled(true);
 
-    TEST_ASSERT_TRUE(radioManager->getState().split.load());
+    TEST_ASSERT_TRUE(radioManager->getState().vfo.split.load());
 }
 
 
@@ -296,8 +296,8 @@ void test_transverter_state_transitions()
     TEST_ASSERT_TRUE(foundAN911); // RX ANT + DRV out enabled in single command
 
     // RX ANT and DRV should be enabled
-    TEST_ASSERT_EQUAL(true, radioManager->getState().drvOut);
-    TEST_ASSERT_EQUAL(true, radioManager->getState().rxAnt);
+    TEST_ASSERT_EQUAL(true, radioManager->getState().tx.drvOut);
+    TEST_ASSERT_EQUAL(true, radioManager->getState().rx.rxAnt);
 }
 
 // ---------------------------------------------------------------------------
@@ -560,12 +560,12 @@ static bool radioSentFrame(const char *frame)
 void test_dispatch_toggle_processor_inverts_state()
 {
     // Processor is an int (0/1); seed 0 -> expect PR1;, seed 1 -> expect PR0;.
-    radioManager->getState().processor.store(0);
+    radioManager->getState().tx.processor.store(0);
     clearMessages();
     radioManager->dispatchToggle(radioManager->getPanelCATHandler(), radio::ToggleTarget::Processor);
     TEST_ASSERT_TRUE_MESSAGE(radioSentFrame("PR1;"), "Expected PR1; when processor seeded 0");
 
-    radioManager->getState().processor.store(1);
+    radioManager->getState().tx.processor.store(1);
     clearMessages();
     radioManager->dispatchToggle(radioManager->getPanelCATHandler(), radio::ToggleTarget::Processor);
     TEST_ASSERT_TRUE_MESSAGE(radioSentFrame("PR0;"), "Expected PR0; when processor seeded 1");
@@ -574,12 +574,12 @@ void test_dispatch_toggle_processor_inverts_state()
 void test_dispatch_toggle_attenuator_inverts_state()
 {
     // RA format RA0<v>; -> seed false -> RA01;, seed true -> RA00;.
-    radioManager->getState().attenuator.store(false);
+    radioManager->getState().rx.attenuator.store(false);
     clearMessages();
     radioManager->dispatchToggle(radioManager->getPanelCATHandler(), radio::ToggleTarget::Attenuator);
     TEST_ASSERT_TRUE_MESSAGE(radioSentFrame("RA01;"), "Expected RA01; when attenuator seeded false");
 
-    radioManager->getState().attenuator.store(true);
+    radioManager->getState().rx.attenuator.store(true);
     clearMessages();
     radioManager->dispatchToggle(radioManager->getPanelCATHandler(), radio::ToggleTarget::Attenuator);
     TEST_ASSERT_TRUE_MESSAGE(radioSentFrame("RA00;"), "Expected RA00; when attenuator seeded true");
@@ -587,12 +587,12 @@ void test_dispatch_toggle_attenuator_inverts_state()
 
 void test_dispatch_toggle_preamp_inverts_state()
 {
-    radioManager->getState().preAmplifier.store(false);
+    radioManager->getState().rx.preAmplifier.store(false);
     clearMessages();
     radioManager->dispatchToggle(radioManager->getPanelCATHandler(), radio::ToggleTarget::Preamp);
     TEST_ASSERT_TRUE_MESSAGE(radioSentFrame("PA1;"), "Expected PA1; when preAmplifier seeded false");
 
-    radioManager->getState().preAmplifier.store(true);
+    radioManager->getState().rx.preAmplifier.store(true);
     clearMessages();
     radioManager->dispatchToggle(radioManager->getPanelCATHandler(), radio::ToggleTarget::Preamp);
     TEST_ASSERT_TRUE_MESSAGE(radioSentFrame("PA0;"), "Expected PA0; when preAmplifier seeded true");
@@ -600,12 +600,12 @@ void test_dispatch_toggle_preamp_inverts_state()
 
 void test_dispatch_toggle_rit_inverts_state()
 {
-    radioManager->getState().ritOn.store(false);
+    radioManager->getState().vfo.ritOn.store(false);
     clearMessages();
     radioManager->dispatchToggle(radioManager->getPanelCATHandler(), radio::ToggleTarget::Rit);
     TEST_ASSERT_TRUE_MESSAGE(radioSentFrame("RT1;"), "Expected RT1; when ritOn seeded false");
 
-    radioManager->getState().ritOn.store(true);
+    radioManager->getState().vfo.ritOn.store(true);
     clearMessages();
     radioManager->dispatchToggle(radioManager->getPanelCATHandler(), radio::ToggleTarget::Rit);
     TEST_ASSERT_TRUE_MESSAGE(radioSentFrame("RT0;"), "Expected RT0; when ritOn seeded true");
@@ -613,12 +613,12 @@ void test_dispatch_toggle_rit_inverts_state()
 
 void test_dispatch_toggle_xit_inverts_state()
 {
-    radioManager->getState().xitOn.store(false);
+    radioManager->getState().vfo.xitOn.store(false);
     clearMessages();
     radioManager->dispatchToggle(radioManager->getPanelCATHandler(), radio::ToggleTarget::Xit);
     TEST_ASSERT_TRUE_MESSAGE(radioSentFrame("XT1;"), "Expected XT1; when xitOn seeded false");
 
-    radioManager->getState().xitOn.store(true);
+    radioManager->getState().vfo.xitOn.store(true);
     clearMessages();
     radioManager->dispatchToggle(radioManager->getPanelCATHandler(), radio::ToggleTarget::Xit);
     TEST_ASSERT_TRUE_MESSAGE(radioSentFrame("XT0;"), "Expected XT0; when xitOn seeded true");
@@ -626,12 +626,12 @@ void test_dispatch_toggle_xit_inverts_state()
 
 void test_dispatch_toggle_vox_inverts_state()
 {
-    radioManager->getState().voxEnabled.store(false);
+    radioManager->getState().tx.voxEnabled.store(false);
     clearMessages();
     radioManager->dispatchToggle(radioManager->getPanelCATHandler(), radio::ToggleTarget::Vox);
     TEST_ASSERT_TRUE_MESSAGE(radioSentFrame("VX1;"), "Expected VX1; when voxEnabled seeded false");
 
-    radioManager->getState().voxEnabled.store(true);
+    radioManager->getState().tx.voxEnabled.store(true);
     clearMessages();
     radioManager->dispatchToggle(radioManager->getPanelCATHandler(), radio::ToggleTarget::Vox);
     TEST_ASSERT_TRUE_MESSAGE(radioSentFrame("VX0;"), "Expected VX0; when voxEnabled seeded true");
@@ -640,12 +640,12 @@ void test_dispatch_toggle_vox_inverts_state()
 void test_dispatch_toggle_txatu_inverts_state()
 {
     // AC0<v>0; -> seed false -> AC010;, seed true -> AC000;.
-    radioManager->getState().txAtIn.store(false);
+    radioManager->getState().tx.txAtIn.store(false);
     clearMessages();
     radioManager->dispatchToggle(radioManager->getPanelCATHandler(), radio::ToggleTarget::TxAtu);
     TEST_ASSERT_TRUE_MESSAGE(radioSentFrame("AC010;"), "Expected AC010; when txAtIn seeded false");
 
-    radioManager->getState().txAtIn.store(true);
+    radioManager->getState().tx.txAtIn.store(true);
     clearMessages();
     radioManager->dispatchToggle(radioManager->getPanelCATHandler(), radio::ToggleTarget::TxAtu);
     TEST_ASSERT_TRUE_MESSAGE(radioSentFrame("AC000;"), "Expected AC000; when txAtIn seeded true");
@@ -657,10 +657,10 @@ void test_dispatch_toggle_txatu_inverts_state()
 // not the stale 0 -> PR1;. A read cached too early would emit PR1; and fail here.
 void test_dispatch_toggle_reads_live_state_not_stale()
 {
-    radioManager->getState().processor.store(0);
+    radioManager->getState().tx.processor.store(0);
     // Update cached state to 1 via a normal absolute SET through the panel handler.
     radioManager->getPanelCATHandler().parseMessage("PR1;");
-    TEST_ASSERT_EQUAL(1, radioManager->getState().processor.load());
+    TEST_ASSERT_EQUAL(1, radioManager->getState().tx.processor.load());
 
     clearMessages();
     radioManager->dispatchToggle(radioManager->getPanelCATHandler(), radio::ToggleTarget::Processor);
@@ -681,17 +681,17 @@ void test_dispatch_toggle_reads_live_state_not_stale()
 void test_dispatch_cycle_nr_advances()
 {
     // NR<(v+1)%3>; -> 0 -> NR1;, 1 -> NR2;, 2 -> NR0;.
-    radioManager->getState().noiseReductionMode.store(0);
+    radioManager->getState().rx.noiseReductionMode.store(0);
     clearMessages();
     radioManager->dispatchCycleLocked(radioManager->getPanelCATHandler(), radio::CycleTarget::NoiseReduction);
     TEST_ASSERT_TRUE_MESSAGE(radioSentFrame("NR1;"), "Expected NR1; when noiseReductionMode seeded 0");
 
-    radioManager->getState().noiseReductionMode.store(1);
+    radioManager->getState().rx.noiseReductionMode.store(1);
     clearMessages();
     radioManager->dispatchCycleLocked(radioManager->getPanelCATHandler(), radio::CycleTarget::NoiseReduction);
     TEST_ASSERT_TRUE_MESSAGE(radioSentFrame("NR2;"), "Expected NR2; when noiseReductionMode seeded 1");
 
-    radioManager->getState().noiseReductionMode.store(2);
+    radioManager->getState().rx.noiseReductionMode.store(2);
     clearMessages();
     radioManager->dispatchCycleLocked(radioManager->getPanelCATHandler(), radio::CycleTarget::NoiseReduction);
     TEST_ASSERT_TRUE_MESSAGE(radioSentFrame("NR0;"), "Expected NR0; when noiseReductionMode seeded 2 (wraps to OFF)");
@@ -700,22 +700,22 @@ void test_dispatch_cycle_nr_advances()
 void test_dispatch_cycle_nb_advances()
 {
     // NB<(v+1)%4>; -> 0 -> NB1;, 1 -> NB2;, 2 -> NB3;, 3 -> NB0;.
-    radioManager->getState().noiseBlanker.store(0);
+    radioManager->getState().rx.noiseBlanker.store(0);
     clearMessages();
     radioManager->dispatchCycleLocked(radioManager->getPanelCATHandler(), radio::CycleTarget::NoiseBlanker);
     TEST_ASSERT_TRUE_MESSAGE(radioSentFrame("NB1;"), "Expected NB1; when noiseBlanker seeded 0");
 
-    radioManager->getState().noiseBlanker.store(1);
+    radioManager->getState().rx.noiseBlanker.store(1);
     clearMessages();
     radioManager->dispatchCycleLocked(radioManager->getPanelCATHandler(), radio::CycleTarget::NoiseBlanker);
     TEST_ASSERT_TRUE_MESSAGE(radioSentFrame("NB2;"), "Expected NB2; when noiseBlanker seeded 1");
 
-    radioManager->getState().noiseBlanker.store(2);
+    radioManager->getState().rx.noiseBlanker.store(2);
     clearMessages();
     radioManager->dispatchCycleLocked(radioManager->getPanelCATHandler(), radio::CycleTarget::NoiseBlanker);
     TEST_ASSERT_TRUE_MESSAGE(radioSentFrame("NB3;"), "Expected NB3; when noiseBlanker seeded 2");
 
-    radioManager->getState().noiseBlanker.store(3);
+    radioManager->getState().rx.noiseBlanker.store(3);
     clearMessages();
     radioManager->dispatchCycleLocked(radioManager->getPanelCATHandler(), radio::CycleTarget::NoiseBlanker);
     TEST_ASSERT_TRUE_MESSAGE(radioSentFrame("NB0;"), "Expected NB0; when noiseBlanker seeded 3 (wraps to OFF)");
@@ -724,12 +724,12 @@ void test_dispatch_cycle_nb_advances()
 void test_dispatch_cycle_nb_active_skips_off()
 {
     // NoiseBlankerActive: NB<(v%3)+1>; wraps NB1->NB2->NB3->NB1 without hitting OFF.
-    radioManager->getState().noiseBlanker.store(3);
+    radioManager->getState().rx.noiseBlanker.store(3);
     clearMessages();
     radioManager->dispatchCycleLocked(radioManager->getPanelCATHandler(), radio::CycleTarget::NoiseBlankerActive);
     TEST_ASSERT_TRUE_MESSAGE(radioSentFrame("NB1;"), "Expected NB1; when noiseBlanker seeded 3 (wrap without OFF)");
 
-    radioManager->getState().noiseBlanker.store(0);
+    radioManager->getState().rx.noiseBlanker.store(0);
     clearMessages();
     radioManager->dispatchCycleLocked(radioManager->getPanelCATHandler(), radio::CycleTarget::NoiseBlankerActive);
     TEST_ASSERT_TRUE_MESSAGE(radioSentFrame("NB1;"), "Expected NB1; when noiseBlanker seeded 0");
@@ -738,7 +738,7 @@ void test_dispatch_cycle_nb_active_skips_off()
 void test_dispatch_cycle_nb_clamps_invalid_state()
 {
     // Out-of-range cached value clamps to 0, then advances -> NB1;.
-    radioManager->getState().noiseBlanker.store(99);
+    radioManager->getState().rx.noiseBlanker.store(99);
     clearMessages();
     radioManager->dispatchCycleLocked(radioManager->getPanelCATHandler(), radio::CycleTarget::NoiseBlanker);
     TEST_ASSERT_TRUE_MESSAGE(radioSentFrame("NB1;"),
@@ -751,10 +751,10 @@ void test_dispatch_cycle_nb_clamps_invalid_state()
 // NB3;, not the stale 0 -> NB1;.
 void test_dispatch_cycle_reads_live_state_not_stale()
 {
-    radioManager->getState().noiseBlanker.store(0);
+    radioManager->getState().rx.noiseBlanker.store(0);
     // Update cached state to 2 via a normal absolute SET through the panel handler.
     radioManager->getPanelCATHandler().parseMessage("NB2;");
-    TEST_ASSERT_EQUAL(2, radioManager->getState().noiseBlanker.load());
+    TEST_ASSERT_EQUAL(2, radioManager->getState().rx.noiseBlanker.load());
 
     clearMessages();
     radioManager->dispatchCycleLocked(radioManager->getPanelCATHandler(), radio::CycleTarget::NoiseBlanker);
@@ -793,9 +793,9 @@ static void seedBand21MHz()
 {
     radioManager->getState().keepAlive.store(true);
     radioManager->getState().panelLock.store(false, std::memory_order_relaxed);
-    radioManager->getState().currentRxVfo.store(0);
+    radioManager->getState().vfo.currentRxVfo.store(0);
     radioManager->updateVfoAFrequency(kBand21MHzFreq);
-    radioManager->getState().bandNumber.store(kBand21MHzIndex, std::memory_order_relaxed);
+    radioManager->getState().vfo.bandNumber.store(kBand21MHzIndex, std::memory_order_relaxed);
     clearMessages();
 }
 
@@ -859,7 +859,8 @@ void test_band_slot_cycle_leaves_band_number_unchanged()
     matrixLongPress(bandUp);
     buttonHandler->testHandleBandUpButton(bandUp);
 
-    TEST_ASSERT_EQUAL_INT_MESSAGE(kBand21MHzIndex, radioManager->getState().bandNumber.load(std::memory_order_relaxed),
+    TEST_ASSERT_EQUAL_INT_MESSAGE(kBand21MHzIndex,
+                                  radioManager->getState().vfo.bandNumber.load(std::memory_order_relaxed),
                                   "Band slot cycle must leave bandNumber untouched");
 }
 
@@ -966,7 +967,7 @@ static void resetPanelFixture()
     auto &state = radioManager->getState();
     state.keepAlive.store(true);
     state.panelLock.store(false, std::memory_order_relaxed);
-    state.mode.store(panel::kModeUsb);
+    state.vfo.mode.store(panel::kModeUsb);
     radioManager->exitUIMode(false);
     clearMessages();
 }
@@ -1004,7 +1005,7 @@ void test_long_press_popup_opens_while_key_held()
     int64_t downMs = 70000;
     for (const auto &c : cases) {
         resetPanelFixture();
-        radioManager->getState().noiseReductionMode.store(1); // NR1 popup, not NR2
+        radioManager->getState().rx.noiseReductionMode.store(1); // NR1 popup, not NR2
         keyHoldUntilPoll(c.key, downMs);
         TEST_ASSERT_TRUE_MESSAGE(activeUiControl() == c.popup, "long press must open the popup while the key is held");
 
@@ -1105,7 +1106,7 @@ void test_key_up_keys_act_once_on_key_up()
 {
     constexpr auto kPreamp = TCA8418Handler::MatrixKey::KEY_0x04;
     resetPanelFixture();
-    radioManager->getState().preAmplifier.store(false);
+    radioManager->getState().rx.preAmplifier.store(false);
 
     buttonHandler->testApplyKey(kPreamp, false, 86000);
     TEST_ASSERT_FALSE_MESSAGE(radioSentFrameWithPrefix("PA"), "PRE does not act on key down");

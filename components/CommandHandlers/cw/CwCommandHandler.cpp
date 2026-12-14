@@ -41,7 +41,7 @@ bool CwCommandHandler::handleKS(const RadioCommand &command, ISerialChannel &rad
     if (isQuery(command)) {
         if (command.isCatClient()) {
             // Return current CW speed from state
-            const int speed = radioManager.getState().keyingSpeed;
+            const int speed = radioManager.getState().cw.keyingSpeed;
             const auto response = formatResponse3D("KS", speed);
             respondToSource(command, response, usbSerial, radioManager);
         } else if (shouldSendToRadio(command)) {
@@ -59,7 +59,7 @@ bool CwCommandHandler::handleKS(const RadioCommand &command, ISerialChannel &rad
         }
 
         // Update local state
-        radioManager.getState().keyingSpeed = speed;
+        radioManager.getState().cw.keyingSpeed = speed;
 
         if (shouldSendToRadio(command)) {
             sendToRadio(radioSerial, formatResponse3D("KS", speed));
@@ -73,7 +73,7 @@ bool CwCommandHandler::handleKS(const RadioCommand &command, ISerialChannel &rad
         int speed = parseSpeed(command);
         if (isValidSpeed(speed)) {
             // Update local state from radio response
-            radioManager.getState().keyingSpeed = speed;
+            radioManager.getState().cw.keyingSpeed = speed;
 
             // Use unified routing for KS answers
             routeAnswerResponse(command, formatResponse3D("KS", speed), usbSerial, radioManager);
@@ -91,7 +91,7 @@ bool CwCommandHandler::handleSD(const RadioCommand &command, ISerialChannel &rad
     if (isQuery(command)) {
         return handleLocalQueryStandard(command, radioSerial, usbSerial, radioManager, "SD", TTL_DYNAMIC,
                                         [this](const RadioState &st) {
-                                            int delay = st.cwBreakInDelay;
+                                            int delay = st.cw.cwBreakInDelay;
                                             if (delay < 0) {
                                                 delay = 0;
                                             }
@@ -112,7 +112,7 @@ bool CwCommandHandler::handleSD(const RadioCommand &command, ISerialChannel &rad
         const int delay = static_cast<int>(fields->number(0));
 
         // Update local state
-        radioManager.getState().cwBreakInDelay = delay;
+        radioManager.getState().cw.cwBreakInDelay = delay;
 
         // Update cache timestamp when state changes
         uint64_t currentTime = esp_timer_get_time();
@@ -130,7 +130,7 @@ bool CwCommandHandler::handleSD(const RadioCommand &command, ISerialChannel &rad
         int delay = parseDelay(command);
         if (isValidDelay(delay)) {
             // Update state from radio response
-            radioManager.getState().cwBreakInDelay = delay;
+            radioManager.getState().cw.cwBreakInDelay = delay;
 
             // Update cache timestamp for AI mode compatibility
             uint64_t currentTime = esp_timer_get_time();
@@ -219,7 +219,7 @@ bool CwCommandHandler::handleCA(const RadioCommand &command, ISerialChannel &rad
     if (isQuery(command)) {
         if (command.isCatClient()) {
             // Return current CW tune state directly
-            bool cwTune = state.cwTune;
+            bool cwTune = state.cw.cwTune;
             respondToSource(command, buildCommand("CA", std::to_string(cwTune ? 1 : 0)), usbSerial, radioManager);
         } else {
             sendQuery(radioSerial, radioManager, "CA", buildCommand("CA"));
@@ -235,7 +235,7 @@ bool CwCommandHandler::handleCA(const RadioCommand &command, ISerialChannel &rad
         }
 
         // Update state directly
-        state.cwTune = autoTune == 1;
+        state.cw.cwTune = autoTune == 1;
 
         // Forward to radio if from local source
         if (shouldSendToRadio(command)) {
@@ -251,7 +251,7 @@ bool CwCommandHandler::handleCA(const RadioCommand &command, ISerialChannel &rad
         // Update state from radio response
         int autoTune = getIntParam(command, 0, 0);
         if (autoTune >= 0 && autoTune <= 1) {
-            state.cwTune = autoTune == 1;
+            state.cw.cwTune = autoTune == 1;
             ESP_LOGD(TAG, "Updated CW tune from radio: %s", autoTune ? "ON" : "OFF");
         }
 

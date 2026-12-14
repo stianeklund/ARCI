@@ -89,7 +89,7 @@ void test_ac_answers_request_deferred_save_only_on_change()
     TunerFixture f;
     auto &rm = *f.rm;
     auto &state = rm.getState();
-    state.currentRxVfo.store(0);
+    state.vfo.currentRxVfo.store(0);
     rm.updateVfoAFrequency(14'074'000); // 20 m; powered off, so no AC is applied
 
     rm.getRemoteCATHandler().parseMessage("AC010;"); // TX-AT IN: first preference
@@ -118,19 +118,19 @@ void test_band_follows_vfo_a()
 {
     TunerFixture f;
     auto &rm = *f.rm;
-    rm.getState().bandNumber.store(0);
+    rm.getState().vfo.bandNumber.store(0);
 
     rm.updateBandFromVfoA(); // VFO A unknown: unchanged
-    TEST_ASSERT_EQUAL(0, rm.getState().bandNumber.load());
+    TEST_ASSERT_EQUAL(0, rm.getState().vfo.bandNumber.load());
 
     rm.updateVfoAFrequency(21'074'000);
     rm.updateBandFromVfoA();
-    TEST_ASSERT_EQUAL(6, rm.getState().bandNumber.load());
+    TEST_ASSERT_EQUAL(6, rm.getState().vfo.bandNumber.load());
 
     rm.decodeBandFromFreq(0); // ignored
-    TEST_ASSERT_EQUAL(6, rm.getState().bandNumber.load());
+    TEST_ASSERT_EQUAL(6, rm.getState().vfo.bandNumber.load());
     rm.decodeBandFromFreq(144'300'000);
-    TEST_ASSERT_EQUAL(BandTunerPolicy::GENERAL_COVERAGE_BAND, rm.getState().bandNumber.load());
+    TEST_ASSERT_EQUAL(BandTunerPolicy::GENERAL_COVERAGE_BAND, rm.getState().vfo.bandNumber.load());
 }
 } // namespace
 

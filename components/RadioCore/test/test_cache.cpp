@@ -84,7 +84,7 @@ void test_cache_hit_returns_cached_value_without_radio_traffic()
     // 1. Set a value to populate the cache and its timestamp.
     testRadioManager->getLocalCATHandler().parseMessage("AG0050;"); // Set AF Gain to 50
     test_utils::CATTestHelper::assertForwardedToRadio(*mockRadioSerial, "AG0050;");
-    TEST_ASSERT_EQUAL(50, testRadioManager->getState().afGain.load());
+    TEST_ASSERT_EQUAL(50, testRadioManager->getState().rx.afGain.load());
 
     // 2. Clear mock serials to ensure we are checking for new traffic.
     mockRadioSerial->sentMessages.clear();
@@ -214,7 +214,7 @@ void test_cache_timestamp_updated_on_remote_answer()
 
     // 5. Assert that the timestamp was updated by the remote answer.
     TEST_ASSERT_GREATER_THAN(initial_ts, new_ts);
-    TEST_ASSERT_EQUAL(99, testRadioManager->getState().transmitPower);
+    TEST_ASSERT_EQUAL(99, testRadioManager->getState().tx.transmitPower);
 
     tearDown_Cache();
 }
@@ -330,7 +330,7 @@ void test_command_cache_clear_forces_radio_query()
     // 1. Set AG (AF Gain) to populate the general command cache
     testRadioManager->getLocalCATHandler().parseMessage("AG0050;");
     test_utils::CATTestHelper::assertForwardedToRadio(*mockRadioSerial, "AG0050;");
-    TEST_ASSERT_EQUAL(50, testRadioManager->getState().afGain.load());
+    TEST_ASSERT_EQUAL(50, testRadioManager->getState().rx.afGain.load());
 
     // 2. Clear mock serials
     mockRadioSerial->sentMessages.clear();

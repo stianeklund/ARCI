@@ -200,8 +200,8 @@ void runOffsetKey(RadioManager &radioManager, MatrixButton &button, const Offset
         }
         radioManager.dispatchMessage(panelHandler, offset.queryFrame);
 
-        const int value =
-            std::clamp(static_cast<int>(radioManager.getState().ritXitOffset.load()), -kOffsetLimitHz, kOffsetLimitHz);
+        const int value = std::clamp(static_cast<int>(radioManager.getState().vfo.ritXitOffset.load()), -kOffsetLimitHz,
+                                     kOffsetLimitHz);
         ESP_LOGI(TAG, "%s long press - entering RIT/XIT offset UI mode (value=%d Hz)", offset.name, value);
         radioManager.enterUIMode(radio::UIControl::RitXitOffset, value, -kOffsetLimitHz, kOffsetLimitHz, 10);
         return;
@@ -660,12 +660,12 @@ void ButtonHandler::handlePowerOutputButton(MatrixButton &button)
     auto &state = m_radioManager.getState();
 
     if (button.wasLongPressed() && !m_radioManager.isUIModeActive()) {
-        if (isCwMode(state.mode.load(std::memory_order_relaxed))) {
-            const int currentSpeed = state.keyingSpeed;
+        if (isCwMode(state.vfo.mode.load(std::memory_order_relaxed))) {
+            const int currentSpeed = state.cw.keyingSpeed;
             m_radioManager.enterUIMode(radio::UIControl::KeyingSpeed, currentSpeed, 4, 60, 1); // KS 004-060 WPM
             ESP_LOGI(TAG, "PWR long press (CW) - keying speed (KS) UI mode, current=%d WPM", currentSpeed);
         } else {
-            const int currentLevel = state.txMonitorLevel;
+            const int currentLevel = state.tx.txMonitorLevel;
             m_radioManager.enterUIMode(radio::UIControl::CarrierLevel, currentLevel, 0, 20, 1); // ML 000-020
             ESP_LOGI(TAG, "PWR long press - carrier level (ML) UI mode, current=%d", currentLevel);
         }
@@ -676,7 +676,7 @@ void ButtonHandler::handlePowerOutputButton(MatrixButton &button)
             ESP_LOGI(TAG, "PWR short press - exiting UI mode (apply=false)");
             m_radioManager.exitUIMode(false);
         } else {
-            const int currentPower = state.transmitPower;
+            const int currentPower = state.tx.transmitPower;
             m_radioManager.enterUIMode(radio::UIControl::Power, currentPower, 5, 100, 5); // PC 005-100 W, 5 W steps
             ESP_LOGI(TAG, "PWR short press - power (PC) UI mode, current=%dW", currentPower);
         }
@@ -694,7 +694,7 @@ void ButtonHandler::handleTransverterButton(MatrixButton &)
 
     const auto &state = m_radioManager.getState();
     ESP_LOGI(TAG, "XVTR: transverter=%d, DRV out=%d, RX ANT=%d", state.transverter.load(std::memory_order_relaxed),
-             state.drvOut.load(std::memory_order_relaxed), state.rxAnt.load(std::memory_order_relaxed));
+             state.tx.drvOut.load(std::memory_order_relaxed), state.rx.rxAnt.load(std::memory_order_relaxed));
 }
 
 void ButtonHandler::handleSpeechProcessorButton(MatrixButton &button)
@@ -706,7 +706,7 @@ void ButtonHandler::handleSpeechProcessorButton(MatrixButton &button)
     // meaningless in CW, so mirror the PROC level-popup idiom for carrier instead: long-press
     // opens/closes the popup and the value is adjusted with the MULTI knob. A short press has
     // no action (carrier has no on/off to toggle).
-    if (isCwMode(m_radioManager.getState().mode.load(std::memory_order_relaxed))) {
+    if (isCwMode(m_radioManager.getState().vfo.mode.load(std::memory_order_relaxed))) {
         if (!button.wasLongPressed()) {
             return; // Short press: no action in CW. Never toggle PR here.
         }
@@ -717,7 +717,7 @@ void ButtonHandler::handleSpeechProcessorButton(MatrixButton &button)
         }
         // Query current CG for a fresh value, then open the carrier level popup
         sendPanelCommand("CG;");
-        const int currentLevel = m_radioManager.getState().carrierLevel;
+        const int currentLevel = m_radioManager.getState().tx.carrierLevel;
         ESP_LOGI(TAG, "PROC long press (CW) - carrier level UI mode (level=%d)", currentLevel);
         m_radioManager.enterUIMode(radio::UIControl::CwCarrierLevel, currentLevel, 0, 100, 1);
         return;
@@ -736,11 +736,11 @@ void ButtonHandler::handleSpeechProcessorButton(MatrixButton &button)
         // Query fresh PL levels, switch the processor on, then open the input level
         // popup with the cached value (updated when the PL answer arrives).
         sendPanelCommand("PL;");
-        if (!m_radioManager.getState().processor) {
+        if (!m_radioManager.getState().tx.processor) {
             ESP_LOGI(TAG, "PROC long press - enabling processor first (was OFF)");
             sendPanelCommand("PR1;");
         }
-        const int level = procLevelOrDefault(m_radioManager.getState().speechProcessorInLevel);
+        const int level = procLevelOrDefault(m_radioManager.getState().tx.speechProcessorInLevel);
         ESP_LOGI(TAG, "PROC long press - processor input level UI mode (level=%d)", level);
         m_radioManager.enterUIMode(radio::UIControl::ProcInputLevel, level, 0, 100, 1);
         return;
@@ -754,8 +754,8 @@ void ButtonHandler::handleSpeechProcessorButton(MatrixButton &button)
         // Alternate between the input and output level controls. DATA is selected
         // by the normal three-state PROC cycle, not through this popup.
         const bool toOutput = activeCtrl == radio::UIControl::ProcInputLevel;
-        const int level = procLevelOrDefault(toOutput ? m_radioManager.getState().speechProcessorOutLevel
-                                                      : m_radioManager.getState().speechProcessorInLevel);
+        const int level = procLevelOrDefault(toOutput ? m_radioManager.getState().tx.speechProcessorOutLevel
+                                                      : m_radioManager.getState().tx.speechProcessorInLevel);
         ESP_LOGI(TAG, "PROC short press - %s level (level=%d)", toOutput ? "output" : "input", level);
         m_radioManager.enterUIMode(toOutput ? radio::UIControl::ProcOutputLevel : radio::UIControl::ProcInputLevel,
                                    level, 0, 100, 1);
@@ -779,7 +779,7 @@ void ButtonHandler::handleNotchButton(MatrixButton &button)
     const auto &uiState = m_radioManager.uiState();
     const bool notchPopupOpen = uiState.isActive() && uiState.getActiveControl() == radio::UIControl::NotchFrequency;
     const auto openNotchPopup = [this, &state] {
-        const int frequency = std::clamp(static_cast<int>(state.manualNotchFrequency), 0, 127);
+        const int frequency = std::clamp(static_cast<int>(state.rx.manualNotchFrequency), 0, 127);
         m_radioManager.enterUIMode(radio::UIControl::NotchFrequency, frequency, 0, 127, 1);
     };
 
@@ -791,11 +791,11 @@ void ButtonHandler::handleNotchButton(MatrixButton &button)
             return;
         }
 
-        const int currentNotch = state.notchFilterMode;
+        const int currentNotch = state.rx.notchFilterMode;
         if (currentNotch != 2) {
             ESP_LOGI(TAG, "NTCH long press - enabling Manual Notch first (was mode %d)", currentNotch);
             char command[8];
-            std::snprintf(command, sizeof(command), "NT2%d;", static_cast<int>(state.notchFilterBandwidth));
+            std::snprintf(command, sizeof(command), "NT2%d;", static_cast<int>(state.rx.notchFilterBandwidth));
             sendPanelCommand(command);
         }
         ESP_LOGI(TAG, "NTCH long press - notch frequency UI mode (0-127)");
@@ -807,8 +807,8 @@ void ButtonHandler::handleNotchButton(MatrixButton &button)
         return;
     }
 
-    const int currentNotch = state.notchFilterMode;
-    const int currentBandwidth = state.notchFilterBandwidth;
+    const int currentNotch = state.rx.notchFilterMode;
+    const int currentBandwidth = state.rx.notchFilterBandwidth;
 
     if (notchPopupOpen) {
         // Popup open: toggle Normal/Wide bandwidth (mode stays 2 = Manual)
@@ -822,7 +822,7 @@ void ButtonHandler::handleNotchButton(MatrixButton &button)
     }
 
     // Popup closed: OFF -> Auto -> Manual Normal -> Manual Wide -> OFF. CW skips Auto.
-    const bool cw = isCwMode(state.mode.load());
+    const bool cw = isCwMode(state.vfo.mode.load());
     int newNotch = 0;
     int newBandwidth = 0;
     if (currentNotch == 0) {
@@ -841,8 +841,8 @@ void ButtonHandler::handleNotchButton(MatrixButton &button)
              notchName(newNotch, newBandwidth));
 
     // Update local state immediately to ensure consistent cycling
-    state.notchFilterMode = newNotch;
-    state.notchFilterBandwidth = newBandwidth;
+    state.rx.notchFilterMode = newNotch;
+    state.rx.notchFilterBandwidth = newBandwidth;
 }
 
 void ButtonHandler::handleBandUpButton(MatrixButton &button)
@@ -871,11 +871,11 @@ void ButtonHandler::changeBand(const panel::Step step)
     m_radioManager.recordButtonActivity();
 
     // Resolve the current band from the cached RX VFO frequency (non-blocking)
-    const uint8_t rxVfo = m_radioManager.getState().currentRxVfo.load();
+    const uint8_t rxVfo = m_radioManager.getState().vfo.currentRxVfo.load();
     const uint64_t currentFreq = (rxVfo == 1) ? m_radioManager.getVfoBFrequency() : m_radioManager.getVfoAFrequency();
     m_radioManager.decodeBandFromFreq(currentFreq);
 
-    const int currentBand = m_radioManager.getState().bandNumber.load(std::memory_order_relaxed);
+    const int currentBand = m_radioManager.getState().vfo.bandNumber.load(std::memory_order_relaxed);
     const int nextBand = panel::nextBand(currentBand, step);
 
     char command[8];
@@ -905,11 +905,11 @@ void ButtonHandler::cycleBandMemorySlot(const panel::Step step)
     m_radioManager.recordButtonActivity();
 
     // Resolve the current band from the cached RX VFO frequency (non-blocking)
-    const uint8_t rxVfo = m_radioManager.getState().currentRxVfo.load();
+    const uint8_t rxVfo = m_radioManager.getState().vfo.currentRxVfo.load();
     const uint64_t currentFreq = (rxVfo == 1) ? m_radioManager.getVfoBFrequency() : m_radioManager.getVfoAFrequency();
     m_radioManager.decodeBandFromFreq(currentFreq);
 
-    const int band = m_radioManager.getState().bandNumber.load(std::memory_order_relaxed);
+    const int band = m_radioManager.getState().vfo.bandNumber.load(std::memory_order_relaxed);
     if (!panel::hasBandSlots(band)) {
         ESP_LOGW(TAG, "Band slot cycle aborted - band index %d out of range (freq %llu Hz)", band, currentFreq);
         return;
@@ -929,9 +929,9 @@ void ButtonHandler::handleClearButton(MatrixButton &)
 {
     // Clear the RIT/XIT offset, and show 0 if the offset popup is open.
     ESP_LOGI(TAG, "CLR: clearing RIT/XIT offset (was %d Hz)",
-             static_cast<int>(m_radioManager.getState().ritXitOffset.load()));
+             static_cast<int>(m_radioManager.getState().vfo.ritXitOffset.load()));
     sendPanelCommand("RC;");
-    m_radioManager.getState().ritXitOffset.store(0);
+    m_radioManager.getState().vfo.ritXitOffset.store(0);
 
     const auto &uiState = m_radioManager.uiState();
     if (uiState.isActive() && uiState.getActiveControl() == radio::UIControl::RitXitOffset) {
@@ -950,11 +950,11 @@ void ButtonHandler::handleNoiseReductionButton(MatrixButton &button)
     const auto openNrPopup = [this](const bool nr2) {
         const auto &state = m_radioManager.getState();
         if (nr2) {
-            m_radioManager.enterUIMode(radio::UIControl::Nr2Speed, std::clamp(static_cast<int>(state.nr2Speed), 0, 9),
-                                       0, 9, 1);
+            m_radioManager.enterUIMode(radio::UIControl::Nr2Speed,
+                                       std::clamp(static_cast<int>(state.rx.nr2Speed), 0, 9), 0, 9, 1);
         } else {
-            m_radioManager.enterUIMode(radio::UIControl::NrLevel, std::clamp(static_cast<int>(state.nr1Level), 1, 10),
-                                       1, 10, 1);
+            m_radioManager.enterUIMode(radio::UIControl::NrLevel,
+                                       std::clamp(static_cast<int>(state.rx.nr1Level), 1, 10), 1, 10, 1);
         }
     };
 
@@ -966,7 +966,7 @@ void ButtonHandler::handleNoiseReductionButton(MatrixButton &button)
             return;
         }
 
-        int nrMode = m_radioManager.getState().noiseReductionMode;
+        int nrMode = m_radioManager.getState().rx.noiseReductionMode;
         if (nrMode == 0) {
             ESP_LOGI(TAG, "NR long press - enabling NR1 first (was OFF)");
             sendPanelCommand("NR1;");
@@ -1052,7 +1052,7 @@ void ButtonHandler::handleModeButton(MatrixButton &button)
     }
 
     if (button.wasShortPressed()) {
-        const uint8_t rxVfo = m_radioManager.getState().currentRxVfo.load();
+        const uint8_t rxVfo = m_radioManager.getState().vfo.currentRxVfo.load();
         const uint64_t freq = (rxVfo == 1) ? m_radioManager.getVfoBFrequency() : m_radioManager.getVfoAFrequency();
         sendMode(panel::nextCycleMode(currentMode, freq), "short press (cycle)");
     }
@@ -1064,7 +1064,7 @@ void ButtonHandler::handleNoiseBlankerButton(MatrixButton &button)
     const bool nbPopupOpen = uiState.isActive() && uiState.getActiveControl() == radio::UIControl::NbLevel;
     const auto openNbPopup = [this] {
         // NL range 001-010
-        const int level = std::clamp(static_cast<int>(m_radioManager.getState().noiseBlankerLevel), 1, 10);
+        const int level = std::clamp(static_cast<int>(m_radioManager.getState().rx.noiseBlankerLevel), 1, 10);
         m_radioManager.enterUIMode(radio::UIControl::NbLevel, level, 1, 10, 1);
     };
 
@@ -1075,7 +1075,7 @@ void ButtonHandler::handleNoiseBlankerButton(MatrixButton &button)
             m_radioManager.exitUIMode(false);
             return;
         }
-        if (m_radioManager.getState().noiseBlanker == 0) {
+        if (m_radioManager.getState().rx.noiseBlanker == 0) {
             ESP_LOGI(TAG, "NB long press - enabling NB1 first (was OFF)");
             sendPanelCommand("NB1;");
         }
