@@ -117,14 +117,14 @@ void test_mode_button_data_mode_toggle()
     // PROC is a three-state control: OFF -> PROC -> DATA -> OFF. Both PROC key
     // codes run the same cycle.
     keyTap(kProc, 1000);
-    TEST_ASSERT_EQUAL(0, radioManager->getDataMode());
+    TEST_ASSERT_EQUAL(0, radioManager->getState().vfo.dataMode.load());
     TEST_ASSERT_TRUE(radioManager->getState().tx.processor.load());
     TEST_ASSERT_EQUAL_STRING("PR1;", mockRadioSerial->sentMessages.back().c_str());
 
     // PROC -> DATA must disable PROC before enabling DATA.
     clearMessages();
     keyTap(kProcAlt, 2000);
-    TEST_ASSERT_EQUAL(1, radioManager->getDataMode());
+    TEST_ASSERT_EQUAL(1, radioManager->getState().vfo.dataMode.load());
     TEST_ASSERT_FALSE(radioManager->getState().tx.processor.load());
     bool sawProcessorOff = false;
     bool sawDataOnAfterProcessorOff = false;
@@ -137,7 +137,7 @@ void test_mode_button_data_mode_toggle()
     // DATA -> OFF.
     clearMessages();
     keyTap(kProc, 3000);
-    TEST_ASSERT_EQUAL(0, radioManager->getDataMode());
+    TEST_ASSERT_EQUAL(0, radioManager->getState().vfo.dataMode.load());
     TEST_ASSERT_FALSE(radioManager->getState().tx.processor.load());
     // Not back(): with AI mode unknown the dispatcher follows the set with a DA; read.
     const auto &sent = mockRadioSerial->sentMessages;
@@ -254,7 +254,7 @@ void test_mode_and_split_interaction()
     radioManager->updateSplitEnabled(true);
 
     // Verify expected conditions
-    TEST_ASSERT_EQUAL(1, radioManager->getDataMode());
+    TEST_ASSERT_EQUAL(1, radioManager->getState().vfo.dataMode.load());
     TEST_ASSERT_TRUE(radioManager->isSplitEnabled());
 }
 

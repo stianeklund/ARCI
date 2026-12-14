@@ -373,18 +373,6 @@ public:
 
     // Mode access methods for command handlers
     /**
-         * @brief Get current operating mode
-         * @return Mode value (1-9 for TS-590SG)
-         */
-    int getCurrentMode() const { return state_.vfo.mode.load(); }
-
-    /**
-         * @brief Get current data mode status
-         * @return Data mode (0=off, 1=on)
-         */
-    int getDataMode() const { return state_.vfo.dataMode.load(); }
-
-    /**
          * @brief Update operating mode
          * @param mode New mode value
          * @return true if mode was changed
@@ -647,11 +635,6 @@ public:
          * @brief Get power state enum
          */
     PowerState getPowerState() const { return state_.powerOn.load() ? On : Off; }
-
-    /**
-         * @brief Get preamp state (used by tests)
-         */
-    bool getPreamp() const { return state_.rx.preAmplifier; }
 
     // === UI POPUPS (PanelUiController; UIState is guarded by the dispatch lock) ===
 

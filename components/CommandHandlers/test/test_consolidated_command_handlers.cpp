@@ -471,7 +471,7 @@ void test_as_set_rejects_non_numeric_channel()
     initializeTestObjects();
 
     // AS0XX0001407000030; - P2 (channel) is "XX", non-numeric. Must be
-    // rejected before any autoModeChannels[] indexing or std::stoi is attempted.
+    // rejected before any channel indexing or std::stoi is attempted.
     testRadioManager->getLocalCATHandler().parseMessage("AS0XX0001407000030;");
 
     TEST_ASSERT_TRUE(mockRadioSerial->sentMessages.empty());
@@ -615,7 +615,7 @@ void test_status_info_xi_answer_updates_tx_vfo_b_frequency()
     TEST_ASSERT_EQUAL_UINT32(static_cast<uint32_t>(10'132'000ULL),
                              static_cast<uint32_t>(testRadioManager->getVfoBFrequency()));
     TEST_ASSERT_EQUAL_INT(2, testRadioManager->getMode());
-    TEST_ASSERT_EQUAL_INT(0, testRadioManager->getDataMode());
+    TEST_ASSERT_EQUAL_INT(0, testRadioManager->getState().vfo.dataMode.load());
 
     const auto &messages = mockUsbSerial->sentMessages;
     const auto it = std::find(messages.begin(), messages.end(), std::string{"XI000101320002000;"});
@@ -643,7 +643,7 @@ void test_status_info_xi_answer_updates_tx_vfo_a_frequency()
                              static_cast<uint32_t>(testRadioManager->getVfoAFrequency()));
     TEST_ASSERT_EQUAL_UINT32(static_cast<uint32_t>(14'010'000ULL),
                              static_cast<uint32_t>(testRadioManager->getVfoBFrequency()));
-    TEST_ASSERT_EQUAL_INT(1, testRadioManager->getDataMode());
+    TEST_ASSERT_EQUAL_INT(1, testRadioManager->getState().vfo.dataMode.load());
 
     const auto &messages = mockUsbSerial->sentMessages;
     const auto it = std::find(messages.begin(), messages.end(), std::string{"XI000101330001100;"});
@@ -754,7 +754,7 @@ void test_receiver_processing_handler_pa_command()
     // Process command through the local CAT handler
     testRadioManager->getLocalCATHandler().parseMessage(testCommand);
 
-    TEST_ASSERT_TRUE(testRadioManager->getPreamp());
+    TEST_ASSERT_TRUE(testRadioManager->getState().rx.preAmplifier.load());
 }
 
 void test_receiver_processing_handler_nr_command()
@@ -2512,9 +2512,6 @@ void test_p2_su_set()
 void test_p2_as_set_and_dead_read_branch()
 {
     p2ExpectForwarded("AS0050000710000030;", "AS0050000710000030;");
-    TEST_ASSERT_EQUAL_UINT32(
-        7'100'000UL, static_cast<uint32_t>(testRadioManager->getState().memory.autoModeChannels[5].frequency.load()));
-    TEST_ASSERT_EQUAL_INT(3, testRadioManager->getState().memory.autoModeChannels[5].mode.load());
     p2ExpectRejected("AS032;");               // channel 00-31: not a read, not a set
     p2ExpectRejected("AS0050000710000080;");  // mode 8 is not in the spec enum
     p2ExpectRejected("AS00500007100000301;"); // one character too long
