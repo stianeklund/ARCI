@@ -42,8 +42,8 @@ bool AntennaCommandHandler::handleAC(const RadioCommand &command, ISerialChannel
 
         // P1 (RX-AT) is read-only on the TS-590SG. Keep its last reported
         // value; only P2 and P3 are applied by an AC Set command.
-        state.txAtIn = txAt == 1;
-        state.atTuning = tuning == 1;
+        state.tx.txAtIn = txAt == 1;
+        state.tx.atTuning = tuning == 1;
         state.commandCache.record("AC", esp_timer_get_time());
 
         // Starting a tune with TX-AT IN (AC111) also enables the tuner for this
@@ -74,9 +74,9 @@ bool AntennaCommandHandler::handleAC(const RadioCommand &command, ISerialChannel
     case CommandType::Answer: {
         auto params = parseACParams(command);
         if (params.valid) {
-            state.rxAtIn = params.rxAt == 1;
-            state.txAtIn = params.txAt == 1;
-            state.atTuning = params.tuning == 1;
+            state.rx.rxAtIn = params.rxAt == 1;
+            state.tx.txAtIn = params.txAt == 1;
+            state.tx.atTuning = params.tuning == 1;
             state.commandCache.record("AC", esp_timer_get_time());
             if (params.tuning == 0 || params.txAt == 1) {
                 radioManager.setCurrentBandTunerEnabled(params.txAt == 1);
@@ -119,13 +119,13 @@ bool AntennaCommandHandler::handleAN(const RadioCommand &command, ISerialChannel
 
         // Update local state (9 means no change)
         if (mainAnt != 9) {
-            state.mainAntenna = mainAnt; // Store antenna number directly
+            state.rx.mainAntenna = mainAnt; // Store antenna number directly
         }
         if (rxAnt != 9) {
-            state.rxAnt.store(rxAnt == 1, std::memory_order_relaxed);
+            state.rx.rxAnt.store(rxAnt == 1, std::memory_order_relaxed);
         }
         if (drvOut != 9) {
-            state.drvOut.store(drvOut == 1, std::memory_order_relaxed);
+            state.tx.drvOut.store(drvOut == 1, std::memory_order_relaxed);
         }
         state.commandCache.record("AN", esp_timer_get_time());
 
@@ -150,13 +150,13 @@ bool AntennaCommandHandler::handleAN(const RadioCommand &command, ISerialChannel
     case CommandType::Answer: {
         if (auto [mainAnt, rxAnt, drvOut, valid] = parseANParams(command); valid) {
             if (mainAnt != 9) {
-                state.mainAntenna = mainAnt; // Store antenna number directly
+                state.rx.mainAntenna = mainAnt; // Store antenna number directly
             }
             if (rxAnt != 9) {
-                state.rxAnt.store(rxAnt == 1, std::memory_order_relaxed);
+                state.rx.rxAnt.store(rxAnt == 1, std::memory_order_relaxed);
             }
             if (drvOut != 9) {
-                state.drvOut.store(drvOut == 1, std::memory_order_relaxed);
+                state.tx.drvOut.store(drvOut == 1, std::memory_order_relaxed);
             }
             state.commandCache.record("AN", esp_timer_get_time());
             ESP_LOGD(TAG, "Updated AN from radio");
@@ -228,9 +228,9 @@ std::string AntennaCommandHandler::formatACResponse(const RadioState &state) con
     std::string result;
     result.reserve(6); // "AC" + 3 digits + ";"
     result.append("AC");
-    result.push_back(state.rxAtIn ? '1' : '0');
-    result.push_back(state.txAtIn ? '1' : '0');
-    result.push_back(state.atTuning ? '1' : '0');
+    result.push_back(state.rx.rxAtIn ? '1' : '0');
+    result.push_back(state.tx.txAtIn ? '1' : '0');
+    result.push_back(state.tx.atTuning ? '1' : '0');
     result.push_back(';');
     return result;
 }
@@ -240,9 +240,9 @@ std::string AntennaCommandHandler::formatANResponse(const RadioState &state) con
     std::string result;
     result.reserve(6); // "AN" + 3 digits + ";"
     result.append("AN");
-    result.push_back('0' + state.mainAntenna); // Direct antenna number (1 or 2)
-    result.push_back(state.rxAnt ? '1' : '0');
-    result.push_back(state.drvOut ? '1' : '0');
+    result.push_back('0' + state.rx.mainAntenna); // Direct antenna number (1 or 2)
+    result.push_back(state.rx.rxAnt ? '1' : '0');
+    result.push_back(state.tx.drvOut ? '1' : '0');
     result.push_back(';');
     return result;
 }

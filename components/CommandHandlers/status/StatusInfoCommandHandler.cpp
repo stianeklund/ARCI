@@ -103,19 +103,19 @@ bool StatusInfoCommandHandler::handleCommand(const RadioCommand &command, ISeria
                 const auto selectVfoFrequency = [&state](const int vfo) -> uint64_t {
                     switch (vfo) {
                     case 0:
-                        return state.vfoAFrequency.load();
+                        return state.vfo.vfoAFrequency.load();
                     case 1:
-                        return state.vfoBFrequency.load();
+                        return state.vfo.vfoBFrequency.load();
                     default:
                         break;
                     }
                     return 0ULL;
                 };
 
-                uint64_t txFrequency = selectVfoFrequency(state.currentTxVfo.load());
+                uint64_t txFrequency = selectVfoFrequency(state.vfo.currentTxVfo.load());
                 if (txFrequency == 0) {
                     // Fallback to RX VFO if TX frequency is unavailable
-                    txFrequency = selectVfoFrequency(state.currentRxVfo.load());
+                    txFrequency = selectVfoFrequency(state.vfo.currentRxVfo.load());
                 }
                 if (txFrequency == 0) {
                     // Absolute fallback to VFO A/B if state not yet populated
@@ -125,7 +125,7 @@ bool StatusInfoCommandHandler::handleCommand(const RadioCommand &command, ISeria
                     }
                 }
 
-                const int8_t mode = state.mode.load();
+                const int8_t mode = state.vfo.mode.load();
                 if (txFrequency == 0 || !RadioState::isValidMode(mode)) {
                     // Frequency or mode not known yet: a local XI would carry made-up
                     // fields, so ask the radio and route its answer back to this client.
@@ -158,7 +158,7 @@ bool StatusInfoCommandHandler::handleCommand(const RadioCommand &command, ISeria
                 // P2: mode (1 digit, validated above)
                 response += static_cast<char>('0' + mode);
                 // P3: data mode (0/1)
-                response += static_cast<char>('0' + (state.dataMode.load() ? 1 : 0));
+                response += static_cast<char>('0' + (state.vfo.dataMode.load() ? 1 : 0));
                 // P4P4: always 00
                 response.append("00;");
                 respondToSource(command, response, usbSerial, radioManager);
@@ -177,7 +177,7 @@ bool StatusInfoCommandHandler::handleCommand(const RadioCommand &command, ISeria
 
             // Synchronize TX-side VFO information from the radio's response
             const auto &state = radioManager.getState();
-            const int txVfo = state.currentTxVfo.load();
+            const int txVfo = state.vfo.currentTxVfo.load();
 
             const std::string_view payload(command.originalMessage);
             const std::string_view freqView = payload.substr(2, 11);
@@ -211,7 +211,7 @@ bool StatusInfoCommandHandler::handleCommand(const RadioCommand &command, ISeria
                 if (dataChar == '0' || dataChar == '1') {
                     // XI reports DATA state outside the normal DA handler.
                     // Preserve the PROC/DATA exclusion here as well.
-                    if (dataChar == '1' && radioManager.getState().processor.load()) {
+                    if (dataChar == '1' && radioManager.getState().tx.processor.load()) {
                         (void)radioManager.dispatchMessage(radioManager.getPanelCATHandler(), "PR0;");
                     }
                     radioManager.updateDataMode(dataChar - '0');
@@ -283,8 +283,9 @@ bool StatusInfoCommandHandler::handleSM(const RadioCommand &command, ISerialChan
         // value from ARCI's cache and must never generate an SM0; radio poll.
         const uint8_t radioAiMode = state.aiMode.load();
         if (radioAiMode == 2 || radioAiMode == 4) {
-            respondToSource(command, formatSMeterResponse(state.meterSmRaw.load()), usbSerial, radioManager);
-            ESP_LOGV(TAG, "SM query served from physical AI%d stream cache (%d)", radioAiMode, state.meterSmRaw.load());
+            respondToSource(command, formatSMeterResponse(state.meters.meterSmRaw.load()), usbSerial, radioManager);
+            ESP_LOGV(TAG, "SM query served from physical AI%d stream cache (%d)", radioAiMode,
+                     state.meters.meterSmRaw.load());
             return true;
         }
 
@@ -294,7 +295,7 @@ bool StatusInfoCommandHandler::handleSM(const RadioCommand &command, ISerialChan
             command, radioSerial, usbSerial, radioManager, "SM", TTL_REALTIME,
             [this](const RadioState &state) {
                 // Return real cached SM value from radio
-                return formatSMeterResponse(state.meterSmRaw);
+                return formatSMeterResponse(state.meters.meterSmRaw);
             },
             "0" // SM READ requires parameter 0
         );
@@ -312,7 +313,7 @@ bool StatusInfoCommandHandler::handleSM(const RadioCommand &command, ISerialChan
         }
         if (const auto smValue =
                 cat::ParserUtils::parseNumber<int>(std::string_view(command.originalMessage).substr(3, 4))) {
-            radioManager.getState().meterSmRaw = *smValue;
+            radioManager.getState().meters.meterSmRaw = *smValue;
             ESP_LOGV(TAG, "SM value stored: %d", *smValue);
         }
 
@@ -337,7 +338,7 @@ bool StatusInfoCommandHandler::handleRM(const RadioCommand &command, ISerialChan
             ESP_LOGW(TAG, "Invalid RM function: %d", func);
             return false;
         }
-        radioManager.getState().meterFunction = func;
+        radioManager.getState().meters.meterFunction = func;
 
         // Update cache timestamp when state changes
         uint64_t currentTime = esp_timer_get_time();
@@ -357,17 +358,17 @@ bool StatusInfoCommandHandler::handleRM(const RadioCommand &command, ISerialChan
 
         // Helper lambda to build RM response
         auto buildRmResponse = [](const RadioState &state) {
-            int currentFunc = state.meterFunction;
+            int currentFunc = state.meters.meterFunction;
             int meterValue = 0;
             switch (currentFunc) {
             case 1:
-                meterValue = state.meterSwr;
+                meterValue = state.meters.meterSwr;
                 break;
             case 2:
-                meterValue = state.meterComp;
+                meterValue = state.meters.meterComp;
                 break;
             case 3:
-                meterValue = state.meterAlc;
+                meterValue = state.meters.meterAlc;
                 break;
             default:
                 meterValue = 0;
@@ -406,7 +407,7 @@ bool StatusInfoCommandHandler::handleRM(const RadioCommand &command, ISerialChan
             std::string valueStr = getStringParam(command, 1, "");
 
             if (func >= 0 && func <= 3) {
-                state.meterFunction = func;
+                state.meters.meterFunction = func;
 
                 // Store meter value in appropriate field based on function
                 if (!valueStr.empty() && valueStr.length() <= 4) {
@@ -417,15 +418,15 @@ bool StatusInfoCommandHandler::handleRM(const RadioCommand &command, ISerialChan
                         const int meterValue = *meterValueOpt;
                         switch (func) {
                         case 1:
-                            state.meterSwr = meterValue;
+                            state.meters.meterSwr = meterValue;
                             ESP_LOGV(TAG, "RM SWR value stored: %d", meterValue);
                             break;
                         case 2:
-                            state.meterComp = meterValue;
+                            state.meters.meterComp = meterValue;
                             ESP_LOGV(TAG, "RM COMP value stored: %d", meterValue);
                             break;
                         case 3:
-                            state.meterAlc = meterValue;
+                            state.meters.meterAlc = meterValue;
                             ESP_LOGV(TAG, "RM ALC value stored: %d", meterValue);
                             break;
                         default:
@@ -461,8 +462,9 @@ bool StatusInfoCommandHandler::handleIF(const RadioCommand &command, ISerialChan
         [[maybe_unused]] const uint64_t ageMs = lastIfUpdateUs ? (nowUs - lastIfUpdateUs) / 1000 : 0;
         ESP_LOGD(TAG, "IF QUERY: src=%d tx=%d knob=%d vfoA=%llu vfoB=%llu age=%llums", static_cast<int>(command.source),
                  state.transmitOwnership.isTransmitting(), state.panelActivity.vfoKnobActive.load(),
-                 static_cast<unsigned long long>(state.vfoAFrequency.load()),
-                 static_cast<unsigned long long>(state.vfoBFrequency.load()), static_cast<unsigned long long>(ageMs));
+                 static_cast<unsigned long long>(state.vfo.vfoAFrequency.load()),
+                 static_cast<unsigned long long>(state.vfo.vfoBFrequency.load()),
+                 static_cast<unsigned long long>(ageMs));
 
         return handleLocalQueryStandard(command, radioSerial, usbSerial, radioManager, "IF", TTL_HIGH_FREQ,
                                         [this](const RadioState &st) { return formatIFResponse(st); });
@@ -546,7 +548,7 @@ bool StatusInfoCommandHandler::handleIF(const RadioCommand &command, ISerialChan
 
                         if (targetVfo < 0 || targetVfo > 2) {
                             const int fallbackVfo =
-                                isTransmitFrame ? state.currentTxVfo.load() : state.currentRxVfo.load();
+                                isTransmitFrame ? state.vfo.currentTxVfo.load() : state.vfo.currentRxVfo.load();
                             targetVfo = fallbackVfo;
                         }
 
@@ -616,7 +618,7 @@ bool StatusInfoCommandHandler::handleIF(const RadioCommand &command, ISerialChan
             std::string hundredsStr = ifStr(5);
             if (std::string tensOnesStr = ifStr(6); !hundredsStr.empty() && !tensOnesStr.empty()) {
                 if (const auto channel = cat::ParserUtils::parseNumber<int>(hundredsStr + tensOnesStr)) {
-                    state.memoryChannel.store(*channel);
+                    state.memory.memoryChannel.store(*channel);
                 } else {
                     ESP_LOGW(TAG, "IF answer: invalid memory channel '%s%s'", hundredsStr.c_str(), tensOnesStr.c_str());
                 }
@@ -665,7 +667,7 @@ bool StatusInfoCommandHandler::handleIF(const RadioCommand &command, ISerialChan
             // P11: Scan status
             if (std::string scanStr = ifStr(10); !scanStr.empty()) {
                 if (const auto scanStatus = cat::ParserUtils::parseNumber<int>(scanStr)) {
-                    state.scanStatus.store(*scanStatus);
+                    state.memory.scanStatus.store(*scanStatus);
                 } else {
                     ESP_LOGW(TAG, "IF answer: invalid scan status field '%s'", scanStr.c_str());
                 }
@@ -680,7 +682,7 @@ bool StatusInfoCommandHandler::handleIF(const RadioCommand &command, ISerialChan
             // P13: Tone status
             if (std::string toneStr = ifStr(12); !toneStr.empty()) {
                 if (const auto toneStatus = cat::ParserUtils::parseNumber<int>(toneStr)) {
-                    state.toneState = *toneStatus;
+                    state.tone.toneState = *toneStatus;
                 } else {
                     ESP_LOGW(TAG, "IF answer: invalid tone status field '%s'", toneStr.c_str());
                 }
@@ -689,7 +691,7 @@ bool StatusInfoCommandHandler::handleIF(const RadioCommand &command, ISerialChan
             // P14: Tone frequency index
             if (std::string toneFreqStr = ifStr(13); !toneFreqStr.empty()) {
                 if (const auto toneFreq = cat::ParserUtils::parseNumber<int>(toneFreqStr)) {
-                    state.toneFrequency = *toneFreq;
+                    state.tone.toneFrequency = *toneFreq;
                 } else {
                     ESP_LOGW(TAG, "IF answer: invalid tone frequency field '%s'", toneFreqStr.c_str());
                 }
@@ -788,21 +790,21 @@ std::string StatusInfoCommandHandler::formatIFResponse(const RadioState &state)
     auto selectVfoFrequency = [&state](int vfo) -> uint64_t {
         switch (vfo) {
         case 0:
-            return state.vfoAFrequency.load();
+            return state.vfo.vfoAFrequency.load();
         case 1:
-            return state.vfoBFrequency.load();
+            return state.vfo.vfoBFrequency.load();
         default:
             break;
         }
-        if (const uint64_t rxFreq = state.vfoAFrequency.load(); rxFreq > 0) {
+        if (const uint64_t rxFreq = state.vfo.vfoAFrequency.load(); rxFreq > 0) {
             return rxFreq;
         }
-        return state.vfoBFrequency.load();
+        return state.vfo.vfoBFrequency.load();
     };
 
     const bool isTx = state.transmitOwnership.isTransmitting();
-    const int rxVfo = state.currentRxVfo.load();
-    const int txVfo = state.currentTxVfo.load();
+    const int rxVfo = state.vfo.currentRxVfo.load();
+    const int txVfo = state.vfo.currentTxVfo.load();
 
     int activeVfo = isTx ? txVfo : rxVfo;
     uint64_t activeFrequency = selectVfoFrequency(activeVfo);
@@ -835,7 +837,7 @@ std::string StatusInfoCommandHandler::formatIFResponse(const RadioState &state)
 
     response.append("     ");
 
-    int ritOffset = state.ritXitOffset.load();
+    int ritOffset = state.vfo.ritXitOffset.load();
     if (ritOffset > 9990) {
         ritOffset = 9990;
     } else if (ritOffset < -9990) {
@@ -849,18 +851,18 @@ std::string StatusInfoCommandHandler::formatIFResponse(const RadioState &state)
         appendZeroPadded(response, static_cast<uint64_t>(-ritOffset), 4);
     }
 
-    response.push_back(state.ritOn.load() ? '1' : '0');
-    response.push_back(state.xitOn.load() ? '1' : '0');
+    response.push_back(state.vfo.ritOn.load() ? '1' : '0');
+    response.push_back(state.vfo.xitOn.load() ? '1' : '0');
 
     // P6+P7: memory channel as 3 digits (P6 hundreds 0-9, P7 tens+ones)
     constexpr uint16_t MAX_IF_MEMORY_CHANNEL = 999;
-    const uint16_t memChannel = std::min(state.memoryChannel.load(), MAX_IF_MEMORY_CHANNEL);
+    const uint16_t memChannel = std::min(state.memory.memoryChannel.load(), MAX_IF_MEMORY_CHANNEL);
     appendZeroPadded(response, memChannel, 3);
 
     response.push_back(isTx ? '1' : '0');
 
     // P9: mode (MD table 0-9)
-    response.push_back(singleDigitField(state.mode.load(), 9));
+    response.push_back(singleDigitField(state.vfo.mode.load(), 9));
 
     if (activeVfo < 0 || activeVfo > 2) {
         activeVfo = 0;
@@ -869,12 +871,12 @@ std::string StatusInfoCommandHandler::formatIFResponse(const RadioState &state)
 
     response.push_back('0');
 
-    response.push_back(state.split.load() ? '1' : '0');
+    response.push_back(state.vfo.split.load() ? '1' : '0');
 
     // P13: tone state 0-3
-    response.push_back(singleDigitField(state.toneState.load(), 3));
+    response.push_back(singleDigitField(state.tone.toneState.load(), 3));
 
-    int toneIdx = state.toneFrequency;
+    int toneIdx = state.tone.toneFrequency;
     if (toneIdx < 0) {
         toneIdx = 0;
     } else if (toneIdx > 99) {
@@ -936,14 +938,15 @@ bool StatusInfoCommandHandler::handleRI(const RadioCommand &command, ISerialChan
             response.append("RI");
 
             // P1: RX frequency (11 digits in Hz)
-            const uint64_t rxFreq = state.split.load() ? state.vfoBFrequency.load() : state.vfoAFrequency.load();
+            const uint64_t rxFreq =
+                state.vfo.split.load() ? state.vfo.vfoBFrequency.load() : state.vfo.vfoAFrequency.load();
             appendZeroPadded(response, rxFreq, 11);
 
             // P2: RX mode (1=LSB, 2=USB, 3=CW, etc.)
-            response += static_cast<char>('0' + static_cast<int>(state.mode.load()));
+            response += static_cast<char>('0' + static_cast<int>(state.vfo.mode.load()));
 
             // P3: Data mode (0=OFF, 1=ON)
-            response += static_cast<char>('0' + (state.dataMode.load() ? 1 : 0));
+            response += static_cast<char>('0' + (state.vfo.dataMode.load() ? 1 : 0));
 
             // P4: Data sub mode (00-03) - use 00 as default since dataSubMode not implemented
             response.append("00;");
@@ -966,7 +969,7 @@ bool StatusInfoCommandHandler::handleRI(const RadioCommand &command, ISerialChan
                         cat::ParserUtils::parseNumber<uint64_t>(std::string_view(paramStr).substr(0, 11));
                     frequency && *frequency > 0) {
                     // Update RX frequency (which VFO depends on split state)
-                    if (const auto &state = radioManager.getState(); state.split.load()) {
+                    if (const auto &state = radioManager.getState(); state.vfo.split.load()) {
                         radioManager.updateVfoBFrequency(*frequency);
                     } else {
                         radioManager.updateVfoAFrequency(*frequency);

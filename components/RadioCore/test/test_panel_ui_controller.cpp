@@ -75,7 +75,7 @@ void test_proc_level_adjust_sends_both_levels()
 {
     UiFixture f;
     auto &state = f.rm->getState();
-    state.speechProcessorOutLevel.store(40);
+    state.tx.speechProcessorOutLevel.store(40);
     f.rm->enterUIMode(UIControl::ProcInputLevel, 50, 0, 100, 1);
     f.radioSerial->sentMessages.clear();
     TEST_ASSERT_EQUAL(51, f.rm->adjustUIValue(1));
@@ -153,7 +153,7 @@ void test_ui_timeout_dismisses_without_applying()
 void test_if_shift_follows_radio_range()
 {
     UiFixture f;
-    f.rm->getState().mode.store(3); // CW
+    f.rm->getState().vfo.mode.store(3); // CW
     f.rm->setIfShift(633);
     TEST_ASSERT_TRUE_MESSAGE(f.radioSent("IS 0600;"), "633 Hz is applied as the lower step, 600");
     f.rm->setIfShift(5000);
@@ -168,7 +168,7 @@ void test_if_shift_follows_radio_range()
 void test_if_shift_reset_centres_on_cw_pitch()
 {
     UiFixture f;
-    f.rm->getState().mode.store(7); // CW-R
+    f.rm->getState().vfo.mode.store(7); // CW-R
     f.rm->resetIfShift();
     TEST_ASSERT_TRUE_MESSAGE(f.radioSent("IS 0650;"), "unknown pitch: middle of 300-1000");
 

@@ -201,8 +201,8 @@ std::vector<std::string> RadioMacroManager::generateTransverterCommands(const bo
         if (constexpr int targetVhfLinear = 3; radioManager.getExtendedMenuState().intValue("060") != targetVhfLinear) {
             commands.emplace_back("EX06000003;"); // VHF linear amp control (menu 060, value 0003)
         }
-        if (constexpr bool targetRxAnt = true; state.rxAnt.load(std::memory_order_relaxed) != targetRxAnt ||
-                                               state.drvOut.load(std::memory_order_relaxed) != targetDrvOut) {
+        if (constexpr bool targetRxAnt = true; state.rx.rxAnt.load(std::memory_order_relaxed) != targetRxAnt ||
+                                               state.tx.drvOut.load(std::memory_order_relaxed) != targetDrvOut) {
             commands.emplace_back("AN911;"); // P1=9(no change), P2=1(RX ANT ON), P3=1(DRV OUT ON)
         }
         // Enable transverter display offset on display

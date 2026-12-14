@@ -91,7 +91,7 @@ bool GainLevelCommandHandler::handleAG(const RadioCommand &command, ISerialChann
         }
 
         // Update local state
-        state.afGain.store(gain);
+        state.rx.afGain.store(gain);
         state.commandCache.record("AG", esp_timer_get_time());
         ESP_LOGV(TAG, "Set AF gain to %d", gain);
 
@@ -118,7 +118,7 @@ bool GainLevelCommandHandler::handleAG(const RadioCommand &command, ISerialChann
         return handleLocalQueryStandard(
             command, radioSerial, usbSerial, radioManager, "AG", TTL_STATUS,
             [this](const RadioState &st) {
-                const int gain = st.afGain.load();
+                const int gain = st.rx.afGain.load();
                 return formatResponseSub3D("AG", 0, gain);
             },
             "0" // AG read parameter: AG0; instead of AG;
@@ -142,7 +142,7 @@ bool GainLevelCommandHandler::handleAG(const RadioCommand &command, ISerialChann
 
         const int gain = parseAfGain(command);
         if (isValidGainValue(gain)) {
-            state.afGain.store(gain);
+            state.rx.afGain.store(gain);
             state.commandCache.record("AG", esp_timer_get_time());
             ESP_LOGD(TAG, "Updated AF gain from radio: %d", gain);
         }
@@ -171,7 +171,7 @@ bool GainLevelCommandHandler::handleRG(const RadioCommand &command, ISerialChann
         }
 
         // Update local state and cache timestamp
-        state.rfGain.store(gain);
+        state.rx.rfGain.store(gain);
         state.commandCache.record("RG", esp_timer_get_time());
         ESP_LOGV(TAG, "HandleRG: Set RF gain to %d", gain);
 
@@ -194,7 +194,7 @@ bool GainLevelCommandHandler::handleRG(const RadioCommand &command, ISerialChann
         // RG; - Query RF gain using standardized pattern
         return handleLocalQueryStandard(command, radioSerial, usbSerial, radioManager, "RG", TTL_STATUS,
                                         [this](const RadioState &st) {
-                                            const int gain = st.rfGain.load();
+                                            const int gain = st.rx.rfGain.load();
                                             return formatResponse3D("RG", gain);
                                         });
     }
@@ -216,7 +216,7 @@ bool GainLevelCommandHandler::handleRG(const RadioCommand &command, ISerialChann
 
         const int gain = parseGainValue(command);
         if (isValidGainValue(gain)) {
-            state.rfGain.store(gain);
+            state.rx.rfGain.store(gain);
             state.commandCache.record("RG", esp_timer_get_time());
             ESP_LOGV(TAG, "Updated RF gain from radio: %d", gain);
         }
@@ -241,7 +241,7 @@ bool GainLevelCommandHandler::handleMG(const RadioCommand &command, ISerialChann
     if (isQuery(command)) {
         return handleLocalQueryStandard(
             command, radioSerial, usbSerial, radioManager, "MG", TTL_STATUS, [](const RadioState &st) {
-                return formatResponse3D("MG", std::clamp(st.microphoneGain.load(), MIN_MIC_GAIN, MAX_MIC_GAIN));
+                return formatResponse3D("MG", std::clamp(st.tx.microphoneGain.load(), MIN_MIC_GAIN, MAX_MIC_GAIN));
             });
     }
 
@@ -253,7 +253,7 @@ bool GainLevelCommandHandler::handleMG(const RadioCommand &command, ISerialChann
         }
 
         // Update local state
-        radioManager.getState().microphoneGain = gain;
+        radioManager.getState().tx.microphoneGain = gain;
 
         // Update cache timestamp when state changes
         const uint64_t currentTime = esp_timer_get_time();
@@ -272,7 +272,7 @@ bool GainLevelCommandHandler::handleMG(const RadioCommand &command, ISerialChann
         const int gain = parseGainValue(command);
         if (isInRange(gain, MIN_MIC_GAIN, MAX_MIC_GAIN)) {
             // Update state from radio response
-            radioManager.getState().microphoneGain = gain;
+            radioManager.getState().tx.microphoneGain = gain;
 
             // Update cache timestamp for AI mode compatibility
             const uint64_t currentTime = esp_timer_get_time();
@@ -299,7 +299,7 @@ bool GainLevelCommandHandler::handleCG(const RadioCommand &command, ISerialChann
     if (isQuery(command)) {
         if (command.isCatClient()) {
             // Return current or default carrier level directly to USB/TCP
-            const int level = radioManager.getState().carrierLevel;
+            const int level = radioManager.getState().tx.carrierLevel;
             const auto response = formatResponse3D("CG", level);
             respondToSource(command, response, usbSerial, radioManager);
         } else {
@@ -316,7 +316,7 @@ bool GainLevelCommandHandler::handleCG(const RadioCommand &command, ISerialChann
         }
 
         // Update local state
-        radioManager.getState().carrierLevel = level;
+        radioManager.getState().tx.carrierLevel = level;
         radioManager.getState().commandCache.record("CG", esp_timer_get_time());
 
         if (shouldSendToRadio(command)) {
@@ -331,7 +331,7 @@ bool GainLevelCommandHandler::handleCG(const RadioCommand &command, ISerialChann
     if (command.type == CommandType::Answer) {
         const int level = parseGainValue(command);
         // Update local state from radio response
-        radioManager.getState().carrierLevel = level;
+        radioManager.getState().tx.carrierLevel = level;
 
         // Route via unified policy
         {
@@ -353,12 +353,12 @@ bool GainLevelCommandHandler::handleML(const RadioCommand &command, ISerialChann
             // For local queries, check if cached data is fresh
             if (isCacheFresh(radioManager, "ML", TTL_STATUS)) {
                 // Cache is fresh - respond with cached data immediately
-                const int level = radioManager.getState().txMonitorLevel;
+                const int level = radioManager.getState().tx.txMonitorLevel;
                 const auto response = formatResponse3D("ML", level);
                 respondToSource(command, response, usbSerial, radioManager);
             } else {
                 // Cache is stale - check if we have valid cached data
-                const int level = radioManager.getState().txMonitorLevel;
+                const int level = radioManager.getState().tx.txMonitorLevel;
                 if (isInRange(level, MIN_MONITOR_LEVEL, MAX_MONITOR_LEVEL)) {
                     // Have valid cached data - return immediately + background refresh
                     const auto response = formatResponse3D("ML", level);
@@ -385,7 +385,7 @@ bool GainLevelCommandHandler::handleML(const RadioCommand &command, ISerialChann
         }
 
         // Update local state
-        radioManager.getState().txMonitorLevel = level;
+        radioManager.getState().tx.txMonitorLevel = level;
 
         // Update cache timestamp when state changes
         const uint64_t currentTime = esp_timer_get_time();
@@ -404,7 +404,7 @@ bool GainLevelCommandHandler::handleML(const RadioCommand &command, ISerialChann
         const int level = parseGainValue(command);
         if (isInRange(level, MIN_MONITOR_LEVEL, MAX_MONITOR_LEVEL)) {
             // Update state from radio response
-            radioManager.getState().txMonitorLevel = level;
+            radioManager.getState().tx.txMonitorLevel = level;
 
             // Update cache timestamp for AI mode compatibility
             const uint64_t currentTime = esp_timer_get_time();

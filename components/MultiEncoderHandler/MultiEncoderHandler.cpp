@@ -347,7 +347,7 @@ void MultiEncoderHandler::configureDefaultCallbacks()
             if (!ensureGainPrimed("RG", "RG;", m_rfGainPrimeQueryTime)) {
                 return;
             }
-            int rfGainValue = state.rfGain.load();
+            int rfGainValue = state.rx.rfGain.load();
             rfGainValue += static_cast<int>(delta);
             if (rfGainValue < 0) rfGainValue = 0;
             if (rfGainValue > 255) rfGainValue = 255;
@@ -373,7 +373,7 @@ void MultiEncoderHandler::configureDefaultCallbacks()
                 return;
             }
 
-            int afGainValue = state.afGain.load();
+            int afGainValue = state.rx.afGain.load();
             afGainValue += static_cast<int>(delta);
             if (afGainValue < 0) afGainValue = 0;
             if (afGainValue > 255) afGainValue = 255;
@@ -410,11 +410,11 @@ void MultiEncoderHandler::configureDefaultCallbacks()
 
         case EncoderId::EC11E2_ENC1: {
             // EC11E #2 Encoder 1 (Outer shaft): High Cut (LSB/USB/AM) or IF Shift (CW/CW-R)
-            const int currentMode = state.mode.load();
+            const int currentMode = state.vfo.mode.load();
             if (radio::cat::cw_if_shift::appliesInMode(currentMode)) {
                 // IF Shift: one 50 Hz radio step per click, from the shift the radio
                 // applies (an unread 0 counts as 300); setIfShift clamps to 300-1000.
-                const int currentShift = radio::cat::cw_if_shift::effectiveHz(state.ifShiftValue.load());
+                const int currentShift = radio::cat::cw_if_shift::effectiveHz(state.rx.ifShiftValue.load());
                 const int newShift = currentShift + static_cast<int>(delta) * radio::cat::cw_if_shift::kStepHz;
 
                 m_radioManager->setIfShift(newShift);
@@ -431,7 +431,7 @@ void MultiEncoderHandler::configureDefaultCallbacks()
 
         case EncoderId::EC11E2_ENC2: {
             // EC11E #2 Encoder 2 (Inner shaft with switch): Low Cut (LSB/USB/AM) or Filter Width (CW/FM/FSK)
-            const int currentMode = state.mode.load();
+            const int currentMode = state.vfo.mode.load();
 
             if (currentMode == 1 || currentMode == 2 || currentMode == 5) { // LSB/USB/AM
                 // Low Cut: adjust by delta
@@ -480,7 +480,7 @@ void MultiEncoderHandler::configureDefaultCallbacks()
 
             if (m_afMuted) {
                 // Mute: save current gain and set to 0
-                m_savedAfGainValue = state.afGain.load();
+                m_savedAfGainValue = state.rx.afGain.load();
                 m_radioManager->setAfGain(0);
                 ESP_LOGI(TAG, "AF MUTED (saved gain: %d)", m_savedAfGainValue);
             } else {
@@ -504,7 +504,7 @@ void MultiEncoderHandler::configureDefaultCallbacks()
                 m_radioManager->exitUIMode(true); // Apply the value
             } else {
                 // Normal mode: Toggle VFO A/B (FR command)
-                const int currentVfo = state.currentRxVfo.load();
+                const int currentVfo = state.vfo.currentRxVfo.load();
                 const char *command = (currentVfo == 0) ? "FR1;" : "FR0;";
                 m_radioManager->dispatchMessage(m_radioManager->getPanelCATHandler(), command);
                 ESP_LOGI(TAG, "MULTI_KNOB: VFO toggle %s -> %s", currentVfo == 0 ? "A" : "B",
@@ -514,7 +514,7 @@ void MultiEncoderHandler::configureDefaultCallbacks()
 
         case EncoderId::EC11E2_ENC1: {
             // EC11E #2 Encoder 1 switch (outer shaft - non-standard wiring): Reset IF Shift or High Cut
-            const int currentMode = state.mode.load();
+            const int currentMode = state.vfo.mode.load();
 
             if (radio::cat::cw_if_shift::appliesInMode(currentMode)) {
                 // Reset IF Shift: centre the passband on the CW pitch

@@ -74,7 +74,7 @@ bool ReceiverProcessingCommandHandler::handlePA(const RadioCommand &command, ISe
         }
 
         // Update local state
-        radioManager.getState().preAmplifier = onOff == 1;
+        radioManager.getState().rx.preAmplifier = onOff == 1;
         ESP_LOGD(TAG, "Set preamp %s", onOff ? "ON" : "OFF");
 
         // Forward to radio if from local source
@@ -90,7 +90,7 @@ bool ReceiverProcessingCommandHandler::handlePA(const RadioCommand &command, ISe
         // Answer format PAP1P2 (P2 always 0)
         return handleLocalQueryStandard(
             command, radioSerial, usbSerial, radioManager, "PA", TTL_STATUS,
-            [](const RadioState &st) { return buildCommand("PA", st.preAmplifier.load() ? "10" : "00"); });
+            [](const RadioState &st) { return buildCommand("PA", st.rx.preAmplifier.load() ? "10" : "00"); });
     }
 
     if (command.type == CommandType::Answer) {
@@ -99,7 +99,7 @@ bool ReceiverProcessingCommandHandler::handlePA(const RadioCommand &command, ISe
             ESP_LOGW(TAG, "PA answer with invalid value, not forwarding");
             return true;
         }
-        radioManager.getState().preAmplifier = onOff == 1;
+        radioManager.getState().rx.preAmplifier = onOff == 1;
         radioManager.getState().commandCache.record("PA", esp_timer_get_time());
         routeAnswerResponse(command, buildCommand("PA", onOff == 1 ? "10" : "00"), usbSerial, radioManager);
         return true;
@@ -121,7 +121,7 @@ bool ReceiverProcessingCommandHandler::handleRA(const RadioCommand &command, ISe
         }
 
         // Update local state
-        state.attenuator = onOff == 1;
+        state.rx.attenuator = onOff == 1;
         ESP_LOGD(TAG, "Set attenuator %s", onOff ? "ON" : "OFF");
 
         // Forward to radio if from local source
@@ -137,7 +137,7 @@ bool ReceiverProcessingCommandHandler::handleRA(const RadioCommand &command, ISe
         // Answer format RAP1P1P2P2 (P2 always 00)
         return handleLocalQueryStandard(
             command, radioSerial, usbSerial, radioManager, "RA", TTL_STATUS,
-            [](const RadioState &st) { return buildCommand("RA", st.attenuator.load() ? "0100" : "0000"); });
+            [](const RadioState &st) { return buildCommand("RA", st.rx.attenuator.load() ? "0100" : "0000"); });
     }
 
     if (command.type == CommandType::Answer) {
@@ -146,7 +146,7 @@ bool ReceiverProcessingCommandHandler::handleRA(const RadioCommand &command, ISe
             ESP_LOGW(TAG, "RA answer with invalid value, not forwarding");
             return true;
         }
-        state.attenuator = onOff == 1;
+        state.rx.attenuator = onOff == 1;
         state.commandCache.record("RA", esp_timer_get_time());
         routeAnswerResponse(command, buildCommand("RA", onOff == 1 ? "0100" : "0000"), usbSerial, radioManager);
         return true;
@@ -173,7 +173,7 @@ bool ReceiverProcessingCommandHandler::handleIS(const RadioCommand &command, ISe
             return false;
         }
         // The radio rejects IS outside CW/CW-R. An unknown mode (-1) is left to the radio.
-        if (const int mode = state.mode.load(); mode >= 0 && !cat::cw_if_shift::appliesInMode(mode)) {
+        if (const int mode = state.vfo.mode.load(); mode >= 0 && !cat::cw_if_shift::appliesInMode(mode)) {
             ESP_LOGW(TAG, "IF shift rejected: mode %d is not CW/CW-R", mode);
             return false;
         }
@@ -181,7 +181,7 @@ bool ReceiverProcessingCommandHandler::handleIS(const RadioCommand &command, ISe
         // Store and send the shift the radio applies (300-1000 Hz, 50 Hz steps), so
         // a cached IS; matches the radio rather than the value as typed.
         const int effective = cat::cw_if_shift::effectiveHz(shift);
-        state.ifShiftValue.store(effective);
+        state.rx.ifShiftValue.store(effective);
         state.commandCache.record("IS", esp_timer_get_time());
         ESP_LOGD(TAG, "Set IF shift to %d Hz (requested %d)", effective, shift);
 
@@ -194,7 +194,7 @@ bool ReceiverProcessingCommandHandler::handleIS(const RadioCommand &command, ISe
     if (isQuery(command)) {
         return handleLocalQueryStandard(
             command, radioSerial, usbSerial, radioManager, "IS", TTL_STATUS,
-            [](const RadioState &st) { return formatResponse4D("IS ", st.ifShiftValue.load()); });
+            [](const RadioState &st) { return formatResponse4D("IS ", st.rx.ifShiftValue.load()); });
     }
 
     if (command.type == CommandType::Answer) {
@@ -203,7 +203,7 @@ bool ReceiverProcessingCommandHandler::handleIS(const RadioCommand &command, ISe
             ESP_LOGW(TAG, "IS answer with invalid shift %d, not forwarding", shift);
             return true;
         }
-        state.ifShiftValue.store(shift);
+        state.rx.ifShiftValue.store(shift);
         state.commandCache.record("IS", esp_timer_get_time());
         routeAnswerResponse(command, formatResponse4D("IS ", shift), usbSerial, radioManager);
         return true;
@@ -228,7 +228,7 @@ bool ReceiverProcessingCommandHandler::handleFL(const RadioCommand &command, ISe
     if (isQuery(command)) {
         return handleLocalQueryStandard(
             command, radioSerial, usbSerial, radioManager, "FL", TTL_STATUS,
-            [](const RadioState &st) { return buildCommand("FL", st.ifFilter.load() == 2 ? "2" : "1"); });
+            [](const RadioState &st) { return buildCommand("FL", st.rx.ifFilter.load() == 2 ? "2" : "1"); });
     }
 
     if (isSet(command)) {
@@ -239,7 +239,7 @@ bool ReceiverProcessingCommandHandler::handleFL(const RadioCommand &command, ISe
         }
 
         // Update state
-        state.ifFilter = filter;
+        state.rx.ifFilter = filter;
 
         if (shouldSendToRadio(command)) {
             std::string cmdStr = buildCommand("FL", std::to_string(filter));
@@ -256,7 +256,7 @@ bool ReceiverProcessingCommandHandler::handleFL(const RadioCommand &command, ISe
             ESP_LOGW(TAG, "FL answer with invalid filter %d, not forwarding", filter);
             return true;
         }
-        state.ifFilter = filter;
+        state.rx.ifFilter = filter;
         state.commandCache.record("FL", esp_timer_get_time());
         routeAnswerResponse(command, buildCommand("FL", filter == 2 ? "2" : "1"), usbSerial, radioManager);
         return true;
@@ -272,7 +272,7 @@ bool ReceiverProcessingCommandHandler::handleFW(const RadioCommand &command, ISe
     if (isQuery(command)) {
         return handleLocalQueryStandard(
             command, radioSerial, usbSerial, radioManager, "FW", TTL_STATUS,
-            [](const RadioState &st) { return formatResponse4D("FW", st.dspFilterBandwidth.load()); });
+            [](const RadioState &st) { return formatResponse4D("FW", st.rx.dspFilterBandwidth.load()); });
     }
 
     if (isSet(command)) {
@@ -283,7 +283,7 @@ bool ReceiverProcessingCommandHandler::handleFW(const RadioCommand &command, ISe
         }
 
         // Update local state
-        radioManager.getState().dspFilterBandwidth = bandwidth;
+        radioManager.getState().rx.dspFilterBandwidth = bandwidth;
 
         if (shouldSendToRadio(command)) {
             sendToRadio(radioSerial, formatResponse4D("FW", bandwidth));
@@ -299,7 +299,7 @@ bool ReceiverProcessingCommandHandler::handleFW(const RadioCommand &command, ISe
             ESP_LOGW(TAG, "FW answer with invalid bandwidth %d, not forwarding", bandwidth);
             return true;
         }
-        radioManager.getState().dspFilterBandwidth = bandwidth;
+        radioManager.getState().rx.dspFilterBandwidth = bandwidth;
         radioManager.getState().commandCache.record("FW", esp_timer_get_time());
         routeAnswerResponse(command, formatResponse4D("FW", bandwidth), usbSerial, radioManager);
         return true;
@@ -315,7 +315,7 @@ bool ReceiverProcessingCommandHandler::handleSH(const RadioCommand &command, ISe
     if (isQuery(command)) {
         return handleLocalQueryStandard(
             command, radioSerial, usbSerial, radioManager, "SH", TTL_STATUS,
-            [](const RadioState &st) { return formatResponse2D("SH", st.receiveHighCut.load()); });
+            [](const RadioState &st) { return formatResponse2D("SH", st.rx.receiveHighCut.load()); });
     }
 
     if (isSet(command)) {
@@ -326,7 +326,7 @@ bool ReceiverProcessingCommandHandler::handleSH(const RadioCommand &command, ISe
         }
 
         // Update local state
-        radioManager.getState().receiveHighCut = value;
+        radioManager.getState().rx.receiveHighCut = value;
 
         if (shouldSendToRadio(command)) {
             sendToRadio(radioSerial, formatResponse2D("SH", value));
@@ -339,7 +339,7 @@ bool ReceiverProcessingCommandHandler::handleSH(const RadioCommand &command, ISe
     if (command.type == CommandType::Answer) {
         int value = getIntParam(command, 0, -1);
         if (value >= 0 && value <= 99) {
-            radioManager.getState().receiveHighCut = value;
+            radioManager.getState().rx.receiveHighCut = value;
             ESP_LOGD(TAG, "Updated receive high-cut from radio: %d", value);
 
             // Update cache timestamp when we receive valid answer from radio
@@ -364,7 +364,7 @@ bool ReceiverProcessingCommandHandler::handleSL(const RadioCommand &command, ISe
         // query goes to the radio (RadioManager::setLowCut relies on this to initialise).
         return handleLocalQueryStandard(
             command, radioSerial, usbSerial, radioManager, "SL", TTL_STATUS,
-            [](const RadioState &st) { return formatResponse2D("SL", st.receiveLowCut.load()); });
+            [](const RadioState &st) { return formatResponse2D("SL", st.rx.receiveLowCut.load()); });
     }
 
     if (isSet(command)) {
@@ -375,7 +375,7 @@ bool ReceiverProcessingCommandHandler::handleSL(const RadioCommand &command, ISe
         }
 
         // Update local state
-        radioManager.getState().receiveLowCut = value;
+        radioManager.getState().rx.receiveLowCut = value;
 
         if (shouldSendToRadio(command)) {
             sendToRadio(radioSerial, formatResponse2D("SL", value));
@@ -388,7 +388,7 @@ bool ReceiverProcessingCommandHandler::handleSL(const RadioCommand &command, ISe
     if (command.type == CommandType::Answer) {
         int value = getIntParam(command, 0, -1);
         if (value >= 0 && value <= 99) {
-            radioManager.getState().receiveLowCut = value;
+            radioManager.getState().rx.receiveLowCut = value;
             ESP_LOGD(TAG, "Updated receive low-cut from radio: %d", value);
             // Update cache timestamp when we receive valid answer from radio
             radioManager.getState().commandCache.record("SL", esp_timer_get_time());
@@ -409,7 +409,7 @@ bool ReceiverProcessingCommandHandler::handleGC(const RadioCommand &command, ISe
     if (isQuery(command)) {
         return handleLocalQueryStandard(
             command, radioSerial, usbSerial, radioManager, "GC", TTL_STATUS,
-            [](const RadioState &st) { return buildCommand("GC", std::to_string(st.agcMode.load())); });
+            [](const RadioState &st) { return buildCommand("GC", std::to_string(st.rx.agcMode.load())); });
     }
 
     if (isSet(command)) {
@@ -423,11 +423,11 @@ bool ReceiverProcessingCommandHandler::handleGC(const RadioCommand &command, ISe
 
         // Handle AGC_RESTORE (value 3): restore to previous Slow/Fast state
         if (agcMode == AGC_RESTORE) {
-            int currentAgcMode = radioManager.getState().agcMode;
+            int currentAgcMode = radioManager.getState().rx.agcMode;
 
             if (currentAgcMode == AGC_OFF) {
                 // AGC is OFF - restore to previous Slow/Fast state
-                agcMode = radioManager.getState().previousAgcMode;
+                agcMode = radioManager.getState().rx.previousAgcMode;
                 ESP_LOGI(TAG, "GC3: Restoring AGC from OFF to previous mode %d (%s)", agcMode,
                          agcMode == AGC_SLOW ? "Slow" : "Fast");
             } else {
@@ -438,14 +438,14 @@ bool ReceiverProcessingCommandHandler::handleGC(const RadioCommand &command, ISe
         }
 
         // Save previous state when turning AGC OFF (only if current state is Slow or Fast)
-        int currentAgcMode = radioManager.getState().agcMode;
+        int currentAgcMode = radioManager.getState().rx.agcMode;
         if (agcMode == AGC_OFF && (currentAgcMode == AGC_SLOW || currentAgcMode == AGC_FAST)) {
-            radioManager.getState().previousAgcMode = currentAgcMode;
+            radioManager.getState().rx.previousAgcMode = currentAgcMode;
             ESP_LOGD(TAG, "Saving previous AGC mode %d before turning OFF", currentAgcMode);
         }
 
         // Update state
-        radioManager.getState().agcMode = agcMode;
+        radioManager.getState().rx.agcMode = agcMode;
 
         if (shouldSendToRadio(command)) {
             std::string cmdStr = buildCommand("GC", std::to_string(agcMode));
@@ -464,13 +464,13 @@ bool ReceiverProcessingCommandHandler::handleGC(const RadioCommand &command, ISe
         }
 
         // Track previous state when radio reports AGC turning OFF
-        int currentAgcMode = radioManager.getState().agcMode;
+        int currentAgcMode = radioManager.getState().rx.agcMode;
         if (agcMode == AGC_OFF && (currentAgcMode == AGC_SLOW || currentAgcMode == AGC_FAST)) {
-            radioManager.getState().previousAgcMode = currentAgcMode;
+            radioManager.getState().rx.previousAgcMode = currentAgcMode;
             ESP_LOGD(TAG, "Radio reported AGC OFF - saved previous mode %d", currentAgcMode);
         }
 
-        radioManager.getState().agcMode = agcMode;
+        radioManager.getState().rx.agcMode = agcMode;
         radioManager.getState().commandCache.record("GC", esp_timer_get_time());
         routeAnswerResponse(command, buildCommand("GC", std::to_string(agcMode)), usbSerial, radioManager);
         return true;
@@ -487,7 +487,7 @@ bool ReceiverProcessingCommandHandler::handleGT(const RadioCommand &command, ISe
     if (isQuery(command)) {
         return handleLocalQueryStandard(
             command, radioSerial, usbSerial, radioManager, "GT", TTL_STATUS,
-            [](const RadioState &st) { return formatResponse2D("GT", st.agcTimeConstant.load()); });
+            [](const RadioState &st) { return formatResponse2D("GT", st.rx.agcTimeConstant.load()); });
     }
 
     if (isSet(command)) {
@@ -497,7 +497,7 @@ bool ReceiverProcessingCommandHandler::handleGT(const RadioCommand &command, ISe
             return false;
         }
         const int val = getIntParam(command, 0, -1);
-        radioManager.getState().agcTimeConstant = val;
+        radioManager.getState().rx.agcTimeConstant = val;
         if (shouldSendToRadio(command)) {
             sendToRadio(radioSerial, formatResponse2D("GT", val));
         }
@@ -510,7 +510,7 @@ bool ReceiverProcessingCommandHandler::handleGT(const RadioCommand &command, ISe
             ESP_LOGW(TAG, "GT answer with invalid value %d, not forwarding", val);
             return true;
         }
-        radioManager.getState().agcTimeConstant = val;
+        radioManager.getState().rx.agcTimeConstant = val;
         radioManager.getState().commandCache.record("GT", esp_timer_get_time());
         routeAnswerResponse(command, formatResponse2D("GT", val), usbSerial, radioManager);
         return true;
@@ -526,7 +526,7 @@ bool ReceiverProcessingCommandHandler::handleNB(const RadioCommand &command, ISe
     if (isQuery(command)) {
         return handleLocalQueryStandard(
             command, radioSerial, usbSerial, radioManager, "NB", TTL_STATUS,
-            [](const RadioState &st) { return buildCommand("NB", std::to_string(st.noiseBlanker.load())); });
+            [](const RadioState &st) { return buildCommand("NB", std::to_string(st.rx.noiseBlanker.load())); });
     }
 
     if (isSet(command)) {
@@ -537,7 +537,7 @@ bool ReceiverProcessingCommandHandler::handleNB(const RadioCommand &command, ISe
             return false;
         }
         // Update state
-        radioManager.getState().noiseBlanker = nbType;
+        radioManager.getState().rx.noiseBlanker = nbType;
         if (shouldSendToRadio(command)) {
             const std::string cmdStr = buildCommand("NB", std::to_string(nbType));
             sendToRadio(radioSerial, cmdStr);
@@ -553,7 +553,7 @@ bool ReceiverProcessingCommandHandler::handleNB(const RadioCommand &command, ISe
             ESP_LOGW(TAG, "NB answer with invalid type %d, not forwarding", nbType);
             return true;
         }
-        radioManager.getState().noiseBlanker = nbType;
+        radioManager.getState().rx.noiseBlanker = nbType;
         radioManager.getState().commandCache.record("NB", esp_timer_get_time());
         routeAnswerResponse(command, buildCommand("NB", std::to_string(nbType)), usbSerial, radioManager);
         return true;
@@ -569,7 +569,7 @@ bool ReceiverProcessingCommandHandler::handleNL(const RadioCommand &command, ISe
     if (isQuery(command)) {
         return handleLocalQueryStandard(
             command, radioSerial, usbSerial, radioManager, "NL", TTL_STATUS,
-            [](const RadioState &st) { return formatResponse3D("NL", st.noiseBlankerLevel.load()); });
+            [](const RadioState &st) { return formatResponse3D("NL", st.rx.noiseBlankerLevel.load()); });
     }
 
     if (isSet(command)) {
@@ -579,7 +579,7 @@ bool ReceiverProcessingCommandHandler::handleNL(const RadioCommand &command, ISe
             return false;
         }
         // Update state
-        radioManager.getState().noiseBlankerLevel = level;
+        radioManager.getState().rx.noiseBlankerLevel = level;
         if (shouldSendToRadio(command)) {
             sendToRadio(radioSerial, formatResponse3D("NL", level));
         }
@@ -594,7 +594,7 @@ bool ReceiverProcessingCommandHandler::handleNL(const RadioCommand &command, ISe
             ESP_LOGW(TAG, "NL answer with invalid level %d, not forwarding", level);
             return true;
         }
-        radioManager.getState().noiseBlankerLevel = level;
+        radioManager.getState().rx.noiseBlankerLevel = level;
         radioManager.getState().commandCache.record("NL", esp_timer_get_time());
         routeAnswerResponse(command, formatResponse3D("NL", level), usbSerial, radioManager);
         return true;
@@ -607,7 +607,7 @@ void ReceiverProcessingCommandHandler::setNoiseReductionMode(RadioState &state, 
 {
     // RL reads the NR1 level or the NR2 speed depending on the mode, and the radio
     // does not broadcast RL when NR changes: a cached RL is stale after a mode change.
-    if (state.noiseReductionMode.exchange(nrMode) != nrMode) {
+    if (state.rx.noiseReductionMode.exchange(nrMode) != nrMode) {
         state.commandCache.invalidate("RL");
     }
 }
@@ -619,7 +619,7 @@ bool ReceiverProcessingCommandHandler::handleNR(const RadioCommand &command, ISe
     if (isQuery(command)) {
         return handleLocalQueryStandard(
             command, radioSerial, usbSerial, radioManager, "NR", TTL_STATUS,
-            [](const RadioState &st) { return buildCommand("NR", std::to_string(st.noiseReductionMode.load())); });
+            [](const RadioState &st) { return buildCommand("NR", std::to_string(st.rx.noiseReductionMode.load())); });
     }
 
     if (isSet(command)) {
@@ -661,7 +661,8 @@ bool ReceiverProcessingCommandHandler::handleRL(const RadioCommand &command, ISe
     if (isQuery(command)) {
         return handleLocalQueryStandard(
             command, radioSerial, usbSerial, radioManager, "RL", TTL_STATUS, [](const RadioState &st) {
-                const int level = (st.noiseReductionMode.load() == NR2) ? st.nr2Speed.load() : st.nr1Level.load();
+                const int level =
+                    (st.rx.noiseReductionMode.load() == NR2) ? st.rx.nr2Speed.load() : st.rx.nr1Level.load();
                 return formatResponse2D("RL", level);
             });
     }
@@ -676,17 +677,17 @@ bool ReceiverProcessingCommandHandler::handleRL(const RadioCommand &command, ISe
         // Update local state - store in appropriate field based on NR mode
         // NR1 uses levels 1-10, NR2 uses SPAC speed 0-9
         auto &state = radioManager.getState();
-        if (state.noiseReductionMode == 2) {
-            state.nr2Speed = level;
+        if (state.rx.noiseReductionMode == 2) {
+            state.rx.nr2Speed = level;
         } else {
-            state.nr1Level = level;
+            state.rx.nr1Level = level;
         }
 
         if (shouldSendToRadio(command)) {
             sendToRadio(radioSerial, formatResponse2D("RL", level));
         }
 
-        ESP_LOGD(TAG, "Set noise reduction level to %d (NR%d)", level, state.noiseReductionMode.load());
+        ESP_LOGD(TAG, "Set noise reduction level to %d (NR%d)", level, state.rx.noiseReductionMode.load());
         return true;
     }
 
@@ -698,10 +699,10 @@ bool ReceiverProcessingCommandHandler::handleRL(const RadioCommand &command, ISe
         }
         // Store in appropriate field based on NR mode
         auto &state = radioManager.getState();
-        if (state.noiseReductionMode == NR2) {
-            state.nr2Speed = level;
+        if (state.rx.noiseReductionMode == NR2) {
+            state.rx.nr2Speed = level;
         } else {
-            state.nr1Level = level;
+            state.rx.nr1Level = level;
         }
         state.commandCache.record("RL", esp_timer_get_time());
         routeAnswerResponse(command, formatResponse2D("RL", level), usbSerial, radioManager);
@@ -719,7 +720,7 @@ bool ReceiverProcessingCommandHandler::handleNT(const RadioCommand &command, ISe
     if (isQuery(command)) {
         return handleLocalQueryStandard(
             command, radioSerial, usbSerial, radioManager, "NT", TTL_STATUS, [](const RadioState &st) {
-                return formatNotchFrame(st.notchFilterMode.load(), st.notchFilterBandwidth.load());
+                return formatNotchFrame(st.rx.notchFilterMode.load(), st.rx.notchFilterBandwidth.load());
             });
     }
 
@@ -734,8 +735,8 @@ bool ReceiverProcessingCommandHandler::handleNT(const RadioCommand &command, ISe
         }
         // Update state
         auto &state = radioManager.getState();
-        state.notchFilterMode = mode;
-        state.notchFilterBandwidth = bw;
+        state.rx.notchFilterMode = mode;
+        state.rx.notchFilterBandwidth = bw;
         if (shouldSendToRadio(command)) {
             std::string params = std::to_string(mode) + std::to_string(bw);
             std::string cmdStr = buildCommand("NT", params);
@@ -756,8 +757,8 @@ bool ReceiverProcessingCommandHandler::handleNT(const RadioCommand &command, ISe
         const int bw = params[1] - '0';
 
         auto &state = radioManager.getState();
-        state.notchFilterMode = mode;
-        state.notchFilterBandwidth = bw;
+        state.rx.notchFilterMode = mode;
+        state.rx.notchFilterBandwidth = bw;
         state.commandCache.record("NT", esp_timer_get_time());
         routeAnswerResponse(command, formatNotchFrame(mode, bw), usbSerial, radioManager);
         return true;
@@ -776,7 +777,7 @@ bool ReceiverProcessingCommandHandler::handleBP(const RadioCommand &command, ISe
     if (isQuery(command)) {
         return handleLocalQueryStandard(
             command, radioSerial, usbSerial, radioManager, "BP", TTL_STATUS,
-            [](const RadioState &st) { return formatResponse3D("BP", st.manualNotchFrequency.load()); });
+            [](const RadioState &st) { return formatResponse3D("BP", st.rx.manualNotchFrequency.load()); });
     }
 
     if (isSet(command)) {
@@ -788,7 +789,7 @@ bool ReceiverProcessingCommandHandler::handleBP(const RadioCommand &command, ISe
 
         // Update state directly
         auto &state = radioManager.getState();
-        state.manualNotchFrequency = notchValue;
+        state.rx.manualNotchFrequency = notchValue;
 
         // Forward to radio if from local source
         if (shouldSendToRadio(command)) {
@@ -803,7 +804,7 @@ bool ReceiverProcessingCommandHandler::handleBP(const RadioCommand &command, ISe
         // Update state from radio response
         int notchValue = parseFrequencyValue(command);
         if (notchValue >= 0 && notchValue <= 127) {
-            state.manualNotchFrequency = notchValue;
+            state.rx.manualNotchFrequency = notchValue;
             state.commandCache.record("BP", esp_timer_get_time());
             ESP_LOGD(TAG, "Updated manual notch from radio: %d", notchValue);
             routeAnswerResponse(command, formatResponse3D("BP", notchValue), usbSerial, radioManager);
@@ -824,7 +825,7 @@ bool ReceiverProcessingCommandHandler::handleBC(const RadioCommand &command, ISe
     if (isQuery(command)) {
         return handleLocalQueryStandard(
             command, radioSerial, usbSerial, radioManager, "BC", TTL_STATUS,
-            [](const RadioState &st) { return buildCommand("BC", std::to_string(st.beatCancelMode.load())); });
+            [](const RadioState &st) { return buildCommand("BC", std::to_string(st.rx.beatCancelMode.load())); });
     }
 
     if (isSet(command)) {
@@ -835,7 +836,7 @@ bool ReceiverProcessingCommandHandler::handleBC(const RadioCommand &command, ISe
         }
 
         // Update state directly
-        state.beatCancelMode = static_cast<int8_t>(beatCancel);
+        state.rx.beatCancelMode = static_cast<int8_t>(beatCancel);
 
         // Forward to radio if from local source
         if (shouldSendToRadio(command)) {
@@ -852,7 +853,7 @@ bool ReceiverProcessingCommandHandler::handleBC(const RadioCommand &command, ISe
         // Update state from radio response
         int beatCancel = parseOnOffValue(command);
         if (beatCancel >= 0 && beatCancel <= 2) {
-            state.beatCancelMode = static_cast<int8_t>(beatCancel);
+            state.rx.beatCancelMode = static_cast<int8_t>(beatCancel);
             state.commandCache.record("BC", esp_timer_get_time());
             ESP_LOGD(TAG, "Updated beat cancel from radio: %d", beatCancel);
             const std::string response = buildCommand("BC", std::to_string(beatCancel));
