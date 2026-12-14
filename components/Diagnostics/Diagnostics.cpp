@@ -9,6 +9,14 @@
 #include <cstdlib>
 #include <cstring>
 
+namespace {
+#if CONFIG_DIAGNOSTICS_REPORT_ENABLE
+constexpr bool REPORT_ENABLED = true;
+#else
+constexpr bool REPORT_ENABLED = false;
+#endif
+} // namespace
+
 Diagnostics::Diagnostics(radio::RadioManager &radioManager) : m_radioManager(radioManager), m_taskHandle(nullptr) {}
 
 void Diagnostics::setTaskHandles(TaskHandle_t usbTask, TaskHandle_t usb2Task, TaskHandle_t radioTask,
@@ -45,7 +53,7 @@ void Diagnostics::printMemoryStatus() const
     const size_t internalUsed = internalTotal - internalFree;
     const float internalUsedPercent = internalTotal > 0 ? (float(internalUsed) / float(internalTotal)) * 100.0f : 0.0f;
 
-    ESP_LOGD(TAG, "Memory: SRAM free=%zu/%zu largest=%zu min=%lu used=%.1f%%", internalFree, internalTotal,
+    ESP_LOGI(TAG, "Memory: SRAM free=%zu/%zu largest=%zu min=%lu used=%.1f%%", internalFree, internalTotal,
              internalLargest, static_cast<unsigned long>(esp_get_minimum_free_heap_size()), internalUsedPercent);
 
     // SPIRAM monitoring (if available)
@@ -56,7 +64,7 @@ void Diagnostics::printMemoryStatus() const
         const size_t spiramUsed = spiramTotal - spiramFree;
         const float spiramUsedPercent = spiramTotal > 0 ? (float(spiramUsed) / float(spiramTotal)) * 100.0f : 0.0f;
 
-        ESP_LOGD(TAG, "Memory: SPIRAM free=%zu/%zu largest=%zu used=%.1f%%", spiramFree, spiramTotal, spiramLargest,
+        ESP_LOGI(TAG, "Memory: SPIRAM free=%zu/%zu largest=%zu used=%.1f%%", spiramFree, spiramTotal, spiramLargest,
                  spiramUsedPercent);
     }
 }
@@ -68,7 +76,7 @@ void Diagnostics::printStackStatus() const
         return;
     }
 
-    ESP_LOGV(TAG, "Task stacks: name used/total usage free");
+    ESP_LOGI(TAG, "Task stacks: name used/total usage free");
     for (const auto &taskInfo : m_monitoredTasks) {
         if (taskInfo.handle) {
             // Get stack high water mark (in words, so multiply by 4 for bytes on 32-bit system)
@@ -77,7 +85,7 @@ void Diagnostics::printStackStatus() const
             const UBaseType_t stackUsedBytes = taskInfo.stackSize - stackRemainingBytes;
             const float stackUsagePercent = (float(stackUsedBytes) / float(taskInfo.stackSize)) * 100.0f;
 
-            ESP_LOGV(TAG, "Task stack: %s %lu/%lu used=%.1f%% free=%lu", taskInfo.name, stackUsedBytes,
+            ESP_LOGI(TAG, "Task stack: %s %lu/%lu used=%.1f%% free=%lu", taskInfo.name, stackUsedBytes,
                      taskInfo.stackSize, stackUsagePercent, stackRemainingBytes);
 
             // Warn about high stack usage
@@ -138,11 +146,11 @@ void Diagnostics::printCpuStatus()
         const float core0Usage = 100.0f - idle0Percent;
         const float core1Usage = 100.0f - idle1Percent;
 
-        ESP_LOGD(TAG, "CPU: C0=%.1f%% C1=%.1f%% total=%.1f%% idle(C0=%.1f%% C1=%.1f%%)", core0Usage, core1Usage,
+        ESP_LOGI(TAG, "CPU: C0=%.1f%% C1=%.1f%% total=%.1f%% idle(C0=%.1f%% C1=%.1f%%)", core0Usage, core1Usage,
                  (core0Usage + core1Usage) / 2.0f, idle0Percent, idle1Percent);
 
         // Print top active tasks
-        ESP_LOGV(TAG, "CPU tasks: name core cpu priority stackFree");
+        ESP_LOGI(TAG, "CPU tasks: name core cpu priority stackFree");
 
         for (UBaseType_t i = 0; i < actualTaskCount; i++) {
             const char *name = taskStatusArray[i].pcTaskName;
@@ -152,19 +160,13 @@ void Diagnostics::printCpuStatus()
 
             // Skip IDLE tasks and show tasks with measurable activity
             if (strncmp(name, "IDLE", 4) != 0 && (percentFloat > 0.0f || runtime > 1000)) {
-                const char *coreStr = "?";
                 const BaseType_t coreAffinity = xTaskGetCoreID(taskStatusArray[i].xHandle);
-                if (coreAffinity == 0)
-                    coreStr = "0";
-                else if (coreAffinity == 1)
-                    coreStr = "1";
-                else
-                    coreStr = "B";
+                const char *coreStr = coreAffinity == 0 ? "0" : coreAffinity == 1 ? "1" : "B"; // B: either core
 
                 const UBaseType_t priority = taskStatusArray[i].uxCurrentPriority;
                 const uint32_t stackFree = taskStatusArray[i].usStackHighWaterMark * sizeof(StackType_t);
 
-                ESP_LOGV(TAG, "CPU task: %-16s core=%s cpu=%.1f%% prio=%lu stackFree=%lu", name, coreStr, percentFloat,
+                ESP_LOGI(TAG, "CPU task: %-16s core=%s cpu=%.1f%% prio=%lu stackFree=%lu", name, coreStr, percentFloat,
                          priority, stackFree);
             }
         }
@@ -180,6 +182,10 @@ void Diagnostics::printCpuStatus()
 
 void Diagnostics::start()
 {
+    if constexpr (!REPORT_ENABLED) {
+        ESP_LOGI(TAG, "Periodic report off (CONFIG_DIAGNOSTICS_REPORT_ENABLE)");
+        return;
+    }
     // Low priority background task. Boot-time creation failure is unrecoverable.
     if (xTaskCreate(taskWrapper, "DiagnosticsTask", 4096, this, 3, &m_taskHandle) != pdPASS) {
         ESP_LOGE(TAG, "Boot failure: DiagnosticsTask creation failed (out of heap) - aborting");
@@ -222,7 +228,7 @@ void Diagnostics::task()
             }
             return s;
         }();
-        ESP_LOGD(TAG,
+        ESP_LOGI(TAG,
                  "Commands: radio(total=%lu local=%lu remote=%lu) "
                  "parser(msg=%zu set=%zu read=%zu ans=%zu parseErr=%zu unknown=%zu) "
                  "dispatch(total=%lu handled=%lu unhandled=%lu handlerErr=%lu)",
@@ -249,7 +255,7 @@ void Diagnostics::task()
                 lifetimeRate = static_cast<float>(dispatcherStats.totalErrorResponses) / (runtimeMs / 60000.0f);
             }
 
-            ESP_LOGD(TAG,
+            ESP_LOGI(TAG,
                      "Radio errors: total=%zu (?=%zu E=%zu O=%zu) bursts=%zu recent5s=%zu "
                      "meanInterval=%llums lifetimeRate=%.2f/min lastAge=%llums",
                      dispatcherStats.totalErrorResponses, dispatcherStats.questionMarkErrors, dispatcherStats.eErrors,
@@ -259,16 +265,16 @@ void Diagnostics::task()
 
             if (dispatcherStats.lastCommandBeforeErrorTime > 0) {
                 const uint64_t commandAge = (currentTime - dispatcherStats.lastCommandBeforeErrorTime) / 1000;
-                ESP_LOGV(TAG, "Last command before error: %s source=%s age=%llums",
+                ESP_LOGI(TAG, "Last command before error: %s source=%s age=%llums",
                          dispatcherStats.lastCommandBeforeError, source, commandAge);
             } else if (dispatcherStats.lastCommandBeforeError[0] == '\0') {
-                ESP_LOGV(TAG, "Last command before error: no recent ARCI->radio command; attribution unavailable");
+                ESP_LOGI(TAG, "Last command before error: no recent ARCI->radio command; attribution unavailable");
             } else {
-                ESP_LOGV(TAG, "Last command before error: %s source=%s age=unknown",
+                ESP_LOGI(TAG, "Last command before error: %s source=%s age=unknown",
                          dispatcherStats.lastCommandBeforeError, source);
             }
         } else {
-            ESP_LOGD(TAG, "Radio errors: none");
+            ESP_LOGI(TAG, "Radio errors: none");
         }
 #endif
     }
