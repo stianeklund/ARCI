@@ -367,7 +367,7 @@ void RadioTxScheduler::drainLoop()
         // coalesced set it is measured from the oldest superseded set.
         DisplayLatencyProfiler::instance().markRadioTx(esp_timer_get_time() - item.enqueueUs, pacingUs);
 
-        if (state_.isTx.load() && state_.getTxOwner() == static_cast<int>(CommandSource::Remote)) {
+        if (state_.transmitOwnership.isTransmitting() && state_.transmitOwnership.owner() == CommandSource::Remote) {
             ESP_LOGD(TAG, "TXMON: remote TX active -> command '%.*s'", (int)command.size(), command.data());
         }
         ESP_LOGD(TAG, "SEND->RADIO: '%.*s' (len=%zu)", (int)command.size(), command.data(), command.size());

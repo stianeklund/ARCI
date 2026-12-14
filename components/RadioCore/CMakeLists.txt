@@ -18,6 +18,7 @@ idf_component_register(
     REQUIRES
         "CatParser"
         "StateManager"
+        "TransmitControl"
         "ISerialChannel"
         "esp_timer"
         "CommonConstants"

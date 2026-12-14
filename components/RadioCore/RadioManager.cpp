@@ -500,23 +500,22 @@ bool RadioManager::updatePowerState(const bool powerOn)
 bool RadioManager::acquirePrimaryControl(const CommandSource source)
 {
     const uint64_t currentTime = getCurrentTimestamp();
-    return state_.tryAcquireControlLease(source, controlPriority(source), currentTime,
-                                         RadioState::CONTROL_LEASE_DURATION_US);
+    return controlLease_.tryAcquire(source, controlPriority(source), currentTime);
 }
 
 void RadioManager::releasePrimaryControl(const CommandSource source)
 {
-    state_.releaseControlLease(source);
+    controlLease_.release(source);
 }
 
-int RadioManager::currentPrimaryControlOwner() const
+std::optional<CommandSource> RadioManager::currentPrimaryControlOwner() const
 {
-    return state_.getControlLeaseOwner();
+    return controlLease_.owner();
 }
 
 void RadioManager::forceReleasePrimaryControl()
 {
-    state_.forceReleaseControlLease();
+    controlLease_.forceRelease();
 }
 
 bool RadioManager::dispatchMessage(CATHandler &handler, const std::string_view message) const
@@ -642,12 +641,12 @@ DispatchOutcome RadioManager::dispatchToggle(CATHandler &handler, ToggleTarget t
     }
     case ToggleTarget::Transmit: {
         // R15: TX state and owner read in the same critical section as the dispatch.
-        const bool transmitting = state_.isTx.load();
-        const bool sourceOwnsTx = state_.getTxOwner() == static_cast<int>(handler.getSource());
+        const bool transmitting = state_.transmitOwnership.isTransmitting();
+        const bool sourceOwnsTx = state_.transmitOwnership.owner() == handler.getSource();
         const char *frame = transmitToggleFrame(transmitting, sourceOwnsTx, permission);
         if (frame == nullptr) {
             ESP_LOGI(TAG, "Transmit toggle: no action (%s, TX owner %d, may only end own TX)",
-                     transmitting ? "transmitting" : "receiving", state_.getTxOwner());
+                     transmitting ? "transmitting" : "receiving", sourceLogId(state_.transmitOwnership.owner()));
             return DispatchOutcome::Unhandled;
         }
         ESP_LOGI(TAG, "Transmit toggle: %s", frame);
