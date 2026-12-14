@@ -3,15 +3,9 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
-#include <optional>
 #include <string>
 #include <string_view>
-#include "rtos_mutex.h"
-
-// Forward declaration for CommandSource with matching underlying type
-namespace radio {
-enum class CommandSource : uint8_t;
-}
+#include "TransmitOwnership.h"
 
 namespace radio {
 
@@ -246,8 +240,6 @@ struct UIState {
     }
 };
 
-enum class TransmitMode : uint8_t { Send = 0, DataSend = 1, Tune = 2 };
-
 /**
      * @brief Single authoritative data model for all radio state
      *
@@ -261,14 +253,12 @@ struct RadioState {
     std::atomic<uint64_t> vfoBFrequency{0};
 
     // Mode, VFO selection and TX state (MD/DA/FR/FT/TX/RX/PS)
-    std::atomic<int8_t> mode{-1};         // Operating mode (LSB, USB, CW, etc.)
-    std::atomic<int8_t> dataMode{0};      // Data mode setting
-    std::atomic<uint8_t> currentRxVfo{0}; // Current receive VFO (FR command)
-    std::atomic<uint8_t> currentTxVfo{0}; // Current transmit VFO (FT command)
-    std::atomic<uint8_t> splitSetting{0}; // Split setting status (0=off, 1=in-progress)
-    std::atomic<bool> split{false};       // Split operation status
-    std::atomic<TransmitMode> transmitMode{TransmitMode::Send};
-    std::atomic<bool> isTx{false};                  // Transmit status
+    std::atomic<int8_t> mode{-1};                   // Operating mode (LSB, USB, CW, etc.)
+    std::atomic<int8_t> dataMode{0};                // Data mode setting
+    std::atomic<uint8_t> currentRxVfo{0};           // Current receive VFO (FR command)
+    std::atomic<uint8_t> currentTxVfo{0};           // Current transmit VFO (FT command)
+    std::atomic<uint8_t> splitSetting{0};           // Split setting status (0=off, 1=in-progress)
+    std::atomic<bool> split{false};                 // Split operation status
     std::atomic<bool> powerOn{false};               // Radio power state
     std::atomic<bool> powerStateEstablished{false}; // Has PS answer been received from radio?
 
@@ -316,16 +306,12 @@ struct RadioState {
     std::atomic<uint64_t> lastAiCoordinationTime{0}; // Timestamp of last AI coordination (for debouncing)
     std::atomic<bool> macroInProgress{false};        // Flag indicating macro execution in progress
 
-    // TX control and offset values
-    std::atomic<int> txOwner{-1};                // CommandSource that owns TX (-1 = none)
-    std::atomic<int> ifShiftValue{0};            // IF shift value
-    std::atomic<int32_t> ritXitOffset{0};        // RIT/XIT offset in Hz
-    std::atomic<uint64_t> txActivationTime{0};   // When TX was activated (microseconds)
-    mutable RtosMutex txMutex;                   // Mutex for TX state changes
-    std::atomic<int> controlLeaseOwner{-1};      // Control lease owner (-1 = none)
-    std::atomic<uint64_t> controlLeaseExpiry{0}; // Control lease expiry time
-    std::atomic<int> controlLeasePriority{-1};   // Priority of current lease owner
-    mutable RtosMutex controlLeaseMutex;         // Mutex for lease arbitration
+    // Transmitter owner, mode and timeout; the one source of "is the radio transmitting"
+    TransmitOwnership transmitOwnership;
+
+    // Offset values
+    std::atomic<int> ifShiftValue{0};     // IF shift value
+    std::atomic<int32_t> ritXitOffset{0}; // RIT/XIT offset in Hz
 
     // === SHARED STATE: Accessed from multiple tasks (Button/Encoder/Macro/Dispatch) ===
     // These fields are atomic to prevent data races and torn reads: command handlers
@@ -589,66 +575,6 @@ struct RadioState {
         return currentRxVfo.load(std::memory_order_relaxed) == 0 ? vfoAFrequency.load(std::memory_order_relaxed)
                                                                  : vfoBFrequency.load(std::memory_order_relaxed);
     }
-
-    /**
-         * @brief TX ownership management methods for mutual exclusion
-         */
-
-    // TX timeout in microseconds (30 seconds)
-    static constexpr uint64_t TX_TIMEOUT_US = uint64_t{30} * 1000 * 1000;
-
-    /**
-         * @brief Try to acquire TX ownership
-         * @param source CommandSource requesting TX
-         * @param currentTime Current timestamp in microseconds
-         * @return true if TX was acquired successfully
-         */
-    bool tryAcquireTx(CommandSource source, uint64_t currentTime, std::optional<TransmitMode> mode = std::nullopt);
-
-    /**
-         * @brief Release TX ownership
-         * @param source CommandSource releasing TX
-         * @param currentTime Current timestamp in microseconds
-         * @return true if TX was released successfully
-         */
-    bool releaseTx(CommandSource source, uint64_t currentTime);
-
-    /**
-         * @brief Force release TX (for timeouts or disconnects)
-         * @param currentTime Current timestamp in microseconds
-         * @return true if TX was released
-         */
-    bool forceReleaseTx(uint64_t currentTime);
-
-    /**
-         * @brief Check if TX has timed out
-         * @param currentTime Current timestamp in microseconds
-         * @return true if TX should be released due to timeout
-         */
-    bool isTxTimedOut(const uint64_t currentTime) const
-    {
-        if (!isTx.load(std::memory_order_relaxed)) return false;
-        const uint64_t activationTime = txActivationTime.load(std::memory_order_relaxed);
-        return activationTime > 0 && (currentTime - activationTime) > TX_TIMEOUT_US;
-    }
-
-    /**
-         * @brief Get current TX owner
-         * @return CommandSource that owns TX, or -1 if none
-         */
-    int getTxOwner() const { return txOwner.load(std::memory_order_relaxed); }
-
-    // Control lease constants and helpers
-    // Short lease: during an active encoder turn it is refreshed every ~15 ms (live update)
-    // with the final update within 50 ms of the last edge, so 250 ms never expires mid-gesture.
-    // Gesture-end now releases the lease explicitly (EncoderHandler); this is the safety-net
-    // ceiling if a release is ever missed. Do not go below ~120 ms. Was 1.5 s.
-    static constexpr uint64_t CONTROL_LEASE_DURATION_US = 250000ULL; // 250 ms default lease window
-
-    bool tryAcquireControlLease(CommandSource source, int priority, uint64_t currentTime, uint64_t leaseDurationUs);
-    void releaseControlLease(CommandSource source);
-    void forceReleaseControlLease();
-    int getControlLeaseOwner() const { return controlLeaseOwner.load(); }
 };
 
 } // namespace radio

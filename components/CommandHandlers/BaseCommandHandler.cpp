@@ -482,7 +482,7 @@ bool BaseCommandHandler::handleLocalQueryStandard(const RadioCommand &command, I
         // During transmission, respond from known state without a radio round-trip.
         // Without a cached value the state is a default, not the radio's: fall
         // through and forward the query like any other cache miss.
-        if (state.isTx.load() && hasCachedValue) {
+        if (state.transmitOwnership.isTransmitting() && hasCachedValue) {
             const std::string response = buildResponse(state);
             respondToSource(command, response, usbSerial, radioManager);
             ESP_LOGD(BaseCommandHandler::TAG, "TX Mode: Responding with current state for %.*s",

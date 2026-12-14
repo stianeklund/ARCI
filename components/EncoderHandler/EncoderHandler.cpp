@@ -412,7 +412,7 @@ void EncoderHandler::task(const bool movementDetected)
             m_isTuning = true; // Set local tuning flag
             // Latch active VFO at start of turn; remain constant during this turn
             // Active VFO = TX VFO when transmitting, RX VFO when receiving
-            const bool isTxActive = state.isTx.load();
+            const bool isTxActive = state.transmitOwnership.isTransmitting();
             m_cachedTuneVfo = isTxActive ? (int8_t)state.currentTxVfo.load() : (int8_t)state.currentRxVfo.load();
             ENCODER_LOGD("Local tuning started (VFO %c, %s mode)", m_cachedTuneVfo == 1 ? 'B' : 'A',
                          isTxActive ? "TX" : "RX");
@@ -446,7 +446,7 @@ void EncoderHandler::task(const bool movementDetected)
         const auto &state = m_radioManager->getState();
 
         // Snapshot frequently-read radio state once to reduce redundant atomic loads
-        const bool isTxActive = state.isTx.load();
+        const bool isTxActive = state.transmitOwnership.isTransmitting();
         const uint8_t currentRxVfo = state.currentRxVfo.load();
         const uint8_t currentTxVfo = state.currentTxVfo.load();
         const uint64_t vfoAFreq = state.vfoAFrequency.load();
