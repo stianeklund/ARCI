@@ -974,7 +974,9 @@
         "id": "P14",
         "width": 2,
         "type": "number",
-        "description": "Tone/CTCSS frequency index (see TN/CN)"
+        "min": 0,
+        "max": 42,
+        "description": "Tone index (TN) when Off or Tone is selected; CTCSS index (CN) when CTCSS is selected. Cross Tone transmits on TN and receives on CN; the manual does not specify which index P14 reports in this mode."
       },
       {
         "id": "P15",

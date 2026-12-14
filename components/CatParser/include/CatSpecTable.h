@@ -365,7 +365,7 @@ inline constexpr std::array<ParamSpec, 15> IF_PARAMS{{
     {"P11", ParamType::Digits, 1, 1, 0, 0, ""},
     {"P12", ParamType::Enum, 1, 1, 0, 0, "01"},
     {"P13", ParamType::Enum, 1, 1, 0, 0, "0123"},
-    {"P14", ParamType::Digits, 2, 2, 0, 0, ""},
+    {"P14", ParamType::Number, 2, 2, 0, 42, ""},
     {"P15", ParamType::Const, 1, 1, 0, 0, "0"},
 }};
 inline constexpr std::array<Form, 2> IF_FORMS{{
