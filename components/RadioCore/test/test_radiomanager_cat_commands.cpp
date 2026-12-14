@@ -3055,6 +3055,62 @@ void test_if_p14_follows_tone_function()
     tearDownTestRadioManager();
 }
 
+// VS0 is stored only from the radio's answers: a start can be refused (AI off, not in
+// VFO mode, transmitting), so a set is forwarded and read back, never assumed.
+void test_vs0_status_follows_radio_answers()
+{
+    setUpTestRadioManager();
+    auto &state = testRadioManager->getState();
+    state.memory.visualScan.store(radio::VisualScan::Off);
+
+    testRadioManager->getLocalCATHandler().parseMessage("VS01;");
+    const bool forwarded = sentTo(mockRadioSerial.sentMessages, "VS01;");
+    const bool readBack = sentTo(mockRadioSerial.sentMessages, "VS0;");
+    const bool setNotStored = state.memory.visualScan.load() == radio::VisualScan::Off;
+
+    testRadioManager->getRemoteCATHandler().parseMessage("VS02;");
+    const bool pausedFromAnswer = state.memory.visualScan.load() == radio::VisualScan::Paused;
+
+    mockRadioSerial.clearSentMessages();
+    mockUsbSerial.clearSentMessages();
+    testRadioManager->getLocalCATHandler().parseMessage("VS0;");
+    const bool servedLocally = sentTo(mockUsbSerial.sentMessages, "VS02;");
+    const bool askedRadio = sentTo(mockRadioSerial.sentMessages, "VS0;");
+
+    testRadioManager->getRemoteCATHandler().parseMessage("VS03;");
+    const bool restartNotAStatus = state.memory.visualScan.load() == radio::VisualScan::Paused;
+
+    state.memory.visualScan.store(radio::VisualScan::Off);
+    TEST_ASSERT_TRUE_MESSAGE(forwarded, "VS01 must reach the radio");
+    TEST_ASSERT_TRUE_MESSAGE(readBack, "a VS0 set must be read back with VS0;");
+    TEST_ASSERT_TRUE_MESSAGE(setNotStored, "a VS0 set must not change the stored status");
+    TEST_ASSERT_TRUE_MESSAGE(pausedFromAnswer, "VS02 answer stores Paused");
+    TEST_ASSERT_TRUE_MESSAGE(servedLocally, "VS0; is answered from the stored status");
+    TEST_ASSERT_FALSE_MESSAGE(askedRadio, "a fresh VS0 status needs no radio query");
+    TEST_ASSERT_TRUE_MESSAGE(restartNotAStatus, "VS03 (restart) is not a status and is not stored");
+    tearDownTestRadioManager();
+}
+
+// The radio turns Visual Scan off at power-off.
+void test_vs0_status_cleared_at_power_off()
+{
+    setUpTestRadioManager();
+    auto &state = testRadioManager->getState();
+    const bool previousPowerOn = state.powerOn.load();
+    state.powerOn.store(true);
+    state.memory.visualScan.store(radio::VisualScan::On);
+
+    testRadioManager->updatePowerState(false);
+    const bool cleared = state.memory.visualScan.load() == radio::VisualScan::Off;
+    const bool known = state.commandCache.get("VS0") != 0;
+
+    state.powerOn.store(previousPowerOn);
+    state.memory.visualScan.store(radio::VisualScan::Off);
+    TEST_ASSERT_TRUE_MESSAGE(cleared, "power-off must clear the Visual Scan status");
+    TEST_ASSERT_TRUE_MESSAGE(known, "the cleared status is known, not stale");
+    tearDownTestRadioManager();
+}
+
 // Background producers (boot sequence, transverter sync) may only enqueue while
 // more than RadioTxScheduler::INTERACTIVE_RESERVE slots are free.
 void test_background_tx_headroom_leaves_interactive_reserve()
@@ -3708,6 +3764,8 @@ extern "C" void run_radiomanager_cat_tests(void)
     RUN_TEST(test_ct_query_is_answered);
     RUN_TEST(test_if_tone_function_feeds_to_and_ct);
     RUN_TEST(test_if_p14_follows_tone_function);
+    RUN_TEST(test_vs0_status_follows_radio_answers);
+    RUN_TEST(test_vs0_status_cleared_at_power_off);
 
     // Radio-TX background backpressure
     RUN_TEST(test_background_tx_headroom_leaves_interactive_reserve);

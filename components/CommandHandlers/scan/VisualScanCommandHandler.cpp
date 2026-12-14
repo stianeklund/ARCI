@@ -2,6 +2,7 @@
 #include "CatSetFrame.h"
 #include "RadioManager.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 
 namespace radio {
 
@@ -52,13 +53,10 @@ bool VisualScanCommandHandler::handleVS0(const RadioCommand &command, ISerialCha
 {
     // VS0 - Visual Scan start/stop/pause status
     if (isQuery(command)) {
-        if (shouldSendToRadio(command)) {
-            sendQuery(radioSerial, radioManager, "VS0", buildCommand("VS0"));
-        } else {
-            std::string response = "VS00;"; // Default to OFF
-            respondToSource(command, response, usbSerial, radioManager);
-        }
-        return true;
+        return handleLocalQueryStandard(
+            command, radioSerial, usbSerial, radioManager, "VS0", TTL_STATUS, [](const RadioState &st) {
+                return buildCommand("VS0", std::to_string(static_cast<int>(st.memory.visualScan.load())));
+            });
     }
 
     if (isSet(command)) {
@@ -70,8 +68,11 @@ bool VisualScanCommandHandler::handleVS0(const RadioCommand &command, ISerialCha
         }
         const int status = static_cast<int>(fields->number(0)); // 0-3 per spec
 
+        // The radio refuses a start with AI off, outside VFO mode or while transmitting,
+        // so the status is not stored here: read it back and store the answer.
         if (shouldSendToRadio(command)) {
             sendToRadio(radioSerial, frame->view());
+            sendQuery(radioSerial, radioManager, "VS0", buildCommand("VS0"));
         }
 
         const char *statusStr[] = {"OFF", "ON", "Pause", "Restart"};
@@ -80,8 +81,11 @@ bool VisualScanCommandHandler::handleVS0(const RadioCommand &command, ISerialCha
     }
 
     if (command.type == CommandType::Answer) {
-        int status = parseVS0Status(command);
-        if (status >= VS0_OFF && status <= VS0_RESTART) {
+        const int status = parseVS0Status(command);
+        if (const auto visualScan = visualScanFromAnswer(status)) {
+            auto &state = radioManager.getState();
+            state.memory.visualScan.store(*visualScan);
+            state.commandCache.record("VS0", esp_timer_get_time());
             ESP_LOGD(TAG, "Visual scan status from radio: %d", status);
 
             // Route answer response

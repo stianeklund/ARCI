@@ -4,6 +4,7 @@
 #include <atomic>
 #include <cstdint>
 #include "ToneFunction.h"
+#include "VisualScan.h"
 
 namespace radio {
 
@@ -95,12 +96,15 @@ struct MeterMirror {
     std::atomic<int> meterAlc{0};      // ALC meter value
 };
 
-// Memory channels, quick memory and scan (MC/QR/SC)
+// Memory channels, quick memory and scan (MC/QR/SC/VS0)
 struct MemoryMirror {
     std::atomic<uint16_t> memoryChannel{0};      // Current memory channel
     std::atomic<bool> quickMemoryEnabled{false}; // Quick memory enabled
     std::atomic<uint8_t> quickMemoryChannel{0};  // Quick memory channel 0-9
     std::atomic<uint8_t> scanStatus{0};          // Scan status
+    // Written only from the radio's VS0 answers (a set can be refused) and reset at
+    // power-off; read by local VS0 answers and the panel's band/VFO/TX keys.
+    std::atomic<VisualScan> visualScan{VisualScan::Off};
 };
 
 } // namespace radio
