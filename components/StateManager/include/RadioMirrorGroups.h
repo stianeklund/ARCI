@@ -3,6 +3,7 @@
 #include <array>
 #include <atomic>
 #include <cstdint>
+#include "ToneFunction.h"
 
 namespace radio {
 
@@ -87,10 +88,11 @@ struct CwMirror {
     std::atomic<int> cwBreakInDelay{0}; // CW break-in delay
 };
 
-// Tone and CTCSS (TO/TN/CN)
+// Tone and CTCSS (TO/CT/TN/CN and IF P13/P14)
 struct ToneMirror {
-    std::atomic<uint8_t> toneFrequency{0}; // Tone frequency
-    std::atomic<int> toneState{0};         // Tone state
+    std::atomic<uint8_t> toneFrequency{0};                 // Tone frequency index (TN, 00-42)
+    std::atomic<uint8_t> ctcssFrequency{0};                // CTCSS frequency index (CN, 00-42)
+    std::atomic<ToneFunction> function{ToneFunction::Off}; // Tone / CTCSS / Cross Tone; see ToneFunction.h
 };
 
 // Meters (RM/SM)

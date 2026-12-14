@@ -679,21 +679,37 @@ bool StatusInfoCommandHandler::handleIF(const RadioCommand &command, ISerialChan
                 radioManager.updateSplitEnabled(split);
             }
 
-            // P13: Tone status
+            // P13: tone function (off / Tone / CTCSS / Cross Tone)
+            std::optional<ToneFunction> frameToneFunction;
             if (std::string toneStr = ifStr(12); !toneStr.empty()) {
-                if (const auto toneStatus = cat::ParserUtils::parseNumber<int>(toneStr)) {
-                    state.tone.toneState = *toneStatus;
+                const auto p13 = cat::ParserUtils::parseNumber<int>(toneStr);
+                frameToneFunction = p13 ? toneFunctionFromIf(*p13) : std::nullopt;
+                if (frameToneFunction) {
+                    state.tone.function.store(*frameToneFunction);
+                    const uint64_t nowUs = esp_timer_get_time();
+                    state.commandCache.record("TO", nowUs);
+                    state.commandCache.record("CT", nowUs);
                 } else {
                     ESP_LOGW(TAG, "IF answer: invalid tone status field '%s'", toneStr.c_str());
                 }
             }
 
-            // P14: Tone frequency index
+            // P14: frequency index of the Tone or CTCSS frequency, chosen by this frame's P13
             if (std::string toneFreqStr = ifStr(13); !toneFreqStr.empty()) {
-                if (const auto toneFreq = cat::ParserUtils::parseNumber<int>(toneFreqStr)) {
-                    state.tone.toneFrequency = *toneFreq;
+                const auto index = cat::ParserUtils::parseNumber<int>(toneFreqStr);
+                if (index && *index >= 0 && *index <= 42 && frameToneFunction) {
+                    switch (ifToneFrequency(*frameToneFunction)) {
+                    case IfToneFrequency::Tone:
+                        state.tone.toneFrequency.store(static_cast<uint8_t>(*index));
+                        break;
+                    case IfToneFrequency::Ctcss:
+                        state.tone.ctcssFrequency.store(static_cast<uint8_t>(*index));
+                        break;
+                    case IfToneFrequency::Unspecified:
+                        break;
+                    }
                 } else {
-                    ESP_LOGW(TAG, "IF answer: invalid tone frequency field '%s'", toneFreqStr.c_str());
+                    ESP_LOGW(TAG, "IF answer: cannot apply tone frequency field '%s'", toneFreqStr.c_str());
                 }
             }
 
@@ -873,16 +889,15 @@ std::string StatusInfoCommandHandler::formatIFResponse(const RadioState &state)
 
     response.push_back(state.vfo.split.load() ? '1' : '0');
 
-    // P13: tone state 0-3
-    response.push_back(singleDigitField(state.tone.toneState.load(), 3));
+    // P13: tone function 0-3
+    const ToneFunction function = state.tone.function.load();
+    response.push_back(singleDigitField(ifValue(function), 3));
 
-    int toneIdx = state.tone.toneFrequency;
-    if (toneIdx < 0) {
-        toneIdx = 0;
-    } else if (toneIdx > 99) {
-        toneIdx = 99;
-    }
-    appendZeroPadded(response, static_cast<uint64_t>(toneIdx), 2);
+    // P14: the CTCSS frequency while CTCSS is on, otherwise the Tone frequency
+    // (use the transmit Tone index for synthesized Cross Tone replies).
+    const int toneIdx = ifToneFrequency(function) == IfToneFrequency::Ctcss ? state.tone.ctcssFrequency.load()
+                                                                            : state.tone.toneFrequency.load();
+    appendZeroPadded(response, static_cast<uint64_t>(std::min(toneIdx, 42)), 2);
 
     response.push_back('0');
     response.push_back(';');

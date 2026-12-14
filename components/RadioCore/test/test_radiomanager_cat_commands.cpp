@@ -13,6 +13,7 @@
 #include "include/CATTestUtils.h"
 #include "DropLogThrottle.h"
 #include "InterfaceSystemCommandHandler.h"
+#include "StatusInfoCommandHandler.h"
 #include "RadioTxCoalescer.h"
 #include "RadioTxBarrier.h"
 #include "RadioTxScheduler.h"
@@ -2955,6 +2956,105 @@ void test_macro_query_is_logged_as_sent_to_radio()
     tearDownTestRadioManager();
 }
 
+// IF answer frame with the given P13 (tone function) and P14 (frequency index);
+// everything else idle on 14.150 MHz USB
+std::string ifAnswerWithToneFunction(const char p13, const char *p14 = "08")
+{
+    return std::string("IF00014150000     +00000000020000") + p13 + p14 + "0;";
+}
+
+// CT; from a CAT client used to get no answer at all: neither a cached reply nor a
+// radio query.
+void test_ct_query_is_answered()
+{
+    setUpTestRadioManager();
+    testRadioManager->getState().queryTracker.clear();
+
+    testRadioManager->getLocalCATHandler().parseMessage("CT;");
+    const bool askedRadio = sentTo(mockRadioSerial.sentMessages, "CT;");
+
+    mockUsbSerial.clearSentMessages();
+    testRadioManager->getRemoteCATHandler().parseMessage("CT1;");
+    const bool answerForwarded = sentTo(mockUsbSerial.sentMessages, "CT1;");
+
+    mockRadioSerial.clearSentMessages();
+    mockUsbSerial.clearSentMessages();
+    testRadioManager->getLocalCATHandler().parseMessage("CT;");
+    const bool servedFromCache = sentTo(mockUsbSerial.sentMessages, "CT1;");
+    const bool askedAgain = sentTo(mockRadioSerial.sentMessages, "CT;");
+
+    TEST_ASSERT_TRUE_MESSAGE(askedRadio, "cold CT; must be sent to the radio");
+    TEST_ASSERT_TRUE_MESSAGE(answerForwarded, "the radio's CT answer must reach the client that asked");
+    TEST_ASSERT_TRUE_MESSAGE(servedFromCache, "a fresh CT; must be answered from the cache");
+    TEST_ASSERT_FALSE(askedAgain);
+    tearDownTestRadioManager();
+}
+
+// IF P13 is the combined tone function (0 off, 1 Tone, 2 CTCSS, 3 Cross Tone). It used
+// to be stored in TO's on/off mirror, so TO; could answer an invalid TO2;.
+void test_if_tone_function_feeds_to_and_ct()
+{
+    setUpTestRadioManager();
+    auto &state = testRadioManager->getState();
+
+    testRadioManager->getRemoteCATHandler().parseMessage(ifAnswerWithToneFunction('2').c_str());
+    const bool ctcssFromIf = state.tone.function.load() == radio::ToneFunction::Ctcss;
+    mockUsbSerial.clearSentMessages();
+    testRadioManager->getLocalCATHandler().parseMessage("TO;");
+    const bool toReportsOff = sentTo(mockUsbSerial.sentMessages, "TO0;");
+
+    testRadioManager->getLocalCATHandler().parseMessage("TO1;");
+    const bool toneAfterTo1 = state.tone.function.load() == radio::ToneFunction::Tone;
+    const std::string ifFrame = radio::StatusInfoCommandHandler::formatIFResponse(state);
+
+    mockRadioSerial.clearSentMessages();
+    mockUsbSerial.clearSentMessages();
+    testRadioManager->getLocalCATHandler().parseMessage("CT;");
+    const bool ctReportsOff = sentTo(mockUsbSerial.sentMessages, "CT0;");
+
+    testRadioManager->getLocalCATHandler().parseMessage("CT0;");
+    const bool toneKeptByCt0 = state.tone.function.load() == radio::ToneFunction::Tone;
+
+    TEST_ASSERT_TRUE_MESSAGE(ctcssFromIf, "IF P13=2 is CTCSS");
+    TEST_ASSERT_TRUE_MESSAGE(toReportsOff, "CTCSS is not Tone: TO; must report TO0;");
+    TEST_ASSERT_TRUE(toneAfterTo1);
+    TEST_ASSERT_EQUAL_CHAR_MESSAGE('1', ifFrame[33], "local IF P13 must report Tone");
+    TEST_ASSERT_TRUE_MESSAGE(ctReportsOff, "TO1 turned CTCSS off: CT; answers CT0 from the cache");
+    TEST_ASSERT_TRUE_MESSAGE(toneKeptByCt0, "CT0 must not turn Tone off");
+    tearDownTestRadioManager();
+}
+
+// TN (Tone frequency) and CN (CTCSS frequency) are separate settings. IF P14 carries
+// the one P13 selects: Tone frequency when off or Tone, CTCSS frequency when CTCSS,
+// and is not decoded for Cross Tone.
+void test_if_p14_follows_tone_function()
+{
+    setUpTestRadioManager();
+    auto &tone = testRadioManager->getState().tone;
+    testRadioManager->getLocalCATHandler().parseMessage("TN08;");
+    testRadioManager->getLocalCATHandler().parseMessage("CN12;");
+    const bool cnKeptTn = tone.toneFrequency.load() == 8 && tone.ctcssFrequency.load() == 12;
+
+    testRadioManager->getRemoteCATHandler().parseMessage(ifAnswerWithToneFunction('2', "20").c_str());
+    const bool ctcssUpdated = tone.ctcssFrequency.load() == 20 && tone.toneFrequency.load() == 8;
+    const std::string ctcssFrame = radio::StatusInfoCommandHandler::formatIFResponse(testRadioManager->getState());
+
+    testRadioManager->getRemoteCATHandler().parseMessage(ifAnswerWithToneFunction('1', "05").c_str());
+    const bool toneUpdated = tone.toneFrequency.load() == 5 && tone.ctcssFrequency.load() == 20;
+
+    testRadioManager->getRemoteCATHandler().parseMessage(ifAnswerWithToneFunction('3', "33").c_str());
+    const bool crossToneIgnored = tone.toneFrequency.load() == 5 && tone.ctcssFrequency.load() == 20;
+    const std::string crossFrame = radio::StatusInfoCommandHandler::formatIFResponse(testRadioManager->getState());
+
+    TEST_ASSERT_TRUE_MESSAGE(cnKeptTn, "CN must not overwrite the Tone frequency");
+    TEST_ASSERT_TRUE_MESSAGE(ctcssUpdated, "P13=2: P14 is the CTCSS frequency");
+    TEST_ASSERT_EQUAL_STRING_MESSAGE("20", ctcssFrame.substr(34, 2).c_str(), "local IF P14 is CN while CTCSS is on");
+    TEST_ASSERT_TRUE_MESSAGE(toneUpdated, "P13=1: P14 is the Tone frequency");
+    TEST_ASSERT_TRUE_MESSAGE(crossToneIgnored, "P13=3: P14 is not decoded");
+    TEST_ASSERT_EQUAL_STRING_MESSAGE("05", crossFrame.substr(34, 2).c_str(), "Cross Tone reports the Tone frequency");
+    tearDownTestRadioManager();
+}
+
 // Background producers (boot sequence, transverter sync) may only enqueue while
 // more than RadioTxScheduler::INTERACTIVE_RESERVE slots are free.
 void test_background_tx_headroom_leaves_interactive_reserve()
@@ -3605,6 +3705,9 @@ extern "C" void run_radiomanager_cat_tests(void)
     RUN_TEST(test_macro_ex_read_does_not_reach_ai_client);
     RUN_TEST(test_question_mark_without_ring_entry_is_suppressed);
     RUN_TEST(test_macro_query_is_logged_as_sent_to_radio);
+    RUN_TEST(test_ct_query_is_answered);
+    RUN_TEST(test_if_tone_function_feeds_to_and_ct);
+    RUN_TEST(test_if_p14_follows_tone_function);
 
     // Radio-TX background backpressure
     RUN_TEST(test_background_tx_headroom_leaves_interactive_reserve);

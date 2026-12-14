@@ -2062,7 +2062,7 @@ void test_c2_if_local_frame_fields_are_fixed_width()
     testRadioManager->updateVfoAFrequency(7'100'000ULL);
     state.memory.memoryChannel.store(0);
     state.vfo.mode.store(-1);
-    state.tone.toneState.store(7);
+    state.tone.function.store(static_cast<ToneFunction>(7));
 
     const std::string frame = StatusInfoCommandHandler::formatIFResponse(state);
 
