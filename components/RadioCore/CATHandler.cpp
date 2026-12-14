@@ -15,7 +15,7 @@ CATHandler::CATHandler(CommandDispatcher &dispatcher, RadioManager &manager, ISe
     ESP_LOGD(CATHandler::TAG, "CATHandler initialized in %.*s mode", static_cast<int>(name.size()), name.data());
 
     // Set error callback (string_view to avoid copies)
-    unifiedParser_.setErrorCallback([this](std::string_view error) { this->reportError(error); });
+    unifiedParser_.setErrorCallback([this](const std::string_view error) { this->reportError(error); });
 }
 
 CATHandler::~CATHandler() = default;
@@ -40,7 +40,7 @@ bool CATHandler::parseMessage(const std::string_view message)
     return anyCommandHandled;
 }
 
-void CATHandler::reportError(std::string_view error) const
+void CATHandler::reportError(const std::string_view error) const
 {
     const char *sourceStr = source_ == CommandSource::UsbCdc0   ? "Usb0"
                             : source_ == CommandSource::UsbCdc1 ? "Usb1"

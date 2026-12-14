@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <optional>
@@ -472,7 +473,7 @@ struct RadioState {
             };
             std::array<Entry, SLOTS> entries{};
 
-            static uint16_t cmdHash(std::string_view cmd)
+            static uint16_t cmdHash(const std::string_view cmd)
             {
                 if (cmd.size() < 2) return 0;
                 return (static_cast<uint16_t>(static_cast<unsigned char>(cmd[0])) << 8) |
@@ -484,7 +485,7 @@ struct RadioState {
             // fully saturated with live entries, overwrites the globally
             // oldest one so a burst of distinct queries can't wedge the
             // tracker (bounded, no allocation, no logging dependency).
-            void recordQuery(std::string_view cmd, uint64_t time)
+            void recordQuery(const std::string_view cmd, const uint64_t time)
             {
                 const uint16_t h = cmdHash(cmd);
                 int freeIdx = -1;
@@ -510,24 +511,24 @@ struct RadioState {
                 entries[idx].hash.store(h, std::memory_order_relaxed);
                 entries[idx].timestamp.store(time, std::memory_order_relaxed);
             }
-            bool wasRecentlyQueried(std::string_view cmd, uint64_t now) const
+
+            [[nodiscard]] bool wasRecentlyQueried(const std::string_view cmd, const uint64_t now) const
             {
                 const uint16_t h = cmdHash(cmd);
-                for (const auto &e : entries) {
-                    const uint16_t eh = e.hash.load(std::memory_order_relaxed);
-                    const uint64_t et = e.timestamp.load(std::memory_order_relaxed);
-                    if (eh == h && et > 0 && (now - et) < TTL_US) {
-                        return true;
-                    }
-                }
-                return false;
+
+                return std::ranges::any_of(entries, [h, now](const Entry &entry) {
+                    const uint16_t eh = entry.hash.load(std::memory_order_relaxed);
+                    const uint64_t et = entry.timestamp.load(std::memory_order_relaxed);
+                    return eh == h && et > 0 && (now - et) < TTL_US;
+                });
             }
-            void invalidate(std::string_view cmd)
+
+            void invalidate(const std::string_view cmd)
             {
                 const uint16_t h = cmdHash(cmd);
-                for (auto &e : entries) {
-                    if (e.hash.load(std::memory_order_relaxed) == h) {
-                        e.timestamp.store(0, std::memory_order_relaxed);
+                for (auto &[hash, timestamp] : entries) {
+                    if (hash.load(std::memory_order_relaxed) == h) {
+                        timestamp.store(0, std::memory_order_relaxed);
                     }
                 }
             }
@@ -624,10 +625,10 @@ struct RadioState {
          * @param currentTime Current timestamp in microseconds
          * @return true if TX should be released due to timeout
          */
-    bool isTxTimedOut(uint64_t currentTime) const
+    bool isTxTimedOut(const uint64_t currentTime) const
     {
         if (!isTx.load(std::memory_order_relaxed)) return false;
-        uint64_t activationTime = txActivationTime.load(std::memory_order_relaxed);
+        const uint64_t activationTime = txActivationTime.load(std::memory_order_relaxed);
         return activationTime > 0 && (currentTime - activationTime) > TX_TIMEOUT_US;
     }
 

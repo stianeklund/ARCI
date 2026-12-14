@@ -1,3 +1,4 @@
+// ReSharper disable CppUseDesignatedInitializers
 #include "ButtonHandler.h"
 
 #include <algorithm>

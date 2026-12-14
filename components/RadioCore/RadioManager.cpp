@@ -153,7 +153,7 @@ void RadioManager::setTcp1Bridge(tcp_cat_bridge::TcpCatBridge *bridge)
     }
 }
 
-void RadioManager::sendToSource(CommandSource src, std::string_view frames) const
+void RadioManager::sendToSource(const CommandSource src, const std::string_view frames) const
 {
     if (frames.empty()) return;
     switch (src) {
@@ -229,7 +229,7 @@ void RadioManager::setPanelLock(const bool locked, const CommandSource origin)
 }
 
 
-void RadioManager::sendRawRadioCommand(std::string_view command) const
+void RadioManager::sendRawRadioCommand(const std::string_view command) const
 {
     sendRadioCommand(command);
 }
@@ -519,7 +519,7 @@ void RadioManager::forceReleasePrimaryControl()
     state_.forceReleaseControlLease();
 }
 
-bool RadioManager::dispatchMessage(CATHandler &handler, std::string_view message) const
+bool RadioManager::dispatchMessage(CATHandler &handler, const std::string_view message) const
 {
     return dispatchMessageEx(handler, message) == DispatchOutcome::Handled;
 }

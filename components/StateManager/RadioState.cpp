@@ -59,10 +59,8 @@ bool RadioState::releaseTx(CommandSource source, uint64_t currentTime)
 {
     RtosLockGuard<RtosMutex> lock(txMutex);
 
-    int currentOwner = txOwner.load();
-
     // Only the owner (or forced release) can release TX
-    if (currentOwner != static_cast<int>(source)) {
+    if (int currentOwner = txOwner.load(); currentOwner != static_cast<int>(source)) {
         ESP_LOGW(TAG, "TX release denied: owned by source %d, requested by %d", currentOwner, static_cast<int>(source));
         return false;
     }
@@ -77,7 +75,7 @@ bool RadioState::releaseTx(CommandSource source, uint64_t currentTime)
     return true;
 }
 
-bool RadioState::forceReleaseTx(uint64_t currentTime)
+bool RadioState::forceReleaseTx(const uint64_t currentTime)
 {
     RtosLockGuard<RtosMutex> lock(txMutex);
 
@@ -85,7 +83,7 @@ bool RadioState::forceReleaseTx(uint64_t currentTime)
         return false; // Nothing to release
     }
 
-    int currentOwner = txOwner.load();
+    const int currentOwner = txOwner.load();
 
     // Force release TX ownership
     txOwner.store(-1);
@@ -97,7 +95,7 @@ bool RadioState::forceReleaseTx(uint64_t currentTime)
     return true;
 }
 
-RadioState::InterfaceForwardState &RadioState::accessForwardState(CommandSource sink) const
+RadioState::InterfaceForwardState &RadioState::accessForwardState(const CommandSource sink) const
 {
     // Members are declared mutable, so direct access from const method is valid
     switch (sink) {
@@ -117,8 +115,8 @@ RadioState::InterfaceForwardState &RadioState::accessForwardState(CommandSource 
     }
 }
 
-bool RadioState::tryAcquireControlLease(CommandSource source, int priority, uint64_t currentTime,
-                                        uint64_t leaseDurationUs)
+bool RadioState::tryAcquireControlLease(CommandSource source, const int priority, const uint64_t currentTime,
+                                        const uint64_t leaseDurationUs)
 {
     RtosLockGuard<RtosMutex> lock(controlLeaseMutex);
 
@@ -130,8 +128,7 @@ bool RadioState::tryAcquireControlLease(CommandSource source, int priority, uint
         return true;
     }
 
-    const bool expired = currentOwner == -1 || currentExpiry == 0 || currentExpiry <= currentTime;
-    if (expired) {
+    if (currentOwner == -1 || currentExpiry == 0 || currentExpiry <= currentTime) {
         controlLeaseOwner.store(static_cast<int>(source), std::memory_order_relaxed);
         controlLeasePriority.store(priority, std::memory_order_relaxed);
         controlLeaseExpiry.store(currentTime + leaseDurationUs, std::memory_order_relaxed);
@@ -149,9 +146,8 @@ bool RadioState::tryAcquireControlLease(CommandSource source, int priority, uint
     // Allow equal-priority takeover when the current lease is nearly expired.
     // Scaled down with the shortened 250 ms lease so equal-priority USB/TCP pairs
     // (pri 3 / pri 2) cannot ping-pong ownership for most of the lease window.
-    constexpr uint64_t GRACE_THRESHOLD_US = 40000ULL; // 40 ms before expiry
-    if (priority == existingPriority && currentExpiry > currentTime &&
-        (currentExpiry - currentTime) <= GRACE_THRESHOLD_US) {
+    if (constexpr uint64_t GRACE_THRESHOLD_US = 40000ULL; priority == existingPriority && currentExpiry > currentTime &&
+                                                          (currentExpiry - currentTime) <= GRACE_THRESHOLD_US) {
         controlLeaseOwner.store(static_cast<int>(source), std::memory_order_relaxed);
         controlLeasePriority.store(priority, std::memory_order_relaxed);
         controlLeaseExpiry.store(currentTime + leaseDurationUs, std::memory_order_relaxed);

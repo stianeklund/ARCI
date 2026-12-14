@@ -39,7 +39,7 @@ menu "WiFi Configuration"
 
     config WIFI_AUTO_RECONNECT
         bool "Enable automatic reconnection"
-        default true
+        default y
         help
             Automatically attempt to reconnect when WiFi connection is lost.
             Recommended for reliable operation.
