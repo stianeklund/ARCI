@@ -29,7 +29,7 @@ struct AutoModeChannel {
      * With ~170 max entries (72 commands + up to 100 EX menus), load factor is
      * ~66% giving average probe length of ~1.5 with linear probing.
      *
-     * Memory: ~4 KB per instance vs ~18 KB for the old flat array.
+     * Memory: 2 KB per instance (256 slots of one 64-bit word each).
      */
 class CommandTimestampTracker {
 private:
@@ -172,10 +172,6 @@ public:
     }
 };
 
-// Compatibility aliases for existing code
-using CommandTimestamps = CommandTimestampTracker;
-using SentQueryTracker = CommandTimestampTracker;
-
 /**
      * @brief UI control types for panel-display interaction
      * These define which parameter is being adjusted via the UI overlay
@@ -251,82 +247,61 @@ struct UIState {
 /**
      * @brief Single authoritative data model for all radio state
      *
-     * Optimized layout:
-     * - Cache-line aligned for hot-path fields (frequencies, mode, TX state)
-     * - Grouped by access pattern to minimize cache misses
-     * - Packed to minimize padding (8-byte atomics first, then smaller types)
-     * - Non-atomic for fields that don't require thread-safety
+     * Lives in internal SRAM, which the ESP32-S3 CPU reads without a data cache, so
+     * member order carries no performance meaning: fields are grouped by topic only.
      **/
 
-struct alignas(64) RadioState // Align to cache line boundary (64 bytes on ESP32-S3)
-{
-    // === HOT PATH: Cache Line 0 (frequently accessed during command processing) ===
-    // Group most-accessed fields together for optimal cache utilization
+struct RadioState {
+    // VFO frequencies in Hz (FA/FB/IF)
+    std::atomic<uint64_t> vfoAFrequency{0};
+    std::atomic<uint64_t> vfoBFrequency{0};
 
-    // VFO frequencies (in Hz) - accessed on every FA/FB/IF command (~40% of traffic)
-    std::atomic<uint64_t> vfoAFrequency{0}; // Offset 0
-    std::atomic<uint64_t> vfoBFrequency{0}; // Offset 8
-
-    // Timestamps for TTL caching (accessed frequently)
-    std::atomic<uint64_t> lastVfoAUpdate{0}; // Offset 16
-    std::atomic<uint64_t> lastVfoBUpdate{0}; // Offset 24
-
-    // Mode and TX state (accessed on every MD/TX/RX command)
-    std::atomic<int8_t> mode{-1};                   // Offset 32 - Operating mode (LSB, USB, CW, etc.)
-    std::atomic<int8_t> dataMode{0};                // Offset 33 - Data mode setting
-    std::atomic<uint8_t> currentRxVfo{0};           // Offset 34 - Current receive VFO (FR command)
-    std::atomic<uint8_t> currentTxVfo{0};           // Offset 35 - Current transmit VFO (FT command)
-    std::atomic<uint8_t> splitSetting{0};           // Offset 36 - Split setting status (0=off, 1=in-progress)
-    std::atomic<bool> split{false};                 // Offset 37 - Split operation status
-    std::atomic<bool> isTx{false};                  // Offset 38 - Transmit status
-    std::atomic<bool> powerOn{false};               // Offset 39 - Radio power state
+    // Mode, VFO selection and TX state (MD/DA/FR/FT/TX/RX/PS)
+    std::atomic<int8_t> mode{-1};                   // Operating mode (LSB, USB, CW, etc.)
+    std::atomic<int8_t> dataMode{0};                // Data mode setting
+    std::atomic<uint8_t> currentRxVfo{0};           // Current receive VFO (FR command)
+    std::atomic<uint8_t> currentTxVfo{0};           // Current transmit VFO (FT command)
+    std::atomic<uint8_t> splitSetting{0};           // Split setting status (0=off, 1=in-progress)
+    std::atomic<bool> split{false};                 // Split operation status
+    std::atomic<bool> isTx{false};                  // Transmit status
+    std::atomic<bool> powerOn{false};               // Radio power state
     std::atomic<bool> powerStateEstablished{false}; // Has PS answer been received from radio?
 
-    // Pending state flags (accessed during command dispatch)
-    std::atomic<bool> vfoAFrequencyPending{false}; // Offset 40
-    std::atomic<bool> vfoBFrequencyPending{false}; // Offset 41
-    std::atomic<bool> modePending{false};          // Offset 42
-    std::atomic<bool> splitPending{false};         // Offset 43
-    std::atomic<bool> txPending{false};            // Offset 44
-    std::atomic<bool> isTuning{false};             // Offset 45 - Currently tuning flag
-    std::atomic<bool> radioConnected{false};       // Offset 46 - Physical radio connection status
-    uint8_t _padding0{0};                          // Offset 47 - Explicit padding for alignment
+    std::atomic<bool> isTuning{false};       // Currently tuning flag
+    std::atomic<bool> radioConnected{false}; // Physical radio connection status
 
-    std::atomic<uint64_t> vfoAPendingTime{0}; // Offset 48
-    std::atomic<uint64_t> vfoBPendingTime{0}; // Offset 56
-    // End of Cache Line 0 (64 bytes)
+    // Pending VFO sets awaiting radio confirmation
+    std::atomic<bool> vfoAFrequencyPending{false};
+    std::atomic<bool> vfoBFrequencyPending{false};
+    std::atomic<uint64_t> vfoAPendingTime{0};
+    std::atomic<uint64_t> vfoBPendingTime{0};
+    std::atomic<uint64_t> vfoAPendingValue{0};
+    std::atomic<uint64_t> vfoBPendingValue{0};
 
-    // === Cache Line 1: Continuation of hot-path state ===
-    std::atomic<uint64_t> vfoAPendingValue{0};             // Offset 64
-    std::atomic<uint64_t> vfoBPendingValue{0};             // Offset 72
-    std::atomic<uint64_t> tuningStopTime{0};               // Offset 80 - When tuning ended (for grace period)
-    std::atomic<uint64_t> lastButtonActivityTime{0};       // Offset 96
-    std::atomic<uint64_t> lastEncoderActivityTime{0};      // Offset 104
-    mutable std::atomic<uint64_t> lastUipsSendTime{0};     // UIPS1 debounce for display activity signaling
-    std::atomic<bool> displayAwake{true};                  // Display screensaver state (true = awake, false = asleep)
-    std::atomic<bool> displayCommunicationEnabled{true};   // Display communication enable/disable (UIDE command)
-    std::atomic<uint8_t> displayScreensaverTimeoutMin{15}; // Screensaver timeout in minutes (0 = disabled)
-    std::atomic<uint64_t> lastModeUpdate{0};               // Offset 120
-    std::atomic<uint64_t> lastSplitUpdate{0};              // Offset 120
-    // End of Cache Line 1 (128 bytes)
+    // Panel activity and display state
+    std::atomic<uint64_t> tuningStopTime{0}; // When tuning ended (for grace period)
+    std::atomic<uint64_t> lastButtonActivityTime{0};
+    std::atomic<uint64_t> lastEncoderActivityTime{0};
+    mutable std::atomic<uint64_t> lastUipsSendTime{0};   // UIPS1 debounce for display activity signaling
+    std::atomic<bool> displayAwake{true};                // Display screensaver state (true = awake, false = asleep)
+    std::atomic<bool> displayCommunicationEnabled{true}; // Display communication enable/disable (UIDE command)
 
-    // === Cache Line 2: AI modes and RIT/XIT ===
+    // AI modes and RIT/XIT
     // Physical radio AI mode as last reported (0, 2 or 4). AI_MODE_UNKNOWN until the
     // radio answers AI; so the first collector enforcement is not a false mismatch.
     // Every consumer tests for 2/4 explicitly, so unknown behaves like AI off.
     static constexpr uint8_t AI_MODE_UNKNOWN = 0xFF;
-    std::atomic<uint8_t> aiMode{AI_MODE_UNKNOWN}; // Offset 128
+    std::atomic<uint8_t> aiMode{AI_MODE_UNKNOWN};
 
-    // Per-CDC independent AI modes (grouped for cache efficiency)
-    std::atomic<uint8_t> usbCdc0AiMode{0}; // Offset 129 - USB CDC0 AI mode (0,1,2,4 per Kenwood variants)
-    std::atomic<uint8_t> usbCdc1AiMode{0}; // Offset 130 - USB CDC1 AI mode (0,1,2,4 per Kenwood variants)
-    std::atomic<uint8_t> tcp0AiMode{0};    // Offset 131 - TCP port 0 AI mode (0,1,2,4 per Kenwood variants)
-    std::atomic<uint8_t> tcp1AiMode{0};    // Offset 132 - TCP port 1 AI mode (0,1,2,4 per Kenwood variants)
-    std::atomic<uint8_t> displayAiMode{2}; // Offset 133 - Display AI mode (default AI2 for rapid updates)
-    std::atomic<bool> ritOn{false};        // Offset 134 - RIT enabled
-    std::atomic<bool> xitOn{false};        // Offset 135 - XIT enabled
-    std::atomic<bool> keepAlive{false};    // Offset 136 - Keep alive status
-    uint8_t _padding1{0};                  // Offset 137 - Padding to 8-byte boundary
+    // Per-interface independent AI modes
+    std::atomic<uint8_t> usbCdc0AiMode{0}; // USB CDC0 AI mode (0,1,2,4 per Kenwood variants)
+    std::atomic<uint8_t> usbCdc1AiMode{0}; // USB CDC1 AI mode (0,1,2,4 per Kenwood variants)
+    std::atomic<uint8_t> tcp0AiMode{0};    // TCP port 0 AI mode (0,1,2,4 per Kenwood variants)
+    std::atomic<uint8_t> tcp1AiMode{0};    // TCP port 1 AI mode (0,1,2,4 per Kenwood variants)
+    std::atomic<uint8_t> displayAiMode{2}; // Display AI mode (default AI2 for rapid updates)
+    std::atomic<bool> ritOn{false};        // RIT enabled
+    std::atomic<bool> xitOn{false};        // XIT enabled
+    std::atomic<bool> keepAlive{false};    // Keep alive status
 
     // Power-off debounce: timestamp when PS0 was requested locally
     // Used to ignore PS1 responses during radio power-down sequence (~2s window)
@@ -336,11 +311,10 @@ struct alignas(64) RadioState // Align to cache line boundary (64 bytes on ESP32
     std::atomic<uint64_t> lastAiCoordinationTime{0}; // Timestamp of last AI coordination (for debouncing)
     std::atomic<bool> macroInProgress{false};        // Flag indicating macro execution in progress
 
-    // TX control and offset values (continuation of Cache Line 2)
-    std::atomic<int> txOwner{-1};                // Offset 136 - CommandSource that owns TX (-1 = none)
+    // TX control and offset values
+    std::atomic<int> txOwner{-1};                // CommandSource that owns TX (-1 = none)
     std::atomic<int> ifShiftValue{0};            // IF shift value
     std::atomic<int32_t> ritXitOffset{0};        // RIT/XIT offset in Hz
-    uint32_t _padding2{0};                       // Padding
     std::atomic<uint64_t> txActivationTime{0};   // When TX was activated (microseconds)
     mutable RtosMutex txMutex;                   // Mutex for TX state changes
     std::atomic<int> controlLeaseOwner{-1};      // Control lease owner (-1 = none)
@@ -392,29 +366,21 @@ struct alignas(64) RadioState // Align to cache line boundary (64 bytes on ESP32
     std::atomic<uint64_t> afGainAdjustTime{0};  // When AF gain adjustment started
 
     // Other audio/processing settings (shared: written under dispatch, read/written by UI paths)
-    std::atomic<int> sideTone{0};                // Side tone setting
     std::atomic<int> processor{0};               // Processor setting
-    std::atomic<int> dataFilter{0};              // Data filter setting
     std::atomic<int> microphoneGain{0};          // Microphone gain
     std::atomic<int> txMonitorLevel{0};          // TX Monitor level
-    std::atomic<int> voxGain{0};                 // VOX gain level
     std::atomic<int> speechProcessorInLevel{0};  // Speech Processor input level
     std::atomic<int> speechProcessorOutLevel{0}; // Speech Processor output level
 
     // Tone and squelch settings
-    std::atomic<uint8_t> toneStatus{0};       // Tone status
     std::atomic<uint8_t> toneFrequency{0};    // Tone frequency
     std::atomic<int8_t> beatCancelMode{0};    // Beat Cancel mode (0=OFF, 1=BC1, 2=BC2)
     std::atomic<int> manualNotchFrequency{0}; // Manual notch frequency
     std::atomic<int> toneState{0};            // Tone state
 
     // Flags (atomic for cross-task access)
-    std::atomic<bool> busy{false};         // Busy status
-    std::atomic<bool> cwTune{false};       // CW Tune status
-    std::atomic<bool> morseDecoder{false}; // Morse code decoder status
-    std::atomic<bool> fineTune{false};     // Fine Tune status
-    std::atomic<bool> filterCutSelectHighNotLow{
-        true};                                   // Toggle for filter cut adjustment (true=high cut, false=low cut)
+    std::atomic<bool> cwTune{false};             // CW Tune status
+    std::atomic<bool> fineTune{false};           // Fine Tune status
     std::atomic<bool> panelLock{false};          // Panel lock status (accessed by ButtonHandler)
     std::atomic<bool> preAmplifier{false};       // Pre-amplifier
     std::atomic<bool> tfSet{false};              // TF-Set status
@@ -423,23 +389,20 @@ struct alignas(64) RadioState // Align to cache line boundary (64 bytes on ESP32
     std::atomic<uint8_t> quickMemoryChannel{0};  // Quick memory channel 0-9
 
     // Various settings (atomic: written under dispatch, read/written by Button/Encoder/UI paths)
-    std::atomic<int> morseDecoderThreshold{0}; // Morse code decoder threshold
-    std::atomic<int> carrierLevel{0};          // Carrier level
-    std::atomic<int> voxDelay{0};              // VOX delay in ms (VD)
-    std::atomic<int> ifFilter{0};              // IF Filter
+    std::atomic<int> carrierLevel{0}; // Carrier level
+    std::atomic<int> voxDelay{0};     // VOX delay in ms (VD)
+    std::atomic<int> ifFilter{0};     // IF Filter
     // Auto IF-filter follow on split+CW (UIFF). UI-synced with the display, session-only:
     // deliberately NOT NVS-persisted here (the display owns persistence), so it resets to
     // false on boot. Drives RadioManager::applyAutoFilterPolicy().
     std::atomic<bool> autoFilterBSplitCw{false};
     std::atomic<int> dspFilterBandwidth{0};   // DSP filter bandwidth (FW command for CW/FSK/FM)
-    std::atomic<int> fmNarrowMode{0};         // FM narrow mode (0=Normal, 1=Narrow)
     std::atomic<int> agcMode{0};              // AGC mode (0=OFF, 1=Slow, 2=Fast, 3=Restore)
     std::atomic<int> previousAgcMode{2};      // Previous non-OFF AGC mode for GC3 restore (default: Fast)
     std::atomic<int> agcTimeConstant{0};      // AGC time constant
     std::atomic<int> keyingSpeed{0};          // Keying speed
     std::atomic<int> vgs1Target{0};           // VGS-1 target
     std::atomic<int> vgs1Status{0};           // VGS-1 status
-    std::atomic<int> vgs1Time{0};             // VGS-1 time
     std::atomic<int> noiseBlanker{0};         // Noise Blanker
     std::atomic<int> noiseBlankerLevel{0};    // Noise Blanker level
     std::atomic<int> noiseReductionMode{0};   // Noise Reduction mode (0=OFF, 1=NR1, 2=NR2)
@@ -450,7 +413,6 @@ struct alignas(64) RadioState // Align to cache line boundary (64 bytes on ESP32
     std::atomic<int> playbackChannel{0};      // Playback channel
     std::array<int, 3> playbackQueue{};       // Playback queue (dispatch-only; array, not thread-critical)
     std::atomic<int> transmitPower{5};        // Transmit power (default 5W, minimum legal value)
-    uint64_t autoModeFrequency{0};            // Auto mode frequency (dispatch-only scratch, not shared)
     std::atomic<int> meterFunction{1};        // Meter function (1=SWR, 2=COMP, 3=ALC)
     std::atomic<int> meterSmRaw{0};           // S-meter dots from the SM answer, 0-30
     std::atomic<int> meterSwr{0};             // SWR meter value
@@ -464,31 +426,14 @@ struct alignas(64) RadioState // Align to cache line boundary (64 bytes on ESP32
     std::atomic<int> modeKey{0};              // Mode key
     std::atomic<int> visualScanStatus{0};     // Visual Scan status (0=OFF, 1=ON, 2=Pause)
 
-    std::array<char, 16> firmwareVersion{}; // Firmware version (fixed-size, e.g., "1.09")
-
-    // Auto Mode channels (large array - keep at end)
+    // Auto Mode channels (AS)
     std::array<AutoModeChannel, 32> autoModeChannels;
 
-    // Pending tracking for read-only commands (pack bools together)
-    std::atomic<bool> meterPending{false};        // Meter pending
-    std::atomic<bool> transmitInfoPending{false}; // Transmit info pending
-    std::atomic<bool> idPending{false};           // ID command
-    std::atomic<bool> fvPending{false};           // FV firmware version
-    std::atomic<bool> ifPending{false};           // IF information function
-    std::atomic<bool> mrPending{false};           // MR memory read
-    std::atomic<bool> riPending{false};           // RI receive info
-    std::atomic<bool> tyPending{false};           // TY radio type
-    std::atomic<bool> tcPending{false};           // TC transceiver control
-    std::atomic<bool> mePending{false};           // ME message status
-    std::atomic<bool> aiPending{false};           // AI auto information mode
-    std::atomic<bool> usbIdSent{false};           // Sent ID020; to USB after wakeup
-    std::atomic<bool> needsImmediatePoll{false};  // Flag to trigger immediate polling
-
     // Generic command timestamp cache for TTL-based query optimization
-    mutable CommandTimestamps commandCache;
+    mutable CommandTimestampTracker commandCache;
 
     // USB query tracking for CAT protocol compliance
-    mutable SentQueryTracker queryTracker;
+    mutable CommandTimestampTracker queryTracker;
 
     // Interface forwarding state (keep atomics for thread safety)
     struct InterfaceForwardState {
@@ -507,8 +452,8 @@ struct alignas(64) RadioState // Align to cache line boundary (64 bytes on ESP32
         // Lightweight per-interface query tracking for AI0 isolation.
         // Only queries from THIS interface are recorded here, so AI0 mode
         // can distinguish "I queried IF" from "the display queried IF".
-        // Uses a compact 16-slot table (~160 bytes) instead of the full
-        // CommandTimestampTracker (~18 KB) to stay within ESP32-S3 memory limits.
+        // Uses a compact 16-slot table instead of a full CommandTimestampTracker
+        // because there is one per interface.
         // Slots are found by a linear scan over all SLOTS entries rather than
         // direct cmdHash(cmd) % SLOTS indexing: two prefixes can share the low
         // 4 bits of that hash (e.g. "VD" and "MD" both land on the same slot),
@@ -622,29 +567,6 @@ struct alignas(64) RadioState // Align to cache line boundary (64 bytes on ESP32
     }
 
     /**
-         * @brief Get a snapshot of current VFO A frequency with pending status
-         */
-    struct FrequencyState {
-        uint64_t frequency;
-        bool isPending;
-        uint64_t lastUpdate;
-    };
-
-    FrequencyState getVfoAState() const
-    {
-        // Use relaxed ordering - these are independent reads for display purposes
-        return {vfoAFrequency.load(std::memory_order_relaxed), vfoAFrequencyPending.load(std::memory_order_relaxed),
-                lastVfoAUpdate.load(std::memory_order_relaxed)};
-    }
-
-    FrequencyState getVfoBState() const
-    {
-        // Use relaxed ordering - these are independent reads for display purposes
-        return {vfoBFrequency.load(std::memory_order_relaxed), vfoBFrequencyPending.load(std::memory_order_relaxed),
-                lastVfoBUpdate.load(std::memory_order_relaxed)};
-    }
-
-    /**
          * @brief Check if radio is in split mode based on VFO selection
          * @return true if RX and TX VFOs are different (split mode)
          */
@@ -654,70 +576,13 @@ struct alignas(64) RadioState // Align to cache line boundary (64 bytes on ESP32
     }
 
     /**
-         * @brief Get the current active VFO for receive
-         * @return 0 for VFO A, 1 for VFO B
-         */
-    uint8_t getCurrentRxVfo() const { return currentRxVfo.load(std::memory_order_relaxed); }
-
-    /**
-         * @brief Get the current active VFO for transmit
-         * @return 0 for VFO A, 1 for VFO B
-         */
-    uint8_t getCurrentTxVfo() const { return currentTxVfo.load(std::memory_order_relaxed); }
-
-    /**
          * @brief Get the frequency of the currently active receive VFO
          * @return Current RX frequency in Hz
          */
     uint64_t getCurrentRxFrequency() const
     {
-        return getCurrentRxVfo() == 0 ? vfoAFrequency.load(std::memory_order_relaxed)
-                                      : vfoBFrequency.load(std::memory_order_relaxed);
-    }
-
-    /**
-         * @brief Get the frequency of the currently active transmit VFO
-         * @return Current TX frequency in Hz
-         */
-    uint64_t getCurrentTxFrequency() const
-    {
-        return getCurrentTxVfo() == 0 ? vfoAFrequency.load(std::memory_order_relaxed)
-                                      : vfoBFrequency.load(std::memory_order_relaxed);
-    }
-
-    /**
-         * @brief Check if there was recent button activity within the specified time window
-         * @param currentTime Current timestamp in microseconds
-         * @param timeoutUs Timeout window in microseconds
-         * @return true if button was pressed within the timeout window
-         */
-    bool hasRecentButtonActivity(const uint64_t currentTime, const uint64_t timeoutUs) const
-    {
-        const uint64_t lastActivity = lastButtonActivityTime.load(std::memory_order_relaxed);
-        return lastActivity > 0 && (currentTime - lastActivity) < timeoutUs;
-    }
-
-    /**
-         * @brief Check if there was recent encoder activity within the specified time window
-         * @param currentTime Current timestamp in microseconds
-         * @param timeoutUs Timeout window in microseconds
-         * @return true if encoder was turned within the timeout window
-         */
-    bool hasRecentEncoderActivity(const uint64_t currentTime, const uint64_t timeoutUs) const
-    {
-        const uint64_t lastActivity = lastEncoderActivityTime.load(std::memory_order_relaxed);
-        return lastActivity > 0 && (currentTime - lastActivity) < timeoutUs;
-    }
-
-    /**
-         * @brief Check if there was any recent user activity (button or encoder)
-         * @param currentTime Current timestamp in microseconds
-         * @param timeoutUs Timeout window in microseconds
-         * @return true if any user activity occurred within the timeout window
-         */
-    bool hasRecentUserActivity(const uint64_t currentTime, const uint64_t timeoutUs) const
-    {
-        return hasRecentButtonActivity(currentTime, timeoutUs) || hasRecentEncoderActivity(currentTime, timeoutUs);
+        return currentRxVfo.load(std::memory_order_relaxed) == 0 ? vfoAFrequency.load(std::memory_order_relaxed)
+                                                                 : vfoBFrequency.load(std::memory_order_relaxed);
     }
 
     /**

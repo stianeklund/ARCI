@@ -242,13 +242,10 @@ bool StatusInfoCommandHandler::handleCommand(const RadioCommand &command, ISeria
         // Firmware version
         if (isQuery(command)) {
             // Fixed-answer: do not traverse RRC; always answer locally
-            const auto &state = radioManager.getState();
-            std::string ver;
 #ifdef CONFIG_RADIOCORE_EMULATE_TS2000
-            ver = "1.20";
+            const std::string ver = "1.20";
 #else
-            ver = (state.firmwareVersion[0] == '\0') ? std::string(CONFIG_RADIOCORE_FV_STRING)
-                                                     : std::string(state.firmwareVersion.data());
+            const std::string ver = CONFIG_RADIOCORE_FV_STRING;
 #endif
             respondToSource(command, buildCommand("FV", ver), usbSerial, radioManager);
             return true;
@@ -754,7 +751,6 @@ bool StatusInfoCommandHandler::handleIF(const RadioCommand &command, ISerialChan
             if (std::string toneStr = ifStr(12); !toneStr.empty()) {
                 if (const auto toneStatus = cat::ParserUtils::parseNumber<int>(toneStr)) {
                     state.toneState = *toneStatus;
-                    state.toneStatus = *toneStatus;
                 } else {
                     ESP_LOGW(TAG, "IF answer: invalid tone status field '%s'", toneStr.c_str());
                 }

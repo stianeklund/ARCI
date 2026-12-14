@@ -332,7 +332,7 @@ void PanelUiController::setFilterWidth(const int delta)
         width = stepFskBandwidthHz(state_.dspFilterBandwidth.load(), delta);
     } else if (mode == MODE_FM) {
         // FW0000 normal, FW0001 narrow.
-        width = state_.fmNarrowMode.load();
+        width = state_.dspFilterBandwidth.load();
         if (delta > 0 && width == 1) {
             width = 0;
         }

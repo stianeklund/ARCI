@@ -293,9 +293,6 @@ bool CwCommandHandler::handleCD0(const RadioCommand &command, ISerialChannel &ra
             return false;
         }
 
-        // Update local state
-        radioManager.getState().morseDecoder = enabled == 1;
-
         if (shouldSendToRadio(command)) {
             std::string cmdStr = buildCommand("CD0", std::to_string(enabled));
             sendToRadio(radioSerial, cmdStr);
@@ -307,9 +304,6 @@ bool CwCommandHandler::handleCD0(const RadioCommand &command, ISerialChannel &ra
 
     if (command.type == CommandType::Answer) {
         int enabled = getIntParam(command, 0, 0);
-        // Update local state from radio response
-        radioManager.getState().morseDecoder = enabled == 1;
-
         // Use unified routing for CD0 answers
         std::string response = buildCommand("CD0", std::to_string(enabled));
         routeAnswerResponse(command, response, usbSerial, radioManager);
@@ -338,9 +332,6 @@ bool CwCommandHandler::handleCD1(const RadioCommand &command, ISerialChannel &ra
             return false;
         }
 
-        // Update local state
-        radioManager.getState().morseDecoderThreshold = threshold;
-
         if (shouldSendToRadio(command)) {
             sendToRadio(radioSerial, formatResponse2D("CD1", threshold));
         }
@@ -352,9 +343,6 @@ bool CwCommandHandler::handleCD1(const RadioCommand &command, ISerialChannel &ra
     if (command.type == CommandType::Answer) {
         int threshold = parseThreshold(command);
         if (isValidThreshold(threshold)) {
-            // Update local state from radio response
-            radioManager.getState().morseDecoderThreshold = threshold;
-
             // Use unified routing for CD1 answers
             routeAnswerResponse(command, formatResponse2D("CD1", threshold), usbSerial, radioManager);
         }
