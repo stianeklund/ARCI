@@ -152,11 +152,12 @@ private:
         // Optional (may fail in some modes)
         "GC;", "TO;", "SP;"};
 
-    // Phase 2: common commands the TS-590G Programmer queries.
+    // Phase 2: common commands the TS-590G Programmer queries, plus VS0 so the panel
+    // knows about a Visual Scan already running when ARCI starts.
     // LK is not queried: it is ARCI's own panel lock, answered locally.
-    static constexpr size_t BOOT_PHASE2_CMD_COUNT = 12;
+    static constexpr size_t BOOT_PHASE2_CMD_COUNT = 13;
     static constexpr std::array<const char *, BOOT_PHASE2_CMD_COUNT> bootPhase2Commands_{
-        "FS;", "GT;", "KS;", "MG;", "ML;", "NL;", "PL;", "PR;", "RL;", "SD;", "VD;", "VG;"};
+        "FS;", "GT;", "KS;", "MG;", "ML;", "NL;", "PL;", "PR;", "RL;", "SD;", "VD;", "VG;", "VS0;"};
 
     static constexpr size_t EX_MENU_COUNT = 100;
 

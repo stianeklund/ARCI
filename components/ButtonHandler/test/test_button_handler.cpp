@@ -929,6 +929,50 @@ void test_band_slot_cycle_uses_rx_vfo_band()
     TEST_ASSERT_FALSE_MESSAGE(sentFromVfoABand, "Slot cycle must not use VFO A's band held in bandNumber");
 }
 
+// During a Visual Scan (on or paused) the radio refuses band, VFO A/B and TX changes,
+// so the panel drops BND+, A/B, MOX and TUNE instead of sending frames it would refuse.
+static void keyHold(TCA8418Handler::MatrixKey key, int64_t downMs)
+{
+    buttonHandler->testApplyKey(key, false, downMs);
+    buttonHandler->testPollHeldButtons(downMs + 600);
+    buttonHandler->testApplyKey(key, true, downMs + 700);
+}
+
+void test_visual_scan_blocks_band_vfo_and_tx_keys()
+{
+    constexpr auto kBandUp = TCA8418Handler::MatrixKey::KEY_0x1B;
+    constexpr auto kVfoAb = TCA8418Handler::MatrixKey::KEY_0x26;
+    constexpr auto kTune = TCA8418Handler::MatrixKey::KEY_0x03;
+    seedBand21MHz();
+    auto &state = radioManager->getState();
+    state.memory.visualScan.store(radio::VisualScan::Paused);
+
+    keyTap(kBandUp, 50000);
+    keyHold(kBandUp, 51000);
+    keyTap(kVfoAb, 52000);
+    keyHold(kVfoAb, 53000);
+    keyHold(kMox, 54000);
+    moxTap(55000);
+    keyHold(kTune, 56000);
+    const bool sentBand = radioSentFrameWithPrefix("BU") || radioSentFrameWithPrefix("BD");
+    const bool sentVfo = radioSentFrameWithPrefix("FR") || radioSentFrameWithPrefix("VV");
+    const bool sentTx = radioSentFrameWithPrefix("TX");
+    const bool sentTune = radioSentFrame("AC111;");
+    const bool transmitting = state.transmitOwnership.isTransmitting();
+
+    state.memory.visualScan.store(radio::VisualScan::Off);
+    clearMessages();
+    keyTap(kBandUp, 57000);
+    const bool bandAfterScan = radioSentFrame("BU07;");
+
+    TEST_ASSERT_FALSE_MESSAGE(sentBand, "BND+ must not send BU/BD during a Visual Scan");
+    TEST_ASSERT_FALSE_MESSAGE(sentVfo, "A/B must not send FR/VV during a Visual Scan");
+    TEST_ASSERT_FALSE_MESSAGE(sentTx, "MOX must not start TX during a Visual Scan");
+    TEST_ASSERT_FALSE_MESSAGE(sentTune, "TUNE must not start an ATU tune during a Visual Scan");
+    TEST_ASSERT_FALSE(transmitting);
+    TEST_ASSERT_TRUE_MESSAGE(bandAfterScan, "BND+ works again once the scan is off");
+}
+
 // ---------------------------------------------------------------------------
 // PanelCycling: pure band and mode stepping rules.
 // ---------------------------------------------------------------------------
@@ -1306,6 +1350,7 @@ extern "C" void run_button_handler_tests(void)
     RUN_TEST(test_band_up_short_press_still_changes_band);
     RUN_TEST(test_band_up_short_press_uses_rx_vfo_band);
     RUN_TEST(test_band_slot_cycle_uses_rx_vfo_band);
+    RUN_TEST(test_visual_scan_blocks_band_vfo_and_tx_keys);
 
     // PanelCycling pure helpers
     RUN_TEST(test_panel_next_band_steps_and_wraps);
