@@ -103,7 +103,7 @@ bool FrequencyVfoCommandHandler::handleFA(const RadioCommand &cmd, ISerialChanne
             // serve it, but refresh from the radio so the client converges on truth.
             const bool cacheFresh =
                 isCacheFresh(rm, "FA", TTL_REALTIME) && !isAwaitingRadioConfirmation(rm.getState(), Vfo::A);
-            const bool txActive = rm.getState().isTx.load();
+            const bool txActive = rm.getState().transmitOwnership.isTransmitting();
             const uint64_t cachedFreq = rm.getVfoAFrequency();
             ESP_LOGD(TAG, "FA query source=%d cacheFresh=%s cached=%llu tx=%s", static_cast<int>(cmd.source),
                      cacheFresh ? "yes" : "no", static_cast<unsigned long long>(cachedFreq), txActive ? "yes" : "no");
@@ -164,7 +164,7 @@ bool FrequencyVfoCommandHandler::handleFA(const RadioCommand &cmd, ISerialChanne
 
         if (!rm.acquirePrimaryControl(cmd.source)) {
             ESP_LOGW(TAG, "FA control lease denied for source %d (owner=%d)", static_cast<int>(cmd.source),
-                     rm.currentPrimaryControlOwner());
+                     sourceLogId(rm.currentPrimaryControlOwner()));
 
             if (cmd.isLocal()) {
                 const uint64_t baseFreq = rm.getVfoAFrequency();
@@ -331,7 +331,7 @@ bool FrequencyVfoCommandHandler::handleFB(const RadioCommand &cmd, ISerialChanne
         if (cmd.isCatClient()) {
             const bool cacheFresh =
                 isCacheFresh(rm, "FB", TTL_REALTIME) && !isAwaitingRadioConfirmation(rm.getState(), Vfo::B);
-            const bool txActive = rm.getState().isTx.load();
+            const bool txActive = rm.getState().transmitOwnership.isTransmitting();
             const uint64_t cachedFreq = rm.getVfoBFrequency();
             ESP_LOGD(TAG, "FB query source=%d cacheFresh=%s cached=%llu tx=%s", static_cast<int>(cmd.source),
                      cacheFresh ? "yes" : "no", static_cast<unsigned long long>(cachedFreq), txActive ? "yes" : "no");
@@ -391,7 +391,7 @@ bool FrequencyVfoCommandHandler::handleFB(const RadioCommand &cmd, ISerialChanne
 
         if (!rm.acquirePrimaryControl(cmd.source)) {
             ESP_LOGW(TAG, "FB control lease denied for source %d (owner=%d)", static_cast<int>(cmd.source),
-                     rm.currentPrimaryControlOwner());
+                     sourceLogId(rm.currentPrimaryControlOwner()));
 
             if (cmd.isLocal()) {
                 const uint64_t baseFreq = rm.getVfoBFrequency();
@@ -891,7 +891,7 @@ bool FrequencyVfoCommandHandler::handleRT(const RadioCommand &cmd, ISerialChanne
 {
     if (isQuery(cmd)) {
         // During TX, answer locally to avoid radio overflow (radio issues O; if queried)
-        if (rm.getState().isTx.load()) {
+        if (rm.getState().transmitOwnership.isTransmitting()) {
             const bool ritEnabled = rm.isRitEnabled();
             const std::string response = buildCommand("RT", std::to_string(ritEnabled ? 1 : 0));
             respondToSource(cmd, response, usbSerial, rm);
@@ -1407,7 +1407,7 @@ bool FrequencyVfoCommandHandler::handleCH(const RadioCommand &cmd, ISerialChanne
 
             // Update display immediately with calculated frequency (like UP/DN commands in EncoderHandler)
             auto &state = rm.getState();
-            const bool isTxActive = state.isTx.load();
+            const bool isTxActive = state.transmitOwnership.isTransmitting();
             const uint8_t currentRxVfo = state.currentRxVfo.load();
             const uint8_t currentTxVfo = state.currentTxVfo.load();
             const uint8_t activeVfo = isTxActive ? currentTxVfo : currentRxVfo;

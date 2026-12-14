@@ -80,7 +80,7 @@ bool ModeCommandHandler::handleMD(const RadioCommand &command, ISerialChannel &r
 
         if (!radioManager.acquirePrimaryControl(command.source)) {
             ESP_LOGW(ModeCommandHandler::TAG, "MD control lease denied for source %d (owner=%d)",
-                     static_cast<int>(command.source), radioManager.currentPrimaryControlOwner());
+                     static_cast<int>(command.source), sourceLogId(radioManager.currentPrimaryControlOwner()));
 
             if (command.isLocal()) {
                 const int currentMode = radioManager.getMode();

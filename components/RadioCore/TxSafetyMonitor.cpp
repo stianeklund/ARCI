@@ -59,7 +59,7 @@ bool TxSafetyMonitor::shouldClearStuckTuning(const RadioState &state, const uint
     if (!state.vfoKnobActive.load(std::memory_order_relaxed)) {
         return false;
     }
-    if (state.isTx.load(std::memory_order_relaxed)) {
+    if (state.transmitOwnership.isTransmitting()) {
         return false; // Actively transmitting (e.g. TX_MODE_TUNE): not stuck
     }
     const uint64_t lastActivity = state.lastEncoderActivityTime.load(std::memory_order_relaxed);
@@ -74,11 +74,12 @@ bool TxSafetyMonitor::shouldClearStuckTuning(const RadioState &state, const uint
 void TxSafetyMonitor::recoverTxTimeout(const uint64_t nowUs, const char *who)
 {
     RadioState &state = rm_.getState();
-    if (!state.isTxTimedOut(nowUs)) {
+    if (!state.transmitOwnership.isTimedOut(nowUs)) {
         return;
     }
-    ESP_LOGW(TAG, "TX timeout detected by %s (owner: %d), force releasing TX", who, state.getTxOwner());
-    if (!state.forceReleaseTx(nowUs)) {
+    ESP_LOGW(TAG, "TX timeout detected by %s (owner: %d), force releasing TX", who,
+             sourceLogId(state.transmitOwnership.owner()));
+    if (!state.transmitOwnership.forceRelease()) {
         return;
     }
     ESP_LOGW(TAG, "TX timeout recovery (%s): issuing emergency RX command", who);
@@ -143,7 +144,7 @@ void TxSafetyMonitor::txTimeoutLoop()
 
         // Poll IF status frequently while TX is active to detect RX transition promptly
         // Display expects RX confirmation within ~2s, so poll every 500ms
-        if (state.isTx.load()) {
+        if (state.transmitOwnership.isTransmitting()) {
             constexpr uint64_t pollIntervalUs = 500000ULL; // 500ms between polls
             if (currentTime - lastTxPollTime > pollIntervalUs) {
                 const bool freshIf = state.commandCache.isFresh("IF", currentTime, 400000ULL);
@@ -188,7 +189,7 @@ void TxSafetyMonitor::keepaliveLoop()
         recoverTxTimeout(currentTime, "keepalive");
 
         // Only send PS1; if interface is powered on and radio not actively transmitting
-        if (!state.isTx.load() && state.powerOn.load()) {
+        if (!state.transmitOwnership.isTransmitting() && state.powerOn.load()) {
             if (currentTime - lastPsKeepalive >= 5000000ULL) { // 5s spacing
                 ESP_LOGV(TAG, "Sending manual keepalive PS1; to radio");
                 radioTx_.send("PS1;");

@@ -507,22 +507,21 @@ void test_status_info_if_response_tracks_active_vfo()
     testRadioManager->updateRxVfo(0);
     testRadioManager->updateTxVfo(1);
     testRadioManager->updateMode(2); // USB mode
-    testRadioManager->getState().isTx.store(false);
 
     auto &state = testRadioManager->getState();
+    state.transmitOwnership.forceRelease();
 
     const std::string rxResponse = StatusInfoCommandHandler::formatIFResponse(state);
     TEST_ASSERT_TRUE_MESSAGE(rxResponse.starts_with("IF00007100000"), rxResponse.c_str());
     TEST_ASSERT_TRUE_MESSAGE(rxResponse.size() > 30, "IF response shorter than expected");
     TEST_ASSERT_EQUAL_CHAR_MESSAGE('0', rxResponse[30], "RX IF response should indicate VFO A");
 
-    testRadioManager->getState().isTx.store(true);
+    state.transmitOwnership.tryAcquire(CommandSource::Remote, esp_timer_get_time());
     const std::string txResponse = StatusInfoCommandHandler::formatIFResponse(state);
     TEST_ASSERT_TRUE_MESSAGE(txResponse.starts_with("IF00014070000"), txResponse.c_str());
     TEST_ASSERT_TRUE_MESSAGE(txResponse.size() > 30, "IF response shorter than expected");
+    state.transmitOwnership.forceRelease();
     TEST_ASSERT_EQUAL_CHAR_MESSAGE('1', txResponse[30], "TX IF response should indicate VFO B");
-
-    testRadioManager->getState().isTx.store(false);
 }
 
 void test_status_info_remote_if_rx_broadcasts_release()
@@ -532,15 +531,11 @@ void test_status_info_remote_if_rx_broadcasts_release()
     auto &state = testRadioManager->getState();
     state.mode.store(3); // ensure IF formatter emits valid mode digit
 
-    const bool originalTx = state.isTx.load();
-
-    state.isTx.store(true);
+    state.transmitOwnership.tryAcquire(CommandSource::Remote, esp_timer_get_time());
     const std::string ifTx = StatusInfoCommandHandler::formatIFResponse(state);
 
-    state.isTx.store(false);
+    state.transmitOwnership.forceRelease();
     const std::string ifRx = StatusInfoCommandHandler::formatIFResponse(state);
-
-    state.isTx.store(originalTx);
 
     // Simulate radio entering TX via IF answer
     testRadioManager->getRemoteCATHandler().parseMessage(ifTx);
@@ -551,7 +546,7 @@ void test_status_info_remote_if_rx_broadcasts_release()
     // Simulate radio returning to RX via IF answer
     testRadioManager->getRemoteCATHandler().parseMessage(ifRx);
 
-    TEST_ASSERT_FALSE(state.isTx.load());
+    TEST_ASSERT_FALSE(state.transmitOwnership.isTransmitting());
 
     const auto &messages = mockUsbSerial->sentMessages;
     const auto it = std::find(messages.begin(), messages.end(), std::string{"RX;"});
@@ -1006,8 +1001,8 @@ void test_tx_ownership_single_source_acquire()
     testRadioManager->getLocalCATHandler().parseMessage("TX0;");
 
     // Check that TX is owned by USB CDC0
-    TEST_ASSERT_TRUE(testRadioManager->getState().isTx.load());
-    TEST_ASSERT_EQUAL(static_cast<int>(CommandSource::UsbCdc0), testRadioManager->getState().getTxOwner());
+    TEST_ASSERT_TRUE(testRadioManager->getState().transmitOwnership.isTransmitting());
+    TEST_ASSERT_TRUE(testRadioManager->getState().transmitOwnership.owner() == CommandSource::UsbCdc0);
 }
 
 void test_tx_ownership_second_source_blocked()
@@ -1021,15 +1016,15 @@ void test_tx_ownership_second_source_blocked()
     const uint64_t currentTime = esp_timer_get_time();
 
     // First source acquires TX
-    bool acquired1 = state.tryAcquireTx(CommandSource::UsbCdc0, currentTime);
+    bool acquired1 = state.transmitOwnership.tryAcquire(CommandSource::UsbCdc0, currentTime);
     TEST_ASSERT_TRUE(acquired1);
-    TEST_ASSERT_TRUE(state.isTx.load());
-    TEST_ASSERT_EQUAL(static_cast<int>(CommandSource::UsbCdc0), state.getTxOwner());
+    TEST_ASSERT_TRUE(state.transmitOwnership.isTransmitting());
+    TEST_ASSERT_TRUE(state.transmitOwnership.owner() == CommandSource::UsbCdc0);
 
     // Second source tries to acquire TX - should fail
-    bool acquired2 = state.tryAcquireTx(CommandSource::UsbCdc1, currentTime);
+    bool acquired2 = state.transmitOwnership.tryAcquire(CommandSource::UsbCdc1, currentTime);
     TEST_ASSERT_FALSE(acquired2);
-    TEST_ASSERT_EQUAL(static_cast<int>(CommandSource::UsbCdc0), state.getTxOwner());
+    TEST_ASSERT_TRUE(state.transmitOwnership.owner() == CommandSource::UsbCdc0);
 }
 
 void test_tx_ownership_owner_can_release()
@@ -1038,14 +1033,14 @@ void test_tx_ownership_owner_can_release()
 
     // USB CDC0 acquires TX
     testRadioManager->getLocalCATHandler().parseMessage("TX0;");
-    TEST_ASSERT_TRUE(testRadioManager->getState().isTx.load());
+    TEST_ASSERT_TRUE(testRadioManager->getState().transmitOwnership.isTransmitting());
 
     // Same source releases TX
     testRadioManager->getLocalCATHandler().parseMessage("RX;");
 
     // Check that TX is released
-    TEST_ASSERT_FALSE(testRadioManager->getState().isTx.load());
-    TEST_ASSERT_EQUAL(-1, testRadioManager->getState().getTxOwner());
+    TEST_ASSERT_FALSE(testRadioManager->getState().transmitOwnership.isTransmitting());
+    TEST_ASSERT_FALSE(testRadioManager->getState().transmitOwnership.owner().has_value());
 }
 
 void test_tx_ownership_rx_kept_when_radio_send_fails()
@@ -1067,18 +1062,18 @@ void test_tx_ownership_rx_kept_when_radio_send_fails()
 
     // USB CDC0 acquires TX (acquisition does not depend on the radio write succeeding)
     testRadioManager->getLocalCATHandler().parseMessage("TX0;");
-    TEST_ASSERT_TRUE(testRadioManager->getState().isTx.load());
-    TEST_ASSERT_EQUAL(static_cast<int>(CommandSource::UsbCdc0), testRadioManager->getState().getTxOwner());
+    TEST_ASSERT_TRUE(testRadioManager->getState().transmitOwnership.isTransmitting());
+    TEST_ASSERT_TRUE(testRadioManager->getState().transmitOwnership.owner() == CommandSource::UsbCdc0);
 
     mockUsbSerial->sentMessages.clear();
 
     // Same source tries to release TX, but delivering "RX;" to the radio fails
     testRadioManager->getLocalCATHandler().parseMessage("RX;");
 
-    TEST_ASSERT_TRUE_MESSAGE(testRadioManager->getState().isTx.load(),
+    TEST_ASSERT_TRUE_MESSAGE(testRadioManager->getState().transmitOwnership.isTransmitting(),
                              "isTx must remain true when RX could not be delivered to the radio");
-    TEST_ASSERT_EQUAL_MESSAGE(static_cast<int>(CommandSource::UsbCdc0), testRadioManager->getState().getTxOwner(),
-                              "TX ownership must be retained when RX delivery to the radio fails");
+    TEST_ASSERT_TRUE_MESSAGE(testRadioManager->getState().transmitOwnership.owner() == CommandSource::UsbCdc0,
+                             "TX ownership must be retained when RX delivery to the radio fails");
 
     // The dispatcher replies "?;" to a local source when its handler returns false
     const auto &messages = mockUsbSerial->sentMessages;
@@ -1095,16 +1090,16 @@ void test_tx_ownership_non_owner_cannot_release()
     const uint64_t currentTime = esp_timer_get_time();
 
     // First source acquires TX
-    bool acquired = state.tryAcquireTx(CommandSource::UsbCdc0, currentTime);
+    bool acquired = state.transmitOwnership.tryAcquire(CommandSource::UsbCdc0, currentTime);
     TEST_ASSERT_TRUE(acquired);
-    TEST_ASSERT_TRUE(state.isTx.load());
-    TEST_ASSERT_EQUAL(static_cast<int>(CommandSource::UsbCdc0), state.getTxOwner());
+    TEST_ASSERT_TRUE(state.transmitOwnership.isTransmitting());
+    TEST_ASSERT_TRUE(state.transmitOwnership.owner() == CommandSource::UsbCdc0);
 
     // Different source tries to release TX - should fail
-    bool released = state.releaseTx(CommandSource::UsbCdc1, currentTime);
+    bool released = state.transmitOwnership.release(CommandSource::UsbCdc1);
     TEST_ASSERT_FALSE(released);
-    TEST_ASSERT_TRUE(state.isTx.load());
-    TEST_ASSERT_EQUAL(static_cast<int>(CommandSource::UsbCdc0), state.getTxOwner());
+    TEST_ASSERT_TRUE(state.transmitOwnership.isTransmitting());
+    TEST_ASSERT_TRUE(state.transmitOwnership.owner() == CommandSource::UsbCdc0);
 }
 
 void test_tx_ownership_timeout_releases()
@@ -1116,49 +1111,49 @@ void test_tx_ownership_timeout_releases()
     const uint64_t currentTime = esp_timer_get_time();
 
     // Acquire TX
-    bool acquired = state.tryAcquireTx(CommandSource::UsbCdc0, currentTime);
+    bool acquired = state.transmitOwnership.tryAcquire(CommandSource::UsbCdc0, currentTime);
     TEST_ASSERT_TRUE(acquired);
-    TEST_ASSERT_TRUE(state.isTx.load());
+    TEST_ASSERT_TRUE(state.transmitOwnership.isTransmitting());
 
     // Simulate timeout by manually calling force release
-    bool forceReleased = state.forceReleaseTx(currentTime);
+    bool forceReleased = state.transmitOwnership.forceRelease();
     TEST_ASSERT_TRUE(forceReleased);
 
     // Check that TX is released
-    TEST_ASSERT_FALSE(state.isTx.load());
-    TEST_ASSERT_EQUAL(-1, state.getTxOwner());
+    TEST_ASSERT_FALSE(state.transmitOwnership.isTransmitting());
+    TEST_ASSERT_FALSE(state.transmitOwnership.owner().has_value());
 }
 
 void test_tx_activation_time_preserved_on_reacquire()
 {
     // A same-owner re-acquire while TX is already active (e.g. the
     // txTimeoutTask's periodic "IF;" poll confirming the existing owner is
-    // still transmitting) must NOT reset txActivationTime, otherwise the
-    // TX_TIMEOUT_US watchdog never fires because it keeps getting reset.
+    // still transmitting) must NOT reset the activation time, otherwise the
+    // TransmitOwnership::TIMEOUT_US watchdog never fires because it keeps getting reset.
     initializeTestObjects();
 
     auto &state = testRadioManager->getState();
 
     // Acquire TX as UsbCdc0 at t=1000
-    bool acquired = state.tryAcquireTx(CommandSource::UsbCdc0, 1000);
+    bool acquired = state.transmitOwnership.tryAcquire(CommandSource::UsbCdc0, 1000);
     TEST_ASSERT_TRUE(acquired);
-    TEST_ASSERT_EQUAL(1000, static_cast<int>(state.txActivationTime.load()));
+    TEST_ASSERT_EQUAL(1000, static_cast<int>(state.transmitOwnership.snapshot().sinceUs));
 
     // Same owner "re-acquires" (e.g. watchdog poll confirming TX still active)
     // at a much later time - activation time must be preserved.
-    bool reacquired = state.tryAcquireTx(CommandSource::UsbCdc0, 5000);
+    bool reacquired = state.transmitOwnership.tryAcquire(CommandSource::UsbCdc0, 5000);
     TEST_ASSERT_TRUE(reacquired);
-    TEST_ASSERT_EQUAL_MESSAGE(1000, static_cast<int>(state.txActivationTime.load()),
-                              "txActivationTime must be preserved on same-owner reacquire");
+    TEST_ASSERT_EQUAL_MESSAGE(1000, static_cast<int>(state.transmitOwnership.snapshot().sinceUs),
+                              "activation time must be preserved on same-owner reacquire");
 
     // Release and re-acquire fresh - activation time should now update.
-    bool released = state.releaseTx(CommandSource::UsbCdc0, 5000);
+    bool released = state.transmitOwnership.release(CommandSource::UsbCdc0);
     TEST_ASSERT_TRUE(released);
 
-    bool reacquiredAfterRelease = state.tryAcquireTx(CommandSource::UsbCdc0, 9000);
+    bool reacquiredAfterRelease = state.transmitOwnership.tryAcquire(CommandSource::UsbCdc0, 9000);
     TEST_ASSERT_TRUE(reacquiredAfterRelease);
-    TEST_ASSERT_EQUAL_MESSAGE(9000, static_cast<int>(state.txActivationTime.load()),
-                              "txActivationTime must update on fresh acquire after release");
+    TEST_ASSERT_EQUAL_MESSAGE(9000, static_cast<int>(state.transmitOwnership.snapshot().sinceUs),
+                              "activation time must update on fresh acquire after release");
 }
 
 void test_tx_ownership_radio_authority()
@@ -1170,18 +1165,18 @@ void test_tx_ownership_radio_authority()
     const uint64_t currentTime = esp_timer_get_time();
 
     // USB CDC0 acquires TX
-    bool acquired = state.tryAcquireTx(CommandSource::UsbCdc0, currentTime);
+    bool acquired = state.transmitOwnership.tryAcquire(CommandSource::UsbCdc0, currentTime);
     TEST_ASSERT_TRUE(acquired);
-    TEST_ASSERT_TRUE(state.isTx.load());
-    TEST_ASSERT_EQUAL(static_cast<int>(CommandSource::UsbCdc0), state.getTxOwner());
+    TEST_ASSERT_TRUE(state.transmitOwnership.isTransmitting());
+    TEST_ASSERT_TRUE(state.transmitOwnership.owner() == CommandSource::UsbCdc0);
 
     // Radio force releases (simulating radio RX command)
-    bool forceReleased = state.forceReleaseTx(currentTime);
+    bool forceReleased = state.transmitOwnership.forceRelease();
     TEST_ASSERT_TRUE(forceReleased);
 
     // Radio should have released TX ownership
-    TEST_ASSERT_FALSE(state.isTx.load());
-    TEST_ASSERT_EQUAL(-1, state.getTxOwner());
+    TEST_ASSERT_FALSE(state.transmitOwnership.isTransmitting());
+    TEST_ASSERT_FALSE(state.transmitOwnership.owner().has_value());
 }
 
 void test_tx_ownership_radio_tx_answer()
@@ -1193,19 +1188,19 @@ void test_tx_ownership_radio_tx_answer()
     const uint64_t currentTime = esp_timer_get_time();
 
     // USB CDC0 acquires TX
-    bool acquired = state.tryAcquireTx(CommandSource::UsbCdc0, currentTime);
+    bool acquired = state.transmitOwnership.tryAcquire(CommandSource::UsbCdc0, currentTime);
     TEST_ASSERT_TRUE(acquired);
-    TEST_ASSERT_TRUE(state.isTx.load());
-    TEST_ASSERT_EQUAL(static_cast<int>(CommandSource::UsbCdc0), state.getTxOwner());
+    TEST_ASSERT_TRUE(state.transmitOwnership.isTransmitting());
+    TEST_ASSERT_TRUE(state.transmitOwnership.owner() == CommandSource::UsbCdc0);
 
     // Radio takes ownership (simulating radio TX answer forcing ownership)
-    state.forceReleaseTx(currentTime);
-    bool radioAcquired = state.tryAcquireTx(CommandSource::Remote, currentTime);
+    state.transmitOwnership.forceRelease();
+    bool radioAcquired = state.transmitOwnership.tryAcquire(CommandSource::Remote, currentTime);
     TEST_ASSERT_TRUE(radioAcquired);
 
     // Radio should have ownership
-    TEST_ASSERT_TRUE(state.isTx.load());
-    TEST_ASSERT_EQUAL(static_cast<int>(CommandSource::Remote), state.getTxOwner());
+    TEST_ASSERT_TRUE(state.transmitOwnership.isTransmitting());
+    TEST_ASSERT_TRUE(state.transmitOwnership.owner() == CommandSource::Remote);
 }
 
 void test_tx_ownership_panel_can_always_force_rx()
@@ -1217,18 +1212,18 @@ void test_tx_ownership_panel_can_always_force_rx()
     const uint64_t currentTime = esp_timer_get_time();
 
     // USB CDC0 acquires TX
-    bool acquired = state.tryAcquireTx(CommandSource::UsbCdc0, currentTime);
+    bool acquired = state.transmitOwnership.tryAcquire(CommandSource::UsbCdc0, currentTime);
     TEST_ASSERT_TRUE(acquired);
-    TEST_ASSERT_TRUE(state.isTx.load());
-    TEST_ASSERT_EQUAL(static_cast<int>(CommandSource::UsbCdc0), state.getTxOwner());
+    TEST_ASSERT_TRUE(state.transmitOwnership.isTransmitting());
+    TEST_ASSERT_TRUE(state.transmitOwnership.owner() == CommandSource::UsbCdc0);
 
     // Panel (physical MOX button) forces RX
-    bool panelForced = state.forceReleaseTx(currentTime);
+    bool panelForced = state.transmitOwnership.forceRelease();
     TEST_ASSERT_TRUE(panelForced);
 
     // TX should be released
-    TEST_ASSERT_FALSE(state.isTx.load());
-    TEST_ASSERT_EQUAL(-1, state.getTxOwner());
+    TEST_ASSERT_FALSE(state.transmitOwnership.isTransmitting());
+    TEST_ASSERT_FALSE(state.transmitOwnership.owner().has_value());
 }
 
 // =============================================================================
@@ -1237,14 +1232,12 @@ void test_tx_ownership_panel_can_always_force_rx()
 
 void test_stuck_tx_unsolicited_if_sets_activation_time()
 {
-    // Test that unsolicited IF TX response sets txActivationTime for timeout watchdog
+    // An unsolicited IF TX response gives Remote ownership with an activation time,
+    // so the timeout watchdog can detect a stuck TX
     initializeTestObjects();
 
     auto &state = testRadioManager->getState();
-
-    // Ensure clean state - no TX, no owner, no activation time
-    state.isTx.store(false);
-    state.txActivationTime.store(0);
+    state.transmitOwnership.forceRelease();
 
     // Build an IF response indicating TX (P8=1) - simulating unsolicited AI mode response
     // IF response format: IF + P1(freq 11) + P2(5 spaces) + P3(offset 5) + P4(RIT) + P5(XIT) +
@@ -1272,29 +1265,23 @@ void test_stuck_tx_unsolicited_if_sets_activation_time()
     testRadioManager->getRemoteCATHandler().parseMessage(ifTxUnsolicited);
 
     // Verify TX state is set
-    TEST_ASSERT_TRUE_MESSAGE(state.isTx.load(), "isTx should be true after IF TX response");
-
-    // Key assertion: txActivationTime should be set even for unsolicited IF
-    // This enables the timeout watchdog to detect stuck TX
-    TEST_ASSERT_TRUE_MESSAGE(state.txActivationTime.load() > 0,
-                             "txActivationTime must be set for timeout watchdog to work");
+    const auto tx = state.transmitOwnership.snapshot();
+    TEST_ASSERT_TRUE_MESSAGE(tx.transmitting, "TX should be active after IF TX response");
+    TEST_ASSERT_TRUE_MESSAGE(tx.owner == CommandSource::Remote, "radio-reported TX should be owned by Remote");
+    TEST_ASSERT_TRUE_MESSAGE(tx.sinceUs > 0, "activation time must be set for timeout watchdog to work");
 }
 
-void test_stuck_tx_orphaned_state_cleared_by_if_rx()
+void test_stuck_tx_radio_owned_tx_cleared_by_if_rx()
 {
-    // Test that orphaned TX state (isTx=true but no owner) is cleared when IF reports RX
+    // TX the radio reported on its own (owned by Remote) is cleared when IF reports RX
     initializeTestObjects();
 
     auto &state = testRadioManager->getState();
+    state.transmitOwnership.forceRelease();
+    state.transmitOwnership.onRadioReportedTx(esp_timer_get_time());
 
-    // Simulate orphaned TX state: isTx=true but txOwner=-1 (no owner)
-    // This can happen when unsolicited IF sets isTx without ownership
-    state.isTx.store(true);
-    state.txActivationTime.store(esp_timer_get_time());
-    // Note: txOwner remains -1 (default) - this is the "orphaned" state
-
-    TEST_ASSERT_TRUE(state.isTx.load());
-    TEST_ASSERT_EQUAL(-1, state.getTxOwner());
+    TEST_ASSERT_TRUE(state.transmitOwnership.isTransmitting());
+    TEST_ASSERT_TRUE(state.transmitOwnership.owner() == CommandSource::Remote);
 
     // Record an IF query to simulate polling during TX
     const uint64_t nowUs = esp_timer_get_time();
@@ -1324,16 +1311,15 @@ void test_stuck_tx_orphaned_state_cleared_by_if_rx()
     testRadioManager->getRemoteCATHandler().parseMessage(ifRx);
 
     // Verify TX state is cleared
-    TEST_ASSERT_FALSE_MESSAGE(state.isTx.load(), "isTx should be false after IF RX response clears orphaned state");
-
-    // Verify txActivationTime is reset
-    TEST_ASSERT_EQUAL_MESSAGE(0, static_cast<int>(state.txActivationTime.load()),
-                              "txActivationTime should be reset when TX is cleared");
+    const auto tx = state.transmitOwnership.snapshot();
+    TEST_ASSERT_FALSE_MESSAGE(tx.transmitting, "TX should be cleared after IF RX response");
+    TEST_ASSERT_FALSE_MESSAGE(tx.owner.has_value(), "TX owner should be cleared after IF RX response");
+    TEST_ASSERT_EQUAL_MESSAGE(0, static_cast<int>(tx.sinceUs), "activation time should be reset when TX is cleared");
 
     // Verify RX; broadcast was sent
     const auto &messages = mockUsbSerial->sentMessages;
     const auto it = std::find(messages.begin(), messages.end(), std::string{"RX;"});
-    TEST_ASSERT_TRUE_MESSAGE(it != messages.end(), "RX; should be broadcast when orphaned TX state is cleared");
+    TEST_ASSERT_TRUE_MESSAGE(it != messages.end(), "RX; should be broadcast when radio-owned TX is cleared");
 }
 
 void test_stuck_tx_local_owner_cleared_by_radio_rx()
@@ -1346,10 +1332,10 @@ void test_stuck_tx_local_owner_cleared_by_radio_rx()
     const uint64_t currentTime = esp_timer_get_time();
 
     // USB CDC0 acquires TX (simulating local PTT)
-    bool acquired = state.tryAcquireTx(CommandSource::UsbCdc0, currentTime);
+    bool acquired = state.transmitOwnership.tryAcquire(CommandSource::UsbCdc0, currentTime);
     TEST_ASSERT_TRUE(acquired);
-    TEST_ASSERT_TRUE(state.isTx.load());
-    TEST_ASSERT_EQUAL(static_cast<int>(CommandSource::UsbCdc0), state.getTxOwner());
+    TEST_ASSERT_TRUE(state.transmitOwnership.isTransmitting());
+    TEST_ASSERT_TRUE(state.transmitOwnership.owner() == CommandSource::UsbCdc0);
 
     // Record an IF query (simulating periodic TX poll)
     state.queryTracker.recordQuery("IF", currentTime);
@@ -1378,60 +1364,54 @@ void test_stuck_tx_local_owner_cleared_by_radio_rx()
     testRadioManager->getRemoteCATHandler().parseMessage(ifRx);
 
     // Radio says RX, so our state should reflect that
-    TEST_ASSERT_FALSE_MESSAGE(state.isTx.load(), "isTx should be false - radio is authoritative on TX/RX state");
+    TEST_ASSERT_FALSE_MESSAGE(state.transmitOwnership.isTransmitting(),
+                              "isTx should be false - radio is authoritative on TX/RX state");
 }
 
 void test_stuck_tx_timeout_check_works_with_activation_time()
 {
-    // Test that isTxTimedOut() returns true when txActivationTime is set and timeout exceeded
+    // isTimedOut() is true once TransmitOwnership::TIMEOUT_US has passed since activation
     initializeTestObjects();
 
     auto &state = testRadioManager->getState();
+    state.transmitOwnership.forceRelease();
 
     // Simulate TX started long ago (beyond timeout)
-    const uint64_t oldTime = 1000000ULL;                                           // 1 second in the past
-    const uint64_t currentTime = oldTime + RadioState::TX_TIMEOUT_US + 1000000ULL; // Beyond timeout
+    const uint64_t oldTime = 1000000ULL;                                               // 1 second in the past
+    const uint64_t currentTime = oldTime + TransmitOwnership::TIMEOUT_US + 1000000ULL; // Beyond timeout
 
-    state.isTx.store(true);
-    state.txActivationTime.store(oldTime);
+    TEST_ASSERT_TRUE(state.transmitOwnership.tryAcquire(CommandSource::UsbCdc0, oldTime));
 
     // Verify timeout is detected
-    TEST_ASSERT_TRUE_MESSAGE(state.isTxTimedOut(currentTime),
-                             "isTxTimedOut should return true when TX_TIMEOUT_US exceeded");
+    TEST_ASSERT_TRUE_MESSAGE(state.transmitOwnership.isTimedOut(currentTime),
+                             "isTimedOut should return true when TIMEOUT_US exceeded");
 
     // Verify timeout is NOT detected when within timeout
     const uint64_t recentTime = oldTime + 1000000ULL; // 1 second after start
-    TEST_ASSERT_FALSE_MESSAGE(state.isTxTimedOut(recentTime),
-                              "isTxTimedOut should return false when within TX_TIMEOUT_US");
+    const bool timedOutWithinLimit = state.transmitOwnership.isTimedOut(recentTime);
+    state.transmitOwnership.forceRelease();
+    TEST_ASSERT_FALSE_MESSAGE(timedOutWithinLimit, "isTimedOut should return false when within TIMEOUT_US");
 }
 
-void test_stuck_tx_timeout_requires_activation_time()
+void test_stuck_tx_timeout_ignores_clock_before_activation()
 {
-    // Test that isTxTimedOut() returns false when txActivationTime is 0
-    // This was the original bug - unsolicited IF didn't set txActivationTime
+    // A caller may sample the clock before another task acquires TX. That reading is
+    // older than the activation and must not wrap into a huge elapsed time.
     initializeTestObjects();
 
     auto &state = testRadioManager->getState();
+    state.transmitOwnership.forceRelease();
 
-    // Use synthetic time values to avoid issues with small esp_timer_get_time() values during tests
-    constexpr uint64_t TX_TIMEOUT_US = uint64_t{30} * 1000 * 1000; // 30 seconds
-    const uint64_t syntheticCurrentTime = TX_TIMEOUT_US * 2;       // 60 seconds - well past timeout
+    const uint64_t activationTime = TransmitOwnership::TIMEOUT_US * 2;
+    TEST_ASSERT_TRUE(state.transmitOwnership.tryAcquire(CommandSource::UsbCdc0, activationTime));
 
-    // Simulate buggy state: isTx=true but txActivationTime=0
-    state.isTx.store(true);
-    state.txActivationTime.store(0);
+    const bool timedOutBeforeActivation = state.transmitOwnership.isTimedOut(activationTime - 1);
+    const bool timedOutAfterLimit =
+        state.transmitOwnership.isTimedOut(activationTime + TransmitOwnership::TIMEOUT_US + 1);
+    state.transmitOwnership.forceRelease();
 
-    // Even with a very large currentTime, timeout should return false
-    // because txActivationTime is 0 (the check is: activationTime > 0 && ...)
-    TEST_ASSERT_FALSE_MESSAGE(state.isTxTimedOut(syntheticCurrentTime),
-                              "isTxTimedOut should return false when txActivationTime is 0");
-
-    // Now set activation time to ensure timeout triggers
-    // Set activation to 1 second ago, which is 31 seconds before current (> 30 sec timeout)
-    const uint64_t timeoutTriggerActivationTime = syntheticCurrentTime - TX_TIMEOUT_US - 1000000; // 31 seconds ago
-    state.txActivationTime.store(timeoutTriggerActivationTime);
-    TEST_ASSERT_TRUE_MESSAGE(state.isTxTimedOut(syntheticCurrentTime),
-                             "isTxTimedOut should work after txActivationTime is set");
+    TEST_ASSERT_FALSE_MESSAGE(timedOutBeforeActivation, "clock reading older than activation must not time out");
+    TEST_ASSERT_TRUE_MESSAGE(timedOutAfterLimit, "isTimedOut should fire once TIMEOUT_US has passed");
 }
 
 void test_panel_tx_can_override_remote_ownership()
@@ -1444,10 +1424,10 @@ void test_panel_tx_can_override_remote_ownership()
     const uint64_t currentTime = esp_timer_get_time();
 
     // Remote (radio) acquires TX - simulating radio reporting TX via IF
-    bool acquired = state.tryAcquireTx(CommandSource::Remote, currentTime);
+    bool acquired = state.transmitOwnership.tryAcquire(CommandSource::Remote, currentTime);
     TEST_ASSERT_TRUE(acquired);
-    TEST_ASSERT_TRUE(state.isTx.load());
-    TEST_ASSERT_EQUAL(static_cast<int>(CommandSource::Remote), state.getTxOwner());
+    TEST_ASSERT_TRUE(state.transmitOwnership.isTransmitting());
+    TEST_ASSERT_TRUE(state.transmitOwnership.owner() == CommandSource::Remote);
 
     // Clear sent messages to track what happens next
     mockRadioSerial->clearSentMessages();
@@ -1456,9 +1436,9 @@ void test_panel_tx_can_override_remote_ownership()
     testRadioManager->getPanelCATHandler().parseMessage("TX0;");
 
     // Panel should now own TX
-    TEST_ASSERT_TRUE_MESSAGE(state.isTx.load(), "isTx should still be true after Panel TX");
-    TEST_ASSERT_EQUAL_MESSAGE(static_cast<int>(CommandSource::Panel), state.getTxOwner(),
-                              "Panel should have taken TX ownership from Remote");
+    TEST_ASSERT_TRUE_MESSAGE(state.transmitOwnership.isTransmitting(), "isTx should still be true after Panel TX");
+    TEST_ASSERT_TRUE_MESSAGE(state.transmitOwnership.owner() == CommandSource::Panel,
+                             "Panel should have taken TX ownership from Remote");
 
     // TX0; should have been sent to radio
     const auto &messages = mockRadioSerial->sentMessages;
@@ -1476,10 +1456,10 @@ void test_if_rx_clears_local_owner_tx_state()
     const uint64_t currentTime = esp_timer_get_time();
 
     // USB CDC0 acquires TX (simulating software PTT)
-    bool acquired = state.tryAcquireTx(CommandSource::UsbCdc0, currentTime);
+    bool acquired = state.transmitOwnership.tryAcquire(CommandSource::UsbCdc0, currentTime);
     TEST_ASSERT_TRUE(acquired);
-    TEST_ASSERT_TRUE(state.isTx.load());
-    TEST_ASSERT_EQUAL(static_cast<int>(CommandSource::UsbCdc0), state.getTxOwner());
+    TEST_ASSERT_TRUE(state.transmitOwnership.isTransmitting());
+    TEST_ASSERT_TRUE(state.transmitOwnership.owner() == CommandSource::UsbCdc0);
 
     // Record an IF query (simulating periodic TX poll)
     state.queryTracker.recordQuery("IF", currentTime);
@@ -1508,8 +1488,10 @@ void test_if_rx_clears_local_owner_tx_state()
     testRadioManager->getRemoteCATHandler().parseMessage(ifRx);
 
     // Radio says RX, so TX state should be cleared completely
-    TEST_ASSERT_FALSE_MESSAGE(state.isTx.load(), "isTx should be false - radio is authoritative");
-    TEST_ASSERT_EQUAL_MESSAGE(-1, state.getTxOwner(), "txOwner should be -1 after radio reports RX");
+    TEST_ASSERT_FALSE_MESSAGE(state.transmitOwnership.isTransmitting(),
+                              "isTx should be false - radio is authoritative");
+    TEST_ASSERT_FALSE_MESSAGE(state.transmitOwnership.owner().has_value(),
+                              "TX should have no owner after radio reports RX");
 
     // RX; should be broadcast to interfaces
     const auto &messages = mockUsbSerial->sentMessages;
@@ -1524,7 +1506,7 @@ void test_if_tx_answer_does_not_steal_local_owner()
     // the radio is *always* solicited while TX is in progress. "Solicited"
     // therefore must not be treated as a reason to (re)assign ownership -
     // otherwise the watchdog's own poll steals ownership away from the real
-    // owner every 500ms and resets txActivationTime, so TX_TIMEOUT_US never
+    // owner every 500ms and resets the activation time, so TIMEOUT_US never
     // elapses.
     initializeTestObjects();
 
@@ -1532,10 +1514,10 @@ void test_if_tx_answer_does_not_steal_local_owner()
 
     // UsbCdc0 keys TX locally (e.g. software PTT)
     testRadioManager->getLocalCATHandler().parseMessage("TX0;");
-    TEST_ASSERT_TRUE(state.isTx.load());
-    TEST_ASSERT_EQUAL(static_cast<int>(CommandSource::UsbCdc0), state.getTxOwner());
+    TEST_ASSERT_TRUE(state.transmitOwnership.isTransmitting());
+    TEST_ASSERT_TRUE(state.transmitOwnership.owner() == CommandSource::UsbCdc0);
 
-    const int activationTimeAfterAcquire = static_cast<int>(state.txActivationTime.load());
+    const int activationTimeAfterAcquire = static_cast<int>(state.transmitOwnership.snapshot().sinceUs);
 
     // Simulate the txTimeoutTask watchdog recording its periodic "IF;" poll.
     const uint64_t nowUs = esp_timer_get_time();
@@ -1562,11 +1544,11 @@ void test_if_tx_answer_does_not_steal_local_owner()
 
     testRadioManager->getRemoteCATHandler().parseMessage(ifTxAnswer);
 
-    TEST_ASSERT_TRUE_MESSAGE(state.isTx.load(), "isTx should remain true");
-    TEST_ASSERT_EQUAL_MESSAGE(static_cast<int>(CommandSource::UsbCdc0), state.getTxOwner(),
-                              "Solicited IF TX answer must not steal ownership from the local owner");
-    TEST_ASSERT_EQUAL_MESSAGE(activationTimeAfterAcquire, static_cast<int>(state.txActivationTime.load()),
-                              "txActivationTime must not be reset by the watchdog's own solicited IF poll");
+    TEST_ASSERT_TRUE_MESSAGE(state.transmitOwnership.isTransmitting(), "isTx should remain true");
+    TEST_ASSERT_TRUE_MESSAGE(state.transmitOwnership.owner() == CommandSource::UsbCdc0,
+                             "Solicited IF TX answer must not steal ownership from the local owner");
+    TEST_ASSERT_EQUAL_MESSAGE(activationTimeAfterAcquire, static_cast<int>(state.transmitOwnership.snapshot().sinceUs),
+                              "activation time must not be reset by the watchdog's own solicited IF poll");
 }
 
 // =============================================================================
@@ -1737,10 +1719,10 @@ extern "C" void run_consolidated_command_handlers_tests()
 
     // Stuck TX Recovery tests
     RUN_TEST(test_stuck_tx_unsolicited_if_sets_activation_time);
-    RUN_TEST(test_stuck_tx_orphaned_state_cleared_by_if_rx);
+    RUN_TEST(test_stuck_tx_radio_owned_tx_cleared_by_if_rx);
     RUN_TEST(test_stuck_tx_local_owner_cleared_by_radio_rx);
     RUN_TEST(test_stuck_tx_timeout_check_works_with_activation_time);
-    RUN_TEST(test_stuck_tx_timeout_requires_activation_time);
+    RUN_TEST(test_stuck_tx_timeout_ignores_clock_before_activation);
     RUN_TEST(test_panel_tx_can_override_remote_ownership);
     RUN_TEST(test_if_rx_clears_local_owner_tx_state);
     RUN_TEST(test_if_tx_answer_does_not_steal_local_owner);
@@ -2078,7 +2060,7 @@ void test_c2_tx_query_without_cache_forwards_to_radio()
     initializeTestObjects();
     ReceiverProcessingCommandHandler handler;
     auto &state = testRadioManager->getState();
-    state.isTx.store(true);
+    state.transmitOwnership.tryAcquire(CommandSource::Remote, esp_timer_get_time());
     mockRadioSerial->clearSentMessages();
     mockUsbSerial->clearSentMessages();
 
@@ -2094,9 +2076,9 @@ void test_c2_tx_query_without_cache_forwards_to_radio()
 
     TEST_ASSERT_TRUE(handler.handleCommand(c2Command("SL;", CommandType::Read, CommandSource::UsbCdc0),
                                            *mockRadioSerial, *mockUsbSerial, *testRadioManager));
-    TEST_ASSERT_TRUE(c2Sent(*mockUsbSerial, "SL05;"));
-    TEST_ASSERT_FALSE(c2Sent(*mockRadioSerial, "SL;"));
-    state.isTx.store(false);
+    const bool answeredFromCache = c2Sent(*mockUsbSerial, "SL05;") && !c2Sent(*mockRadioSerial, "SL;");
+    state.transmitOwnership.forceRelease();
+    TEST_ASSERT_TRUE(answeredFromCache);
 }
 
 void test_c2_panel_sl_query_reaches_radio_before_cache()

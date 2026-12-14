@@ -61,6 +61,7 @@ extern "C" void run_cache_tests(void); // Consolidated cache tests (replaces cac
 extern "C" void run_transverter_tests(void);
 extern "C" void run_consolidated_command_handlers_tests(void);
 extern "C" void run_serial_handler_queue_tests(void);
+extern "C" void run_transmit_control_tests(void);
 
 extern "C" void run_all_tests(void)
 {
@@ -80,6 +81,7 @@ extern "C" void run_all_tests(void)
     runTestSuiteWithFailureTracking("CAT Parser Utils", run_cat_parser_utils_tests);
     runTestSuiteWithFailureTracking("Radio CAT Handler", run_radiocat_handler_tests);
     runTestSuiteWithFailureTracking("RadioManager CAT", run_radiomanager_cat_tests);
+    runTestSuiteWithFailureTracking("TransmitControl", run_transmit_control_tests);
     runTestSuiteWithFailureTracking("RadioTxScheduler", run_radio_tx_scheduler_tests);
     runTestSuiteWithFailureTracking("PowerSession", run_power_session_tests);
     runTestSuiteWithFailureTracking("BandTunerPolicy", run_band_tuner_policy_tests);

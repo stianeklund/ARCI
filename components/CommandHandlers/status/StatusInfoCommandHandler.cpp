@@ -462,7 +462,7 @@ bool StatusInfoCommandHandler::handleIF(const RadioCommand &command, ISerialChan
         const uint64_t lastIfUpdateUs = state.commandCache.get("IF");
         [[maybe_unused]] const uint64_t ageMs = lastIfUpdateUs ? (nowUs - lastIfUpdateUs) / 1000 : 0;
         ESP_LOGD(TAG, "IF QUERY: src=%d tx=%d knob=%d vfoA=%llu vfoB=%llu age=%llums", static_cast<int>(command.source),
-                 state.isTx.load(), state.vfoKnobActive.load(),
+                 state.transmitOwnership.isTransmitting(), state.vfoKnobActive.load(),
                  static_cast<unsigned long long>(state.vfoAFrequency.load()),
                  static_cast<unsigned long long>(state.vfoBFrequency.load()), static_cast<unsigned long long>(ageMs));
 
@@ -624,96 +624,31 @@ bool StatusInfoCommandHandler::handleIF(const RadioCommand &command, ISerialChan
                 }
             }
 
-            // P8: TX/RX status
+            // P8: TX/RX status. The radio is the authority; TransmitOwnership applies its
+            // report under the same lock as the local TX/RX paths and the tx_timeout task.
             if (std::string txRxStr = ifStr(7); !txRxStr.empty()) {
-                bool radioTxState = txRxStr == "1";
-                const uint64_t currentTime = esp_timer_get_time();
-
-                // Check if this IF response was solicited (someone recently queried IF)
-                // NOTE: the txTimeoutTask watchdog polls "IF;" every 500ms while isTx is
-                // set, so a TX answer is *always* solicited while the watchdog is running.
-                // "Solicited" therefore cannot be used as a signal that ownership should be
-                // (re)assigned here - doing so caused the watchdog's own poll to steal
-                // ownership from the real owner every 500ms and reset txActivationTime,
-                // which meant TX_TIMEOUT_US never elapsed. Ownership is decided purely by
-                // whether anyone currently owns TX.
-                const bool ifWasQueried = state.queryTracker.wasRecentlyQueried("IF", currentTime);
-                const bool hasCurrentOwner = (state.getTxOwner() != -1);
-
-                if (radioTxState) {
-                    if (!hasCurrentOwner) {
-                        // Nobody owns TX - the radio was keyed externally (e.g. MIC PTT or a
-                        // foot switch). Assign ownership to Remote so the timeout watchdog
-                        // covers it; there is no existing owner to steal from.
-                        state.tryAcquireTx(CommandSource::Remote, currentTime);
+                if (txRxStr == "1") {
+                    // Decided only by whether anyone owns TX, never by whether IF was queried:
+                    // the tx_timeout task polls IF; while transmitting, so a TX answer is then
+                    // always solicited, and reassigning on it would reset the TX timeout.
+                    state.transmitOwnership.onRadioReportedTx(esp_timer_get_time());
+                } else if (const auto rx = state.transmitOwnership.onRadioReportedRx(); rx.wasTransmitting) {
+                    const bool expected = rx.previousOwner == CommandSource::Remote ||
+                                          state.queryTracker.wasRecentlyQueried("IF", esp_timer_get_time());
+                    if (expected) {
+                        ESP_LOGI(TAG, "IF: radio reports RX, TX of source %d ended", sourceLogId(rx.previousOwner));
                     } else {
-                        // Someone already owns TX - keep the existing owner. Just make sure
-                        // isTx/txActivationTime reflect the radio's report so the timeout
-                        // watchdog can detect stuck TX.
-                        ESP_LOGD(TAG, "IF: Radio TX detected, keeping existing owner=%d", state.getTxOwner());
-                        state.isTx.store(true);
-                        // Update activation time if not already set, so timeout watchdog works
-                        if (state.txActivationTime.load() == 0) {
-                            state.txActivationTime.store(currentTime);
-                            ESP_LOGD(TAG, "IF: Set txActivationTime for timeout watchdog (unsolicited TX)");
-                        }
+                        ESP_LOGW(TAG, "IF: unsolicited RX while source %d owned TX, TX ended",
+                                 sourceLogId(rx.previousOwner));
                     }
-                } else {
-                    // Radio reports RX - decide how to handle based on source and state
-                    // The radio is the ultimate authority on TX/RX state
-                    const bool fromRadio = (command.source == CommandSource::Remote);
-                    const bool locallyTrackedAsTx = state.isTx.load();
-                    const int currentOwner = state.getTxOwner();
 
-                    // Force release TX ownership if:
-                    // 1. Response came from radio, AND
-                    // 2. We locally think we're in TX (state mismatch), AND
-                    // 3. Either IF was queried, OR owner is Remote, OR no owner (orphaned state)
-                    const bool shouldForceRelease =
-                        fromRadio && locallyTrackedAsTx &&
-                        (ifWasQueried || currentOwner == static_cast<int>(CommandSource::Remote) || currentOwner == -1);
-
-                    if (shouldForceRelease) {
-                        ESP_LOGI(TAG, "IF: Radio RX detected, force releasing TX ownership (queried=%s, owner=%d)",
-                                 ifWasQueried ? "yes" : "no", currentOwner);
-                        state.forceReleaseTx(currentTime);
-
-                        // Broadcast RX; to local interfaces so external controllers
-                        // (e.g., Remoterig front-ends) release PTT state
-                        const std::string rxMsg = buildCommand("RX");
-
-                        if (const esp_err_t err = usbSerial.sendMessage(rxMsg); err != ESP_OK) {
-                            // Only log non-backpressure errors (backpressure already logged by CdcSerialHandler)
-                            if (err != ESP_ERR_NO_MEM) {
-                                ESP_LOGW(TAG, "IF: Failed to echo RX; to USB0: %s", esp_err_to_name(err));
-                            }
-                        }
-
-                        // Forward to display interface (if available)
-                        radioManager.sendToDisplay(rxMsg);
-                    } else if (fromRadio && locallyTrackedAsTx) {
-                        // Radio says RX but we have a local owner - force release anyway
-                        // The radio is authoritative, even if ownership tracking is inconsistent
-                        ESP_LOGW(TAG, "IF: Radio RX but local owner %d exists (queried=%s) - forcing TX release",
-                                 currentOwner, ifWasQueried ? "yes" : "no");
-                        state.forceReleaseTx(currentTime);
-
-                        // Broadcast RX; to local interfaces
-                        const std::string rxMsg = buildCommand("RX");
-                        if (const esp_err_t err = usbSerial.sendMessage(rxMsg); err != ESP_OK) {
-                            if (err != ESP_ERR_NO_MEM) {
-                                ESP_LOGW(TAG, "IF: Failed to echo RX; to USB0: %s", esp_err_to_name(err));
-                            }
-                        }
-                        radioManager.sendToDisplay(rxMsg);
-                    } else if (!radioTxState) {
-                        // Normal case: update TX state to match radio
-                        state.isTx.store(false);
-                        state.txActivationTime.store(0);
-                        state.transmitMode.store(TransmitMode::Send);
-                        ESP_LOGD(TAG, "IF: Radio RX confirmed, state updated (queried=%s, owner=%d)",
-                                 ifWasQueried ? "yes" : "no", currentOwner);
+                    // Broadcast RX; so external controllers (e.g. Remoterig front-ends) release PTT
+                    const std::string rxMsg = buildCommand("RX");
+                    if (const esp_err_t err = usbSerial.sendMessage(rxMsg); err != ESP_OK && err != ESP_ERR_NO_MEM) {
+                        // ESP_ERR_NO_MEM is backpressure, already logged by CdcSerialHandler
+                        ESP_LOGW(TAG, "IF: Failed to echo RX; to USB0: %s", esp_err_to_name(err));
                     }
+                    radioManager.sendToDisplay(rxMsg);
                 }
             }
 
@@ -867,7 +802,7 @@ std::string StatusInfoCommandHandler::formatIFResponse(const RadioState &state)
         return state.vfoBFrequency.load();
     };
 
-    const bool isTx = state.isTx.load();
+    const bool isTx = state.transmitOwnership.isTransmitting();
     const int rxVfo = state.currentRxVfo.load();
     const int txVfo = state.currentTxVfo.load();
 

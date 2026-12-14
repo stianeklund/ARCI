@@ -25,6 +25,7 @@
 #include "MacroStorage.h"
 #include "PanelUiController.h"
 #include "TransmitToggle.h"
+#include "ControlLease.h"
 
 class NvsManager;
 
@@ -431,7 +432,7 @@ public:
     // Primary control lease helpers for multi-client arbitration
     bool acquirePrimaryControl(CommandSource source);
     void releasePrimaryControl(CommandSource source);
-    int currentPrimaryControlOwner() const;
+    std::optional<CommandSource> currentPrimaryControlOwner() const;
     void forceReleasePrimaryControl();
 
     // Thread-safe CAT dispatch entry point used by all tasks/macros.
@@ -675,6 +676,7 @@ public:
 private:
     // Core components
     RadioState state_;
+    ControlLease controlLease_;
     // Declared before commandDispatcher_: MXCommandHandler holds a reference to
     // macroStorage_, so the dispatcher must be destroyed first.
     ExtendedMenuState extendedMenuState_;
