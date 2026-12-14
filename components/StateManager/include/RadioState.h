@@ -23,7 +23,9 @@ namespace radio {
  *
  * Mirror fields are atomic: command handlers write them under the dispatch mutex,
  * while the button, encoder, macro and UI paths read and write them outside it.
- * All are <=8-byte scalars, so atomic access is lock-free on Xtensa.
+ * Fields of 4 bytes or less are lock-free on Xtensa. The 64-bit ones (the VFO
+ * frequencies) are not: ESP-IDF implements their atomic operations with a short
+ * spinlock critical section, which is safe from any task on either core.
  *
  * Lives in internal SRAM, which the ESP32-S3 CPU reads without a data cache, so
  * member order carries no performance meaning: fields are grouped by topic only.

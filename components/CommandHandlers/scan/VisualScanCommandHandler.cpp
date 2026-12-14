@@ -69,7 +69,6 @@ bool VisualScanCommandHandler::handleVS0(const RadioCommand &command, ISerialCha
             return false;
         }
         const int status = static_cast<int>(fields->number(0)); // 0-3 per spec
-        radioManager.getState().memory.visualScanStatus = status;
 
         if (shouldSendToRadio(command)) {
             sendToRadio(radioSerial, frame->view());
@@ -83,9 +82,7 @@ bool VisualScanCommandHandler::handleVS0(const RadioCommand &command, ISerialCha
     if (command.type == CommandType::Answer) {
         int status = parseVS0Status(command);
         if (status >= VS0_OFF && status <= VS0_RESTART) {
-            // Update local state from radio response
-            radioManager.getState().memory.visualScanStatus = status;
-            ESP_LOGD(TAG, "Updated visual scan status from radio: %d", status);
+            ESP_LOGD(TAG, "Visual scan status from radio: %d", status);
 
             // Route answer response
             std::string response = buildCommand("VS0", std::to_string(status));
