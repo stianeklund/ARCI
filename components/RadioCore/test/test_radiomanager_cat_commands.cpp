@@ -1840,14 +1840,13 @@ void test_shouldClearStuckTuning_helper()
     auto &state = testRadioManager->getState();
 
     // Not tuning at all: never "stuck", regardless of activity age.
-    state.isTuning.store(false);
+    state.vfoKnobActive.store(false);
     state.isTx.store(false);
     state.lastEncoderActivityTime.store(0);
     TEST_ASSERT_FALSE(radio::RadioManager::shouldClearStuckTuning(state, 10'000'000));
 
-    // Tuning while actively transmitting (e.g. TX_MODE_TUNE): not stuck, even
-    // with an old activity timestamp -- isTx means it's legitimately busy.
-    state.isTuning.store(true);
+    // The watchdog leaves knob state alone while transmitting.
+    state.vfoKnobActive.store(true);
     state.isTx.store(true);
     state.lastEncoderActivityTime.store(0);
     TEST_ASSERT_FALSE(radio::RadioManager::shouldClearStuckTuning(state, 10'000'000));
@@ -1867,9 +1866,97 @@ void test_shouldClearStuckTuning_helper()
     TEST_ASSERT_FALSE(radio::RadioManager::shouldClearStuckTuning(state, 5'000'000));
     state.lastEncoderActivityTime.store(5'000'000);
     TEST_ASSERT_FALSE(radio::RadioManager::shouldClearStuckTuning(state, 5'000'000));
-    state.isTuning.store(false);
+    state.vfoKnobActive.store(false);
 
     tearDownTestRadioManager();
+}
+
+// --- TX TUNE is not VFO-knob tuning ---
+// TX2 (TUNE) and a turning VFO knob used to share one flag, so a TX TUNE
+// suppressed the radio's frequency answers as if the knob were turning.
+
+// Puts the radio into TX TUNE through its own TX2 answer, with no knob activity.
+static bool enterTxTuneFromRadio(radio::RadioState &state)
+{
+    state.lastEncoderActivityTime.store(0);
+    state.tuningStopTime.store(0);
+    state.transverterOffsetEnabled.store(false);
+    state.vfoAFrequency.store(7'000'000);
+    testRadioManager->getRemoteCATHandler().parseMessage("TX2;");
+    return state.isTx.load();
+}
+
+void test_fa_answer_during_tx_tune_updates_vfo_and_display()
+{
+    setUpTestRadioManager();
+    auto &state = testRadioManager->getState();
+    MockSerialHandler displaySerial;
+    testRadioManager->setDisplaySerial(&displaySerial);
+    const bool enteredTx = enterTxTuneFromRadio(state);
+    displaySerial.sentMessages.clear();
+
+    testRadioManager->getRemoteCATHandler().parseMessage("FA00014123000;");
+
+    const bool vfoUpdated = state.vfoAFrequency.load() == 14'123'000ULL;
+    bool displayGotFa = false;
+    for (const auto &msg : displaySerial.sentMessages) {
+        displayGotFa = displayGotFa || msg == "FA00014123000;";
+    }
+
+    testRadioManager->getRemoteCATHandler().parseMessage("RX;");
+    testRadioManager->setDisplaySerial(nullptr);
+    tearDownTestRadioManager();
+
+    TEST_ASSERT_TRUE(enteredTx);
+    TEST_ASSERT_TRUE(vfoUpdated);
+    TEST_ASSERT_TRUE(displayGotFa);
+}
+
+void test_if_answer_during_tx_tune_reaches_display()
+{
+    setUpTestRadioManager();
+    auto &state = testRadioManager->getState();
+    MockSerialHandler displaySerial;
+    testRadioManager->setDisplaySerial(&displaySerial);
+    const bool enteredTx = enterTxTuneFromRadio(state);
+    displaySerial.sentMessages.clear();
+
+    // P1 frequency, P2 spaces, P3 RIT/XIT offset, P4 RIT, P5 XIT, P6+P7 memory channel,
+    // P8 = 1 (TX), P9 mode USB, P10 VFO A, P11 no scan, P12 simplex, P13 tone off, P14, P15.
+    const std::string ifFrame = std::string("IF") + "00014123000" + "     " + "+0000" + "0" + "0" + "0" + "00" + "1" +
+                                "2" + "0" + "0" + "0" + "0" + "00" + "0" + ";";
+    testRadioManager->getRemoteCATHandler().parseMessage(ifFrame);
+
+    bool displayGotIf = false;
+    for (const auto &msg : displaySerial.sentMessages) {
+        displayGotIf = displayGotIf || msg == ifFrame;
+    }
+
+    testRadioManager->getRemoteCATHandler().parseMessage("RX;");
+    testRadioManager->setDisplaySerial(nullptr);
+    tearDownTestRadioManager();
+
+    TEST_ASSERT_TRUE(enteredTx);
+    TEST_ASSERT_TRUE(displayGotIf);
+}
+
+void test_vfo_gesture_end_preserves_transmit_tune_mode()
+{
+    setUpTestRadioManager();
+    auto &state = testRadioManager->getState();
+    const bool enteredTx = enterTxTuneFromRadio(state);
+    state.vfoKnobActive.store(true);
+    state.vfoKnobActive.store(false);
+    const auto modeAfterGesture = state.transmitMode.load();
+    testRadioManager->getRemoteCATHandler().parseMessage("RX;");
+    const bool stillTransmitting = state.isTx.load();
+    const auto modeAfterRx = state.transmitMode.load();
+    tearDownTestRadioManager();
+
+    TEST_ASSERT_TRUE(enteredTx);
+    TEST_ASSERT_TRUE(modeAfterGesture == radio::TransmitMode::Tune);
+    TEST_ASSERT_FALSE(stillTransmitting);
+    TEST_ASSERT_TRUE(modeAfterRx == radio::TransmitMode::Send);
 }
 
 void test_error_rate_warning_uses_live_rolling_window()
@@ -3330,6 +3417,9 @@ extern "C" void run_radiomanager_cat_tests(void)
     RUN_TEST(test_display_dedup_invalidated_on_SM_forward_failure);
     RUN_TEST(test_display_dedup_invalidated_on_IF_forward_failure);
     RUN_TEST(test_shouldClearStuckTuning_helper);
+    RUN_TEST(test_fa_answer_during_tx_tune_updates_vfo_and_display);
+    RUN_TEST(test_if_answer_during_tx_tune_reaches_display);
+    RUN_TEST(test_vfo_gesture_end_preserves_transmit_tune_mode);
     RUN_TEST(test_error_rate_warning_uses_live_rolling_window);
 
     // Advanced test scenarios

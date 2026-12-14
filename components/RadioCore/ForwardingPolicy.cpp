@@ -215,14 +215,14 @@ bool ForwardingPolicy::shouldForwardToDisplay(std::string_view response, const R
     const std::string_view prefix = getCommandPrefix(response);
     if (prefix == "IF" || prefix == "FA" || prefix == "FB") {
         constexpr uint64_t TUNING_DEBOUNCE_US =
-            150000; // 150ms (post-last-edge settle; isTuning still gates during the turn)
-        const bool isTuning = state.isTuning.load();
+            150000; // 150ms (post-last-edge settle; vfoKnobActive still gates during the turn)
+        const bool vfoKnobActive = state.vfoKnobActive.load();
         const uint64_t lastEncoderActivity = state.lastEncoderActivityTime.load();
         const bool withinDebounce = lastEncoderActivity > 0 && (currentTime - lastEncoderActivity) < TUNING_DEBOUNCE_US;
 
-        if (isTuning || withinDebounce) {
-            ESP_LOGV(TAG, "Tuning suppression: blocking %.*s (tuning=%d, debounce=%d)",
-                     static_cast<int>(prefix.length()), prefix.data(), isTuning, withinDebounce);
+        if (vfoKnobActive || withinDebounce) {
+            ESP_LOGV(TAG, "Tuning suppression: blocking %.*s (knob=%d, debounce=%d)", static_cast<int>(prefix.length()),
+                     prefix.data(), vfoKnobActive, withinDebounce);
             if (prefix == "FA") {
                 DisplayLatencyProfiler::instance().markDisplaySuppressed(
                     DisplayLatencyProfiler::SuppressReason::TuningDebounce);
