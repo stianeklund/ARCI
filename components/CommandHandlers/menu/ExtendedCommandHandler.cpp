@@ -172,9 +172,8 @@ bool ExtendedCommandHandler::handleCommand(const RadioCommand &command, ISerialC
                     respondToSource(command, response, usbSerial, radioManager);
                 } else {
                     const uint64_t nowUs = esp_timer_get_time();
-                    radioManager.getState().queryTracker.recordQuery("EX", nowUs);
                     radioManager.noteQueryOrigin("EX", command.source, nowUs);
-                    sendToRadio(radioSerial, command.originalMessage);
+                    sendQuery(radioSerial, radioManager, "EX", command.originalMessage);
                 }
             } else {
                 std::string_view currentValue = menuState.getValue(menuNumber);
@@ -182,21 +181,18 @@ bool ExtendedCommandHandler::handleCommand(const RadioCommand &command, ISerialC
                     std::string response = formatEXResponse(menuNumber, currentValue);
                     respondToSource(command, response, usbSerial, radioManager);
                     const uint64_t nowUs = esp_timer_get_time();
-                    radioManager.getState().queryTracker.recordQuery("EX", nowUs);
                     radioManager.noteQueryOrigin("EX", command.source, nowUs);
-                    sendToRadio(radioSerial, command.originalMessage);
+                    sendQuery(radioSerial, radioManager, "EX", command.originalMessage);
                 } else {
                     const uint64_t nowUs = esp_timer_get_time();
-                    radioManager.getState().queryTracker.recordQuery("EX", nowUs);
                     radioManager.noteQueryOrigin("EX", command.source, nowUs);
-                    sendToRadio(radioSerial, command.originalMessage);
+                    sendQuery(radioSerial, radioManager, "EX", command.originalMessage);
                 }
             }
         } else {
             const uint64_t nowUs = esp_timer_get_time();
-            radioManager.getState().queryTracker.recordQuery("EX", nowUs);
             radioManager.noteQueryOrigin("EX", command.source, nowUs);
-            sendToRadio(radioSerial, command.originalMessage);
+            sendQuery(radioSerial, radioManager, "EX", command.originalMessage);
         }
         return true;
     }

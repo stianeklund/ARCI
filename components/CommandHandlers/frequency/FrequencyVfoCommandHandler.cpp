@@ -137,20 +137,17 @@ bool FrequencyVfoCommandHandler::handleFA(const RadioCommand &cmd, ISerialChanne
             if (!respondedFromCache) {
                 const uint64_t timestamp = esp_timer_get_time();
                 ESP_LOGD(TAG, "FA cache empty - querying radio for authoritative value");
-                rm.getState().queryTracker.recordQuery("FA", timestamp);
                 rm.noteQueryOrigin("FA", cmd.source, timestamp);
-                sendToRadio(radioSerial, cmd.originalMessage);
+                sendQuery(radioSerial, rm, "FA", cmd.originalMessage);
             } else {
                 const uint64_t timestamp = esp_timer_get_time();
                 ESP_LOGD(TAG, "FA cache served but stale - refreshing from radio");
-                rm.getState().queryTracker.recordQuery("FA", timestamp);
                 rm.noteQueryOrigin("FA", cmd.source, timestamp, true);
-                sendToRadio(radioSerial, cmd.originalMessage);
+                sendQuery(radioSerial, rm, "FA", cmd.originalMessage);
             }
         } else {
             ESP_LOGD(TAG, "FA non-local query forwarded to radio");
-            rm.getState().queryTracker.recordQuery("FA", esp_timer_get_time());
-            sendToRadio(radioSerial, cmd.originalMessage);
+            sendQuery(radioSerial, rm, "FA", cmd.originalMessage);
         }
         return true;
     }
@@ -338,7 +335,6 @@ bool FrequencyVfoCommandHandler::handleFB(const RadioCommand &cmd, ISerialChanne
             }
 
             const uint64_t now = esp_timer_get_time();
-            rm.getState().queryTracker.recordQuery("FB", now);
             if (respondedFromCache) {
                 ESP_LOGD(TAG, "FB cache served but stale - refreshing from radio");
                 rm.noteQueryOrigin("FB", cmd.source, now, true);
@@ -346,13 +342,12 @@ bool FrequencyVfoCommandHandler::handleFB(const RadioCommand &cmd, ISerialChanne
                 ESP_LOGD(TAG, "FB cache empty - querying radio for authoritative value");
                 rm.noteQueryOrigin("FB", cmd.source, now);
             }
-            sendToRadio(radioSerial, buildCommand("FB"));
+            sendQuery(radioSerial, rm, "FB", buildCommand("FB"));
         } else {
             const uint64_t now = esp_timer_get_time();
-            rm.getState().queryTracker.recordQuery("FB", now);
             rm.noteQueryOrigin("FB", cmd.source, now);
             ESP_LOGD(TAG, "FB non-local query forwarded to radio");
-            sendToRadio(radioSerial, cmd.originalMessage);
+            sendQuery(radioSerial, rm, "FB", cmd.originalMessage);
         }
         return true;
     }
@@ -506,9 +501,8 @@ bool FrequencyVfoCommandHandler::handleFR(const RadioCommand &cmd, ISerialChanne
             respondToSource(cmd, response, usbSerial, rm);
         } else {
             const uint64_t timestamp = esp_timer_get_time();
-            rm.getState().queryTracker.recordQuery("FR", timestamp);
             rm.noteQueryOrigin("FR", cmd.source, timestamp);
-            sendToRadio(radioSerial, buildCommand("FR"));
+            sendQuery(radioSerial, rm, "FR", buildCommand("FR"));
         }
         return true;
     }
@@ -541,11 +535,8 @@ bool FrequencyVfoCommandHandler::handleFR(const RadioCommand &cmd, ISerialChanne
             const bool changed = rm.updateRxVfo(vfo);
             ESP_LOGD(TAG, "FR ANSWER: Updated local RX VFO to %d", vfo);
             if (changed && cmd.source == CommandSource::Remote) {
-                const uint64_t now = esp_timer_get_time();
-                auto &tracker = rm.getState().queryTracker;
-                if (!tracker.wasRecentlyQueried("IF", now, TTL_REALTIME)) {
-                    tracker.recordQuery("IF", now);
-                    sendToRadio(radioSerial, buildCommand("IF"));
+                if (!rm.getState().queryTracker.wasRecentlyQueried("IF", esp_timer_get_time(), TTL_REALTIME)) {
+                    sendQuery(radioSerial, rm, "IF", buildCommand("IF"));
                     ESP_LOGD(TAG, "FR answer triggered IF query for split resync");
                 }
             }
@@ -571,9 +562,8 @@ bool FrequencyVfoCommandHandler::handleFT(const RadioCommand &cmd, ISerialChanne
             respondToSource(cmd, response, usbSerial, rm);
         } else {
             const uint64_t timestamp = esp_timer_get_time();
-            rm.getState().queryTracker.recordQuery("FT", timestamp);
             rm.noteQueryOrigin("FT", cmd.source, timestamp);
-            sendToRadio(radioSerial, buildCommand("FT"));
+            sendQuery(radioSerial, rm, "FT", buildCommand("FT"));
         }
         return true;
     }
@@ -612,11 +602,8 @@ bool FrequencyVfoCommandHandler::handleFT(const RadioCommand &cmd, ISerialChanne
             const bool changed = rm.updateTxVfo(actualTxVfo);
             ESP_LOGD(TAG, "FT ANSWER: Updated local TX VFO to %d (A=0/B=1)", actualTxVfo);
             if (changed && cmd.source == CommandSource::Remote) {
-                const uint64_t now = esp_timer_get_time();
-                auto &tracker = rm.getState().queryTracker;
-                if (!tracker.wasRecentlyQueried("IF", now, TTL_REALTIME)) {
-                    tracker.recordQuery("IF", now);
-                    sendToRadio(radioSerial, buildCommand("IF"));
+                if (!rm.getState().queryTracker.wasRecentlyQueried("IF", esp_timer_get_time(), TTL_REALTIME)) {
+                    sendQuery(radioSerial, rm, "IF", buildCommand("IF"));
                     ESP_LOGD(TAG, "FT answer triggered IF query for split resync");
                 }
             }
@@ -644,9 +631,8 @@ bool FrequencyVfoCommandHandler::handleFS(const RadioCommand &cmd, ISerialChanne
             respondToSource(cmd, response, usbSerial, rm);
         } else {
             const uint64_t timestamp = esp_timer_get_time();
-            rm.getState().queryTracker.recordQuery("FS", timestamp);
             rm.noteQueryOrigin("FS", cmd.source, timestamp);
-            sendToRadio(radioSerial, buildCommand("FS"));
+            sendQuery(radioSerial, rm, "FS", buildCommand("FS"));
         }
         return true;
     }
@@ -692,9 +678,8 @@ bool FrequencyVfoCommandHandler::handleSP(const RadioCommand &cmd, ISerialChanne
             respondToSource(cmd, response, usbSerial, rm);
         } else {
             const uint64_t timestamp = esp_timer_get_time();
-            rm.getState().queryTracker.recordQuery("SP", timestamp);
             rm.noteQueryOrigin("SP", cmd.source, timestamp);
-            sendToRadio(radioSerial, buildCommand("SP"));
+            sendQuery(radioSerial, rm, "SP", buildCommand("SP"));
         }
         return true;
     }
@@ -892,8 +877,7 @@ bool FrequencyVfoCommandHandler::handleXT(const RadioCommand &cmd, ISerialChanne
 {
     if (isQuery(cmd)) {
         if (shouldSendToRadio(cmd)) {
-            rm.getState().queryTracker.recordQuery("XT", esp_timer_get_time());
-            sendToRadio(radioSerial, buildCommand("XT"));
+            sendQuery(radioSerial, rm, "XT", buildCommand("XT"));
         } else {
             const bool xitEnabled = rm.isXitEnabled();
             const std::string response = buildCommand("XT", std::to_string(xitEnabled ? 1 : 0));
@@ -1101,9 +1085,8 @@ bool FrequencyVfoCommandHandler::handleTS(const RadioCommand &cmd, ISerialChanne
         } else {
             // Non-local query - forward to radio
             const uint64_t timestamp = esp_timer_get_time();
-            rm.getState().queryTracker.recordQuery("TS", timestamp);
             rm.noteQueryOrigin("TS", cmd.source, timestamp);
-            sendToRadio(radioSerial, buildCommand("TS"));
+            sendQuery(radioSerial, rm, "TS", buildCommand("TS"));
         }
         return true;
     }
@@ -1206,16 +1189,12 @@ bool FrequencyVfoCommandHandler::handleXO(const RadioCommand &cmd, ISerialChanne
         ESP_LOGV(TAG, "XO query: source=%d isUsb=%s isTcp=%s", static_cast<int>(cmd.source),
                  cmd.isUsb() ? "true" : "false", cmd.isTcp() ? "true" : "false");
         if (cmd.isCatClient()) {
-            // Record query when it originates from USB/TCP source
-            const uint64_t timestamp = esp_timer_get_time();
-            rm.getState().queryTracker.recordQuery("XO", timestamp);
-            rm.noteQueryOrigin("XO", cmd.source, timestamp);
-            ESP_LOGV(TAG, "XO query recorded at %llu", timestamp);
+            rm.noteQueryOrigin("XO", cmd.source, esp_timer_get_time());
         }
         if (shouldSendToRadio(cmd)) {
             const std::string xoCommand = buildCommand("XO");
             ESP_LOGV(TAG, "XO send to radio: '%s'", xoCommand.c_str());
-            sendToRadio(radioSerial, xoCommand);
+            sendQuery(radioSerial, rm, "XO", xoCommand);
         }
         return true;
     }

@@ -15,13 +15,13 @@ namespace radio {
  *      invalidate() forces the next query to go to the radio.
  *
  *  RadioState::queryTracker  (RadioQueryLog, below)
- *      When did we last send this query to the radio? Debounces repeated radio
- *      refreshes, routes error replies when no origin is known, and lets EX
- *      answers reach AI clients that asked for them.
+ *      When did we last send this query to the radio, from any source? Written by
+ *      BaseCommandHandler::sendQuery. Debounces repeated radio refreshes and tells
+ *      an expected IF RX report from an unsolicited one. Says nothing about who asked.
  *
  *  CatPortSession::forward.localQueryTracker  (LightQueryTracker, CatPortSessions.h)
  *      Which commands did this one CAT port ask for? An AI0 port only receives
- *      radio answers it queried.
+ *      radio answers it queried; an AI2/AI4 port only receives EX answers it queried.
  *
  *  QueryOriginRouter  (RadioCore)
  *      Which source asked first? Sends the matching radio answer straight back

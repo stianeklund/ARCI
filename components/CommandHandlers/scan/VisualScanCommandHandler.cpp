@@ -53,10 +53,7 @@ bool VisualScanCommandHandler::handleVS0(const RadioCommand &command, ISerialCha
     // VS0 - Visual Scan start/stop/pause status
     if (isQuery(command)) {
         if (shouldSendToRadio(command)) {
-            if (command.isCatClient()) {
-                radioManager.getState().queryTracker.recordQuery("VS0", esp_timer_get_time());
-            }
-            sendToRadio(radioSerial, buildCommand("VS0"));
+            sendQuery(radioSerial, radioManager, "VS0", buildCommand("VS0"));
         } else {
             std::string response = "VS00;"; // Default to OFF
             respondToSource(command, response, usbSerial, radioManager);
@@ -156,10 +153,7 @@ bool VisualScanCommandHandler::handleVS3(const RadioCommand &command, ISerialCha
     // VS3 - Read Visual Scan frequencies and span (read only)
     if (isQuery(command)) {
         if (shouldSendToRadio(command)) {
-            if (command.isCatClient()) {
-                radioManager.getState().queryTracker.recordQuery("VS3", esp_timer_get_time());
-            }
-            sendToRadio(radioSerial, buildCommand("VS3"));
+            sendQuery(radioSerial, radioManager, "VS3", buildCommand("VS3"));
         } else {
             // Default response: lower freq (11 digits) + center freq (11 digits) + upper freq (11 digits) + span (1 digit)
             std::string response = "VS3000000000000000000000000000000000000;"; // All zeros as default
@@ -184,10 +178,7 @@ bool VisualScanCommandHandler::handleVS4(const RadioCommand &command, ISerialCha
     // VS4 - Read Visual Scan sweep frequency and signal level (read only)
     if (isQuery(command)) {
         if (shouldSendToRadio(command)) {
-            if (command.isCatClient()) {
-                radioManager.getState().queryTracker.recordQuery("VS4", esp_timer_get_time());
-            }
-            sendToRadio(radioSerial, buildCommand("VS4"));
+            sendQuery(radioSerial, radioManager, "VS4", buildCommand("VS4"));
         } else {
             // Default response: sweep frequency (11 digits) + signal level (4 digits)
             std::string response = "VS4000000000000000;"; // All zeros as default

@@ -51,8 +51,7 @@ bool MemoryCommandHandler::handleMC(const RadioCommand &command, ISerialChannel 
     // Handle query (MC;)
     if (isQuery(command)) {
         if (shouldSendToRadio(command)) {
-            radioManager.getState().queryTracker.recordQuery("MC", esp_timer_get_time());
-            sendToRadio(radioSerial, buildCommand("MC"));
+            sendQuery(radioSerial, radioManager, "MC", buildCommand("MC"));
         } else {
             // Return current memory channel
             int channel = state.memoryChannel.load();
@@ -172,10 +171,9 @@ bool MemoryCommandHandler::handleMR(const RadioCommand &command, ISerialChannel 
         if (shouldSendToRadio(command)) {
             const uint64_t nowUs = esp_timer_get_time();
             if (command.source != CommandSource::Macro) {
-                radioManager.getState().queryTracker.recordQuery("MR", nowUs);
                 radioManager.noteQueryOrigin("MR", command.source, nowUs);
             }
-            sendToRadio(radioSerial, command.originalMessage);
+            sendQuery(radioSerial, radioManager, "MR", command.originalMessage);
         }
         return true;
     }

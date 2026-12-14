@@ -43,8 +43,8 @@ public:
     static void invalidateDedup(std::string_view response, ForwardState &sinkState);
 
 private:
-    static bool shouldForwardInAIMode(std::string_view response, AiMode mode, const RadioState &state,
-                                      ForwardState &sinkState, uint64_t currentTime, CatPort sink);
+    static bool shouldForwardInAIMode(std::string_view response, AiMode mode, ForwardState &sinkState,
+                                      uint64_t currentTime, CatPort sink);
 
     static bool shouldForwardInAi0(std::string_view response, ForwardState &sinkState, uint64_t currentTime);
 

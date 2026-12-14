@@ -137,26 +137,26 @@ bool ForwardingPolicy::shouldForwardTo(const CatPort port, const std::string_vie
     }
 
     if (sendsAutoInformation(aiMode)) {
-        return shouldForwardInAIMode(response, aiMode, state, sinkState, currentTime, port);
+        return shouldForwardInAIMode(response, aiMode, sinkState, currentTime, port);
     }
     return shouldForwardInAi0(response, sinkState, currentTime);
 }
 
 bool ForwardingPolicy::shouldForwardInAIMode(const std::string_view response, const AiMode mode,
-                                             const RadioState &state, ForwardState &sinkState,
-                                             const uint64_t currentTime, const CatPort sink)
+                                             ForwardState &sinkState, const uint64_t currentTime, const CatPort sink)
 {
     const int aiMode = aiModeValue(mode);
     const std::string_view prefix = getCommandPrefix(response);
 
-    // Even in AI mode, some commands should not be forwarded unsolicited
-    // EX commands (menu items) should only be forwarded if specifically queried
+    // EX (menu) answers are never unsolicited updates: forward one only to a port
+    // that queried EX itself, and consume that query so one answer goes out per query.
     if (prefix == "EX") {
-        if (state.queryTracker.wasRecentlyQueried(prefix, currentTime)) {
-            ESP_LOGV(TAG, "AI mode %d: forwarding EX - was queried", aiMode);
+        if (sinkState.localQueryTracker.wasRecentlyQueried(prefix, currentTime)) {
+            sinkState.localQueryTracker.invalidate(prefix);
+            ESP_LOGV(TAG, "AI mode %d: forwarding EX - this port queried it", aiMode);
             return true;
         }
-        ESP_LOGV(TAG, "AI mode %d: not forwarding EX - not queried", aiMode);
+        ESP_LOGV(TAG, "AI mode %d: not forwarding EX - this port did not query it", aiMode);
         return false;
     }
 

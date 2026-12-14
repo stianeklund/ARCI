@@ -129,10 +129,8 @@ bool StatusInfoCommandHandler::handleCommand(const RadioCommand &command, ISeria
                 if (txFrequency == 0 || !RadioState::isValidMode(mode)) {
                     // Frequency or mode not known yet: a local XI would carry made-up
                     // fields, so ask the radio and route its answer back to this client.
-                    const uint64_t nowUs = esp_timer_get_time();
-                    state.queryTracker.recordQuery("XI", nowUs);
-                    radioManager.noteQueryOrigin("XI", command.source, nowUs);
-                    sendToRadio(radioSerial, buildCommand("XI"));
+                    radioManager.noteQueryOrigin("XI", command.source, esp_timer_get_time());
+                    sendQuery(radioSerial, radioManager, "XI", buildCommand("XI"));
                     return true;
                 }
 
@@ -900,9 +898,8 @@ bool StatusInfoCommandHandler::handleBY(const RadioCommand &cmd, ISerialChannel 
             respondToSource(cmd, response, usbSerial, rm);
         } else {
             const uint64_t timestamp = esp_timer_get_time();
-            rm.getState().queryTracker.recordQuery("BY", timestamp);
             rm.noteQueryOrigin("BY", cmd.source, timestamp);
-            sendToRadio(radioSerial, buildCommand("BY"));
+            sendQuery(radioSerial, rm, "BY", buildCommand("BY"));
         }
         return true;
     }
