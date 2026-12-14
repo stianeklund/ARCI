@@ -29,10 +29,7 @@ bool ScanCommandHandler::handleSC(const RadioCommand &command, ISerialChannel &r
     // whose SCP2P3; answer is routed back below.
     if (isQuery(command)) {
         if (shouldSendToRadio(command)) {
-            if (command.isCatClient()) {
-                radioManager.getState().queryTracker.recordQuery("SC", esp_timer_get_time());
-            }
-            sendToRadio(radioSerial, buildCommand("SC"));
+            sendQuery(radioSerial, radioManager, "SC", buildCommand("SC"));
         }
         return true;
     }
@@ -78,10 +75,9 @@ bool ScanCommandHandler::handleForwardedEntry(const RadioCommand &command, ISeri
         if (shouldSendToRadio(command)) {
             const uint64_t nowUs = esp_timer_get_time();
             if (command.source != CommandSource::Macro) {
-                radioManager.getState().queryTracker.recordQuery(command.command, nowUs);
                 radioManager.noteQueryOrigin(command.command, command.source, nowUs);
             }
-            sendToRadio(radioSerial, command.originalMessage);
+            sendQuery(radioSerial, radioManager, command.command, command.originalMessage);
         }
         return true;
     }

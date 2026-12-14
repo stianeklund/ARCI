@@ -49,18 +49,15 @@ bool MenuConfigCommandHandler::handleMF(const RadioCommand &command, ISerialChan
                     std::string response = formatMFResponse(bank);
                     respondToSource(command, response, usbSerial, radioManager);
                     // Background refresh to update cache
-                    radioManager.getState().queryTracker.recordQuery("MF", esp_timer_get_time());
-                    sendToRadio(radioSerial, buildCommand("MF"));
+                    sendQuery(radioSerial, radioManager, "MF", buildCommand("MF"));
                 } else {
                     // No valid cached data - query radio first
-                    radioManager.getState().queryTracker.recordQuery("MF", esp_timer_get_time());
-                    sendToRadio(radioSerial, buildCommand("MF"));
+                    sendQuery(radioSerial, radioManager, "MF", buildCommand("MF"));
                 }
             }
         } else {
             // Non-local query - forward to radio
-            radioManager.getState().queryTracker.recordQuery("MF", esp_timer_get_time());
-            sendToRadio(radioSerial, buildCommand("MF"));
+            sendQuery(radioSerial, radioManager, "MF", buildCommand("MF"));
         }
         return true;
     }
@@ -118,8 +115,7 @@ bool MenuConfigCommandHandler::handleES(const RadioCommand &command, ISerialChan
     // ES: Advanced startup option (TS-590S)
     if (isQuery(command)) {
         if (shouldSendToRadio(command)) {
-            radioManager.getState().queryTracker.recordQuery("ES", esp_timer_get_time());
-            sendToRadio(radioSerial, buildCommand("ES"));
+            sendQuery(radioSerial, radioManager, "ES", buildCommand("ES"));
         } else {
             // Return default startup option (normal)
             std::string response = formatESResponse(ES_NORMAL);

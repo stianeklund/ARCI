@@ -97,10 +97,6 @@ bool GainLevelCommandHandler::handleAG(const RadioCommand &command, ISerialChann
 
         // Forward to radio if from local source
         if (shouldSendToRadio(command)) {
-            // Record a query so the confirming AG answer reaches this client in AI0 mode.
-            if (command.isCatClient()) {
-                radioManager.getState().queryTracker.recordQuery("AG", esp_timer_get_time());
-            }
             const auto cmdStr = formatResponseSub3D("AG", 0, gain);
             sendToRadio(radioSerial, cmdStr);
             ESP_LOGV(TAG, "Sent to radio: %s", cmdStr.c_str());
@@ -307,10 +303,7 @@ bool GainLevelCommandHandler::handleCG(const RadioCommand &command, ISerialChann
             const auto response = formatResponse3D("CG", level);
             respondToSource(command, response, usbSerial, radioManager);
         } else {
-            if (command.isCatClient()) {
-                radioManager.getState().queryTracker.recordQuery("CG", esp_timer_get_time());
-            }
-            sendToRadio(radioSerial, buildCommand("CG"));
+            sendQuery(radioSerial, radioManager, "CG", buildCommand("CG"));
         }
         return true;
     }
@@ -371,18 +364,15 @@ bool GainLevelCommandHandler::handleML(const RadioCommand &command, ISerialChann
                     const auto response = formatResponse3D("ML", level);
                     respondToSource(command, response, usbSerial, radioManager);
                     // Background refresh to update cache
-                    radioManager.getState().queryTracker.recordQuery("ML", esp_timer_get_time());
-                    sendToRadio(radioSerial, buildCommand("ML"));
+                    sendQuery(radioSerial, radioManager, "ML", buildCommand("ML"));
                 } else {
                     // No valid cached data - query radio first
-                    radioManager.getState().queryTracker.recordQuery("ML", esp_timer_get_time());
-                    sendToRadio(radioSerial, buildCommand("ML"));
+                    sendQuery(radioSerial, radioManager, "ML", buildCommand("ML"));
                 }
             }
         } else {
             // Non-local query - forward to radio
-            radioManager.getState().queryTracker.recordQuery("ML", esp_timer_get_time());
-            sendToRadio(radioSerial, buildCommand("ML"));
+            sendQuery(radioSerial, radioManager, "ML", buildCommand("ML"));
         }
         return true;
     }
@@ -439,10 +429,7 @@ bool GainLevelCommandHandler::handleVG(const RadioCommand &command, ISerialChann
     // VG: VOX gain
     if (isQuery(command)) {
         if (shouldSendToRadio(command)) {
-            if (command.isCatClient()) {
-                radioManager.getState().queryTracker.recordQuery("VG", esp_timer_get_time());
-            }
-            sendToRadio(radioSerial, buildCommand("VG"));
+            sendQuery(radioSerial, radioManager, "VG", buildCommand("VG"));
         } else {
             // Return default VOX gain
             respondToSource(command, buildCommand("VG", "005"), usbSerial, radioManager); // Mid-range default

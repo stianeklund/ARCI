@@ -424,8 +424,7 @@ bool TransmitterCommandHandler::handlePR(const RadioCommand &command, ISerialCha
             const bool processorOn = radioManager.getState().processor.load() != 0;
             respondToSource(command, buildCommand("PR", processorOn ? "1" : "0"), usbSerial, radioManager);
         } else if (shouldSendToRadio(command)) {
-            radioManager.getState().queryTracker.recordQuery("PR", esp_timer_get_time());
-            sendToRadio(radioSerial, buildCommand("PR"));
+            sendQuery(radioSerial, radioManager, "PR", buildCommand("PR"));
         }
         return true;
     }
@@ -489,8 +488,7 @@ bool TransmitterCommandHandler::handlePL(const RadioCommand &command, ISerialCha
             auto response = formatResponseDual3D("PL", inLevel, outLevel);
             respondToSource(command, response, usbSerial, radioManager);
         } else if (shouldSendToRadio(command)) {
-            radioManager.getState().queryTracker.recordQuery("PL", esp_timer_get_time());
-            sendToRadio(radioSerial, buildCommand("PL"));
+            sendQuery(radioSerial, radioManager, "PL", buildCommand("PL"));
         }
         return true;
     }
@@ -566,8 +564,7 @@ bool TransmitterCommandHandler::handleVX(const RadioCommand &command, ISerialCha
             const bool voxOn = radioManager.getState().voxEnabled.load();
             respondToSource(command, buildCommand("VX", voxOn ? "1" : "0"), usbSerial, radioManager);
         } else if (shouldSendToRadio(command)) {
-            radioManager.getState().queryTracker.recordQuery("VX", esp_timer_get_time());
-            sendToRadio(radioSerial, buildCommand("VX"));
+            sendQuery(radioSerial, radioManager, "VX", buildCommand("VX"));
         }
         return true;
     }
