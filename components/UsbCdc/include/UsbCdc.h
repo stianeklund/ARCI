@@ -46,10 +46,11 @@ public:
     static bool isConnected();
     static bool isConnected(uint8_t instance);
 
-    // Register a callback invoked when TinyUSB signals RX data is available.
-    // The callback should be lightweight and typically signal a semaphore/queue.
-    using RxCallback = void (*)(uint8_t instance);
-    static void setRxCallback(RxCallback cb);
+    // Register a callback invoked from the TinyUSB task when RX data is available,
+    // with the context pointer given here. Keep it lightweight (give a semaphore).
+    // Set it before init(): the TinyUSB task reads it without a lock.
+    using RxCallback = void (*)(void *context, uint8_t instance);
+    static void setRxCallback(RxCallback cb, void *context);
     // Called by TinyUSB RX callback to notify upper layers
     static void notifyRxAvailable(uint8_t instance);
 
@@ -115,6 +116,7 @@ private:
     // written only on the TinyUSB task.
     static bool m_host_dtr[2];
     static RxCallback m_rx_callback;
+    static void *m_rx_context;
     // Whether CDC writes require DTR (host-open) state. Many TS-590SG CAT apps
     // never assert DTR, so writes are accepted and buffered without it and sent
     // as the USB stack allows. When a host app opens or closes the port (DTR

@@ -3,6 +3,8 @@
 
 #pragma once
 
+#include "sdkconfig.h" // CONFIG_IDF_TARGET_* selects the pin block below
+
 // Common definitions for both platforms
 #define ROTARY_ENCODER_STEPS 4
 
