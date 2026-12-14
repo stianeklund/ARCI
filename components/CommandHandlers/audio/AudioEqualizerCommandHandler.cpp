@@ -36,10 +36,9 @@ bool AudioEqualizerCommandHandler::handleEQ(const RadioCommand &command, ISerial
         if (shouldSendToRadio(command)) {
             const uint64_t nowUs = esp_timer_get_time();
             if (command.source != CommandSource::Macro) {
-                radioManager.getState().queryTracker.recordQuery("EQ", nowUs);
                 radioManager.noteQueryOrigin("EQ", command.source, nowUs);
             }
-            sendToRadio(radioSerial, command.originalMessage);
+            sendQuery(radioSerial, radioManager, "EQ", command.originalMessage);
         }
         return true;
     }
@@ -64,8 +63,7 @@ bool AudioEqualizerCommandHandler::handleUserEqualizer(const RadioCommand &comma
     // holds 15 characters of the 36-digit band block.
     if (isQuery(command)) {
         if (shouldSendToRadio(command)) {
-            radioManager.getState().queryTracker.recordQuery(command.command, esp_timer_get_time());
-            sendToRadio(radioSerial, buildCommand(command.command));
+            sendQuery(radioSerial, radioManager, command.command, buildCommand(command.command));
         } else {
             // Flat curve: every band at 06 (0 dB).
             std::string response = command.command;

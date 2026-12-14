@@ -51,6 +51,13 @@ std::vector<std::string_view> BaseCommandHandler::getPrefixes() const
     return prefixes;
 }
 
+esp_err_t BaseCommandHandler::sendQuery(ISerialChannel &radioSerial, const RadioManager &radioManager,
+                                        const std::string_view key, const std::string_view frame)
+{
+    radioManager.getState().queryTracker.recordQuery(key, esp_timer_get_time());
+    return sendToRadio(radioSerial, frame);
+}
+
 esp_err_t BaseCommandHandler::sendToRadio(ISerialChannel &radioSerial, const std::string_view commandStr)
 {
     if (commandStr.empty()) [[unlikely]] {
@@ -522,16 +529,12 @@ bool BaseCommandHandler::handleLocalQueryStandard(const RadioCommand &command, I
                 ESP_LOGD(BaseCommandHandler::TAG, "Refreshing %.*s (TTL=%llu us) after local request (source=%d)",
                          static_cast<int>(key.size()), key.data(), static_cast<unsigned long long>(ttlUs),
                          static_cast<int>(command.source));
-                // Skip query tracking for Macro commands (don't pollute strict pairing)
+                // Macro queries take no origin slot, so they cannot steal a client's answer
                 if (command.source != CommandSource::Macro) {
-                    state.queryTracker.recordQuery(key, nowUs);
                     radioManager.noteQueryOrigin(key, command.source, nowUs, hasCachedValue);
                 }
-                if (!readParam.empty()) {
-                    sendToRadio(radioSerial, buildCommand(key, readParam));
-                } else {
-                    sendToRadio(radioSerial, buildCommand(key));
-                }
+                sendQuery(radioSerial, radioManager, key,
+                          readParam.empty() ? buildCommand(key) : buildCommand(key, readParam));
             }
         }
 

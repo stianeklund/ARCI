@@ -195,10 +195,7 @@ bool CwCommandHandler::handleKY(const RadioCommand &command, ISerialChannel &rad
     if (isQuery(command)) {
         // Read: KY; - forward to radio to get current keyer status
         if (shouldSendToRadio(command)) {
-            if (command.isCatClient()) {
-                radioManager.getState().queryTracker.recordQuery("KY", esp_timer_get_time());
-            }
-            sendToRadio(radioSerial, buildCommand("KY"));
+            sendQuery(radioSerial, radioManager, "KY", buildCommand("KY"));
         }
         return true;
     }
@@ -225,10 +222,7 @@ bool CwCommandHandler::handleCA(const RadioCommand &command, ISerialChannel &rad
             bool cwTune = state.cwTune;
             respondToSource(command, buildCommand("CA", std::to_string(cwTune ? 1 : 0)), usbSerial, radioManager);
         } else {
-            if (command.isCatClient()) {
-                radioManager.getState().queryTracker.recordQuery("CA", esp_timer_get_time());
-            }
-            sendToRadio(radioSerial, buildCommand("CA"));
+            sendQuery(radioSerial, radioManager, "CA", buildCommand("CA"));
         }
         return true;
     }
@@ -359,10 +353,7 @@ bool CwCommandHandler::handleCD2(const RadioCommand &command, ISerialChannel &ra
     // This command only supports query and answer types (radio provides decoded text)
     if (isQuery(command)) {
         if (shouldSendToRadio(command)) {
-            if (command.isCatClient()) {
-                radioManager.getState().queryTracker.recordQuery("CD", esp_timer_get_time());
-            }
-            sendToRadio(radioSerial, buildCommand("CD2"));
+            sendQuery(radioSerial, radioManager, "CD", buildCommand("CD2"));
         }
         // Note: No local response for CD2 query - radio provides the decoded text
         return true;

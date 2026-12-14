@@ -61,6 +61,18 @@ protected:
     static esp_err_t sendToRadio(ISerialChannel &radioSerial, std::string_view commandStr);
 
     /**
+     * @brief Send a query frame to the radio and log it in RadioState::queryTracker
+     *
+     * Every query sent to the radio is logged, whatever its source: the log answers
+     * "was this already asked of the radio", which the refresh debounce reads. Which
+     * client asked is tracked separately (noteQueryOrigin and the per-port trackers).
+     * @param key Command prefix the log is keyed on (e.g. "FA", "VS3")
+     * @param frame The full query frame (including semicolon)
+     */
+    static esp_err_t sendQuery(ISerialChannel &radioSerial, const RadioManager &radioManager, std::string_view key,
+                               std::string_view frame);
+
+    /**
      * @brief Validate a Set against the CAT spec and send the frame rebuilt from its
      * parsed fields (never the client's bytes as typed).
      * @return false when the spec rejects the frame: nothing is sent and the

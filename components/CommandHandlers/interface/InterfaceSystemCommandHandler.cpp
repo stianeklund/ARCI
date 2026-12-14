@@ -278,13 +278,10 @@ bool InterfaceSystemCommandHandler::handlePS(const RadioCommand &cmd, ISerialCha
             } else {
                 // Cache is stale, query the radio
                 ESP_LOGV(TAG, "PS cache stale/empty, forwarding query '%s' to radio", cmd.originalMessage.c_str());
-                // Record query when it originates from USB/TCP source
                 if (cmd.isCatClient()) {
-                    const uint64_t timestamp = esp_timer_get_time();
-                    state.queryTracker.recordQuery("PS", timestamp);
-                    rm.noteQueryOrigin("PS", cmd.source, timestamp);
+                    rm.noteQueryOrigin("PS", cmd.source, esp_timer_get_time());
                 }
-                sendToRadio(radioSerial, cmd.originalMessage);
+                sendQuery(radioSerial, rm, "PS", cmd.originalMessage);
             }
         } else if (cmd.source == CommandSource::Remote) {
             // Remote-origin PS query (from RRC-1258): reply with our interface state
