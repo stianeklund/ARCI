@@ -24,6 +24,7 @@ idf_component_register(
          "../CatPorts/test/test_cat_ports.cpp"
          "../StateManager/test/test_query_bookkeeping.cpp"
          "../NvsManager/test/test_nvs_schema.cpp"
+         "../StateManager/test/test_tone_function.cpp"
     INCLUDE_DIRS "include"
                  "../ButtonHandler/include"
                  "../SerialHandler/mock/include"
