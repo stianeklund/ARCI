@@ -462,7 +462,7 @@ bool StatusInfoCommandHandler::handleIF(const RadioCommand &command, ISerialChan
         const uint64_t lastIfUpdateUs = state.commandCache.get("IF");
         [[maybe_unused]] const uint64_t ageMs = lastIfUpdateUs ? (nowUs - lastIfUpdateUs) / 1000 : 0;
         ESP_LOGD(TAG, "IF QUERY: src=%d tx=%d knob=%d vfoA=%llu vfoB=%llu age=%llums", static_cast<int>(command.source),
-                 state.transmitOwnership.isTransmitting(), state.vfoKnobActive.load(),
+                 state.transmitOwnership.isTransmitting(), state.panelActivity.vfoKnobActive.load(),
                  static_cast<unsigned long long>(state.vfoAFrequency.load()),
                  static_cast<unsigned long long>(state.vfoBFrequency.load()), static_cast<unsigned long long>(ageMs));
 
@@ -544,7 +544,7 @@ bool StatusInfoCommandHandler::handleIF(const RadioCommand &command, ISerialChan
                 if (freqParseResult.ec == std::errc{} && frequency > 0) {
                     int targetVfo = reportedVfo;
 
-                    if (!state.vfoKnobActive.load()) {
+                    if (!state.panelActivity.vfoKnobActive.load()) {
 
                         if (targetVfo < 0 || targetVfo > 2) {
                             const int fallbackVfo =

@@ -837,7 +837,7 @@ static void startStoppedTcpBridges()
                              radio::aiModeValue(s.catPorts.aiMode(CatPort::Tcp1)),
                              radio::aiModeValue(s.catPorts.aiMode(CatPort::Display)));
 
-                    [[maybe_unused]] const uint64_t tuningStopUs = s.tuningStopTime.load();
+                    [[maybe_unused]] const uint64_t tuningStopUs = s.panelActivity.vfoKnobStopUs.load();
                     [[maybe_unused]] const uint64_t pendingAUs = s.vfoAPendingTime.load();
                     [[maybe_unused]] const uint64_t pendingBUs = s.vfoBPendingTime.load();
                     [[maybe_unused]] const auto ageMs = [nowUs](uint64_t timestampUs) -> uint64_t {
@@ -846,7 +846,7 @@ static void startStoppedTcpBridges()
                     ESP_LOGV(TAG,
                              "DisplaySync: knobActive=%d stopAge=%llums pendingA=%d/%llums pendingB=%d/%llums "
                              "txFail(radio=%lu display=%lu) heapFree=%u largest=%u",
-                             s.vfoKnobActive.load(), static_cast<unsigned long long>(ageMs(tuningStopUs)),
+                             s.panelActivity.vfoKnobActive.load(), static_cast<unsigned long long>(ageMs(tuningStopUs)),
                              s.vfoAFrequencyPending.load(), static_cast<unsigned long long>(ageMs(pendingAUs)),
                              s.vfoBFrequencyPending.load(), static_cast<unsigned long long>(ageMs(pendingBUs)),
                              static_cast<unsigned long>(radioSerial.getSendFailureCount()),

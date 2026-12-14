@@ -4,6 +4,7 @@
 #include <string>
 #include <string_view>
 #include "RadioState.h"
+#include "UIState.h"
 
 namespace radio {
 class RadioManager;
@@ -80,6 +81,10 @@ public:
     // without one (AF/RF/MIC gain).
     static std::string popupFrame(UIControl control, int value);
 
+    // The popup state. Guarded by the dispatch lock (see the class comment).
+    UIState &uiState() { return uiState_; }
+    const UIState &uiState() const { return uiState_; }
+
 private:
     void dispatchPanel(std::string_view frame) const;
     void showOnDisplay(std::string_view frame) const;
@@ -89,6 +94,7 @@ private:
     RadioManager &rm_;
     RadioState &state_;
     DisplaySink &display_;
+    UIState uiState_;
 
     static constexpr const char *TAG = "PanelUi";
 };

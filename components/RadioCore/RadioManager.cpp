@@ -745,12 +745,12 @@ bool RadioManager::shouldForwardTo(const CatPort port, const std::string_view re
 
 void RadioManager::recordButtonActivity()
 {
-    state_.lastButtonActivityTime.store(esp_timer_get_time(), std::memory_order_relaxed);
+    state_.panelActivity.lastButtonUs.store(esp_timer_get_time(), std::memory_order_relaxed);
 }
 
 void RadioManager::recordEncoderActivity()
 {
-    state_.lastEncoderActivityTime.store(esp_timer_get_time(), std::memory_order_relaxed);
+    state_.panelActivity.lastEncoderUs.store(esp_timer_get_time(), std::memory_order_relaxed);
 }
 
 void RadioManager::setPowerStateChangeCallback(void (*callback)(bool powerOn, bool oldState))

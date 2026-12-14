@@ -353,8 +353,8 @@ void MultiEncoderHandler::configureDefaultCallbacks()
             if (rfGainValue > 255) rfGainValue = 255;
 
             // Set flag to prevent race condition with polling
-            state.isAdjustingRfGain.store(true);
-            state.rfGainAdjustTime.store(esp_timer_get_time());
+            state.panelActivity.rfGainKnob.adjusting.store(true);
+            state.panelActivity.rfGainKnob.lastAdjustUs.store(esp_timer_get_time());
             m_radioManager->setRfGain(rfGainValue);
             break;
         }
@@ -379,8 +379,8 @@ void MultiEncoderHandler::configureDefaultCallbacks()
             if (afGainValue > 255) afGainValue = 255;
 
             // Set flag to prevent race condition with polling
-            state.isAdjustingAfGain.store(true);
-            state.afGainAdjustTime.store(esp_timer_get_time());
+            state.panelActivity.afGainKnob.adjusting.store(true);
+            state.panelActivity.afGainKnob.lastAdjustUs.store(esp_timer_get_time());
             m_radioManager->setAfGain(afGainValue);
             break;
         }

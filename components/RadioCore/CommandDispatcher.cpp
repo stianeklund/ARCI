@@ -74,15 +74,15 @@ static bool shouldAutoQuery(const RadioCommand &command, const RadioManager &rad
         const auto &state = radioManager.getState();
 
         // Skip if local tuning is currently active (encoder being turned)
-        if (state.vfoKnobActive.load()) {
+        if (state.panelActivity.vfoKnobActive.load()) {
             ESP_LOGD("CommandDispatcher", "Skipping auto-query for %s (local tuning active)", command.command.c_str());
             return false;
         }
 
         // Also skip if very recent encoder/button activity (within last 100ms)
         const uint64_t currentTime = esp_timer_get_time();
-        const uint64_t lastEncoderActivity = state.lastEncoderActivityTime.load();
-        const uint64_t lastButtonActivity = state.lastButtonActivityTime.load();
+        const uint64_t lastEncoderActivity = state.panelActivity.lastEncoderUs.load();
+        const uint64_t lastButtonActivity = state.panelActivity.lastButtonUs.load();
 
         if (constexpr uint64_t recentActivityThreshold = 100000;
             (currentTime - lastEncoderActivity) < recentActivityThreshold ||
