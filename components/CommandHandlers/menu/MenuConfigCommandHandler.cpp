@@ -77,7 +77,7 @@ bool MenuConfigCommandHandler::handleMF(const RadioCommand &command, ISerialChan
 
         // Update cache timestamp when state changes
         uint64_t currentTime = esp_timer_get_time();
-        radioManager.getState().commandCache.update("MF", currentTime);
+        radioManager.getState().commandCache.record("MF", currentTime);
 
         ESP_LOGD(TAG, "Set menu bank to %s", bank == MF_BANK_A ? "A" : "B");
 
@@ -96,7 +96,7 @@ bool MenuConfigCommandHandler::handleMF(const RadioCommand &command, ISerialChan
 
             // Update cache timestamp for AI mode compatibility
             uint64_t currentTime = esp_timer_get_time();
-            radioManager.getState().commandCache.update("MF", currentTime);
+            radioManager.getState().commandCache.record("MF", currentTime);
 
             ESP_LOGD(TAG, "Updated menu bank from radio: %s", bank == MF_BANK_A ? "A" : "B");
         }

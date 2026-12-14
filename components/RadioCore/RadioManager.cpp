@@ -277,7 +277,7 @@ bool RadioManager::updateVfoAFrequency(const uint64_t frequency)
 
     const uint64_t currentTime = getCurrentTimestamp();
     const uint64_t oldFreq = state_.vfoAFrequency.exchange(frequency);
-    state_.commandCache.update("FA", currentTime);
+    state_.commandCache.record("FA", currentTime);
 
     if (oldFreq != frequency) {
         ESP_LOGD(RadioManager::TAG, "VFO A frequency updated: %llu -> %llu", oldFreq, frequency);
@@ -298,7 +298,7 @@ bool RadioManager::updateVfoBFrequency(const uint64_t frequency)
 
     const uint64_t currentTime = getCurrentTimestamp();
     const uint64_t oldFreq = state_.vfoBFrequency.exchange(frequency);
-    state_.commandCache.update("FB", currentTime);
+    state_.commandCache.record("FB", currentTime);
 
     if (oldFreq != frequency) {
         ESP_LOGD(RadioManager::TAG, "VFO B frequency updated: %llu -> %llu", oldFreq, frequency);
@@ -399,7 +399,7 @@ bool RadioManager::updateMode(const int mode)
 
     const int8_t oldMode = state_.mode.exchange(static_cast<int8_t>(mode));
     const uint64_t currentTime = getCurrentTimestamp();
-    state_.commandCache.update("MD", currentTime);
+    state_.commandCache.record("MD", currentTime);
 
     if (oldMode != mode) {
         ESP_LOGD(RadioManager::TAG, "Mode updated: %d -> %d", oldMode, mode);
@@ -419,7 +419,7 @@ bool RadioManager::updateDataMode(const int dataMode)
     const int8_t oldDataMode = state_.dataMode.exchange(static_cast<int8_t>(dataMode));
     // Update cache timestamp for DA to enable immediate cached replies
     const uint64_t currentTime = getCurrentTimestamp();
-    state_.commandCache.update("DA", currentTime);
+    state_.commandCache.record("DA", currentTime);
 
     if (oldDataMode != dataMode) {
         ESP_LOGD(RadioManager::TAG, "Data mode updated: %d -> %d", oldDataMode, dataMode);
@@ -484,7 +484,7 @@ bool RadioManager::updatePowerState(const bool powerOn)
         }
     }
     const uint64_t currentTime = getCurrentTimestamp();
-    state_.commandCache.update("PS", currentTime);
+    state_.commandCache.record("PS", currentTime);
     return oldPower != powerOn;
 }
 

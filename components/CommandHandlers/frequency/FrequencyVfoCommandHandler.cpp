@@ -259,44 +259,27 @@ bool FrequencyVfoCommandHandler::handleFA(const RadioCommand &cmd, ISerialChanne
             rm.getState().panelActivity.vfoKnobStopUs.store(0);
         }
 
-        // Check if we have a pending FA SET command from Panel
-        const uint64_t now = esp_timer_get_time();
-        const bool isPending = rm.getState().vfoAFrequencyPending.load();
-        const uint64_t pendingTime = rm.getState().vfoAPendingTime.load();
-        const uint64_t pendingValue = rm.getState().vfoAPendingValue.load();
-
-        if (isPending && pendingTime > 0) {
-            const uint64_t timeSincePending = now - pendingTime;
-            constexpr uint64_t PENDING_TIMEOUT_US =
-                300000; // 300 ms: after this a value mismatch means the radio's true value changed (honor it), not a stale echo
-
-            if (timeSincePending < PENDING_TIMEOUT_US) {
-                // We're within the pending window
-                if (frequency == pendingValue) {
-                    // Radio confirmed our SET command
-                    ESP_LOGD(TAG, "FA answer confirmed pending value %llu (took %llu us)", frequency, timeSincePending);
-                    rm.getState().vfoAFrequencyPending.store(false);
-                    rm.getState().vfoAPendingTime.store(0);
-                    rm.getState().vfoAPendingValue.store(0);
-                } else {
-                    // Radio sent a different value - this is likely a stale response
-                    ESP_LOGD(TAG, "FA answer %llu doesn't match pending %llu - ignoring stale response", frequency,
-                             pendingValue);
-                    profiler.markDisplaySuppressed(DisplayLatencyProfiler::SuppressReason::PendingValidation);
-                    return true; // Ignore this stale response
-                }
-            } else {
-                // Timeout - clear pending and accept radio's value
-                ESP_LOGD(TAG, "FA pending timeout (%llu us) - accepting radio value", timeSincePending);
-                rm.getState().vfoAFrequencyPending.store(false);
-                rm.getState().vfoAPendingTime.store(0);
-                rm.getState().vfoAPendingValue.store(0);
-            }
+        // A pending local FA set ignores stale radio echoes until confirmed or timed out
+        const uint64_t pendingValue = rm.getState().pendingVfoA.valueHz.load();
+        switch (rm.getState().pendingVfoA.checkAnswer(frequency, esp_timer_get_time())) {
+        case PendingVfoSet::AnswerCheck::NotPending:
+            break;
+        case PendingVfoSet::AnswerCheck::Confirmed:
+            ESP_LOGD(TAG, "FA answer confirmed pending value %llu", frequency);
+            break;
+        case PendingVfoSet::AnswerCheck::TimedOut:
+            ESP_LOGD(TAG, "FA pending set timed out - accepting radio value %llu", frequency);
+            break;
+        case PendingVfoSet::AnswerCheck::Stale:
+            ESP_LOGD(TAG, "FA answer %llu doesn't match pending %llu - ignoring stale response", frequency,
+                     pendingValue);
+            profiler.markDisplaySuppressed(DisplayLatencyProfiler::SuppressReason::PendingValidation);
+            return true;
         }
 
         // Update state after validation
         rm.updateVfoAFrequency(frequency);
-        rm.getState().commandCache.update("FA", esp_timer_get_time());
+        rm.getState().commandCache.record("FA", esp_timer_get_time());
         profiler.markFaStateUpdated();
         ESP_LOGD(TAG, "FA updated state with frequency: %llu", frequency);
 
@@ -472,43 +455,26 @@ bool FrequencyVfoCommandHandler::handleFB(const RadioCommand &cmd, ISerialChanne
             rm.getState().panelActivity.vfoKnobStopUs.store(0);
         }
 
-        // Check if we have a pending FB SET command from Panel
-        const uint64_t now = esp_timer_get_time();
-        const bool isPending = rm.getState().vfoBFrequencyPending.load();
-        const uint64_t pendingTime = rm.getState().vfoBPendingTime.load();
-        const uint64_t pendingValue = rm.getState().vfoBPendingValue.load();
-
-        if (isPending && pendingTime > 0) {
-            const uint64_t timeSincePending = now - pendingTime;
-            constexpr uint64_t PENDING_TIMEOUT_US =
-                300000; // 300 ms: after this a value mismatch means the radio's true value changed (honor it), not a stale echo
-
-            if (timeSincePending < PENDING_TIMEOUT_US) {
-                // We're within the pending window
-                if (frequency == pendingValue) {
-                    // Radio confirmed our SET command
-                    ESP_LOGD(TAG, "FB answer confirmed pending value %llu (took %llu us)", frequency, timeSincePending);
-                    rm.getState().vfoBFrequencyPending.store(false);
-                    rm.getState().vfoBPendingTime.store(0);
-                    rm.getState().vfoBPendingValue.store(0);
-                } else {
-                    // Radio sent a different value - this is likely a stale response
-                    ESP_LOGD(TAG, "FB answer %llu doesn't match pending %llu - ignoring stale response", frequency,
-                             pendingValue);
-                    return true; // Ignore this stale response
-                }
-            } else {
-                // Timeout - clear pending and accept radio's value
-                ESP_LOGD(TAG, "FB pending timeout (%llu us) - accepting radio value", timeSincePending);
-                rm.getState().vfoBFrequencyPending.store(false);
-                rm.getState().vfoBPendingTime.store(0);
-                rm.getState().vfoBPendingValue.store(0);
-            }
+        // A pending local FB set ignores stale radio echoes until confirmed or timed out
+        const uint64_t pendingValue = rm.getState().pendingVfoB.valueHz.load();
+        switch (rm.getState().pendingVfoB.checkAnswer(frequency, esp_timer_get_time())) {
+        case PendingVfoSet::AnswerCheck::NotPending:
+            break;
+        case PendingVfoSet::AnswerCheck::Confirmed:
+            ESP_LOGD(TAG, "FB answer confirmed pending value %llu", frequency);
+            break;
+        case PendingVfoSet::AnswerCheck::TimedOut:
+            ESP_LOGD(TAG, "FB pending set timed out - accepting radio value %llu", frequency);
+            break;
+        case PendingVfoSet::AnswerCheck::Stale:
+            ESP_LOGD(TAG, "FB answer %llu doesn't match pending %llu - ignoring stale response", frequency,
+                     pendingValue);
+            return true;
         }
 
         // Update state after validation
         rm.updateVfoBFrequency(frequency);
-        rm.getState().commandCache.update("FB", esp_timer_get_time());
+        rm.getState().commandCache.record("FB", esp_timer_get_time());
         ESP_LOGD(TAG, "FB updated state with frequency: %llu", frequency);
 
         // Build adjusted response (apply transverter offset once) and route by policy
@@ -585,7 +551,7 @@ bool FrequencyVfoCommandHandler::handleFR(const RadioCommand &cmd, ISerialChanne
             }
         }
         // Update cache
-        rm.getState().commandCache.update("FR", esp_timer_get_time());
+        rm.getState().commandCache.record("FR", esp_timer_get_time());
         // Route via unified policy
         routeAnswerResponse(cmd, cmd.originalMessage, usbSerial, rm);
         return true;
@@ -656,7 +622,7 @@ bool FrequencyVfoCommandHandler::handleFT(const RadioCommand &cmd, ISerialChanne
             }
         }
         // Update cache timestamp
-        rm.getState().commandCache.update("FT", esp_timer_get_time());
+        rm.getState().commandCache.record("FT", esp_timer_get_time());
 
         // Route via unified forwarding policy
         routeAnswerResponse(cmd, cmd.originalMessage, usbSerial, rm);
@@ -1154,7 +1120,7 @@ bool FrequencyVfoCommandHandler::handleTS(const RadioCommand &cmd, ISerialChanne
 
         // Update cache timestamp when state changes
         const uint64_t currentTime = esp_timer_get_time();
-        rm.getState().commandCache.update("TS", currentTime);
+        rm.getState().commandCache.record("TS", currentTime);
 
         if (shouldSendToRadio(cmd)) {
             const std::string cmdStr = buildCommand("TS", std::to_string(tfState));
@@ -1173,7 +1139,7 @@ bool FrequencyVfoCommandHandler::handleTS(const RadioCommand &cmd, ISerialChanne
 
             // Update cache timestamp for AI mode compatibility
             const uint64_t currentTime = esp_timer_get_time();
-            rm.getState().commandCache.update("TS", currentTime);
+            rm.getState().commandCache.record("TS", currentTime);
 
             ESP_LOGD(TAG, "Updated TF-Set from radio: %s", tfState ? "enabled" : "disabled");
         }
@@ -1461,12 +1427,8 @@ std::optional<uint64_t> FrequencyVfoCommandHandler::parseFrequencyField(const Ra
 
 void FrequencyVfoCommandHandler::markFrequencyPending(RadioState &state, const Vfo vfo, const uint64_t radioFrequency)
 {
-    auto &pending = (vfo == Vfo::A) ? state.vfoAFrequencyPending : state.vfoBFrequencyPending;
-    auto &pendingTime = (vfo == Vfo::A) ? state.vfoAPendingTime : state.vfoBPendingTime;
-    auto &pendingValue = (vfo == Vfo::A) ? state.vfoAPendingValue : state.vfoBPendingValue;
-    pendingValue.store(radioFrequency);
-    pendingTime.store(esp_timer_get_time());
-    pending.store(true);
+    auto &pendingSet = (vfo == Vfo::A) ? state.pendingVfoA : state.pendingVfoB;
+    pendingSet.mark(radioFrequency, esp_timer_get_time());
 }
 
 bool FrequencyVfoCommandHandler::isAwaitingRadioConfirmation(const RadioState &state, const Vfo vfo)
@@ -1476,7 +1438,7 @@ bool FrequencyVfoCommandHandler::isAwaitingRadioConfirmation(const RadioState &s
     if (state.panelActivity.vfoKnobActive.load()) {
         return false;
     }
-    return (vfo == Vfo::A) ? state.vfoAFrequencyPending.load() : state.vfoBFrequencyPending.load();
+    return (vfo == Vfo::A) ? state.pendingVfoA.pending.load() : state.pendingVfoB.pending.load();
 }
 
 std::optional<int> FrequencyVfoCommandHandler::parseRitXitStepHz(const std::string_view params)

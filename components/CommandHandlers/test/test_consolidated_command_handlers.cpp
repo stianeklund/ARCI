@@ -257,7 +257,7 @@ void test_frequency_fb_usb_query_forwards_when_cache_stale()
 
     testRadioManager->updateVfoBFrequency(10'120'000ULL);
     // Force cache to be stale by setting timestamp to 0 AFTER the frequency update
-    testRadioManager->getState().commandCache.update("FB", 0);
+    testRadioManager->getState().commandCache.record("FB", 0);
 
     mockRadioSerial->clearSentMessages();
     mockUsbSerial->clearSentMessages();
@@ -1859,7 +1859,7 @@ void test_c2_fa_client_set_is_pending_until_radio_confirms()
                                            *mockRadioSerial, *mockUsbSerial, *testRadioManager));
     TEST_ASSERT_TRUE(c2Sent(*mockRadioSerial, "FA00014074000;"));
     TEST_ASSERT_EQUAL_UINT32(14'074'000UL, static_cast<uint32_t>(testRadioManager->getVfoAFrequency()));
-    TEST_ASSERT_TRUE(state.vfoAFrequencyPending.load());
+    TEST_ASSERT_TRUE(state.pendingVfoA.pending.load());
 
     // Unconfirmed value: served to the client, but refreshed from the radio
     mockRadioSerial->clearSentMessages();
@@ -1872,7 +1872,7 @@ void test_c2_fa_client_set_is_pending_until_radio_confirms()
     // Radio echo confirms the set; the next query is served from cache alone
     TEST_ASSERT_TRUE(handler.handleCommand(c2Command("FA00014074000;", CommandType::Answer, CommandSource::Remote),
                                            *mockRadioSerial, *mockUsbSerial, *testRadioManager));
-    TEST_ASSERT_FALSE(state.vfoAFrequencyPending.load());
+    TEST_ASSERT_FALSE(state.pendingVfoA.pending.load());
 
     mockRadioSerial->clearSentMessages();
     TEST_ASSERT_TRUE(handler.handleCommand(c2Command("FA;", CommandType::Read, CommandSource::UsbCdc0),
