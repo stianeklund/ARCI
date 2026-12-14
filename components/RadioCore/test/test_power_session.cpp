@@ -33,7 +33,7 @@ struct PowerFixture {
           rm(std::make_unique<PowerTestRadioManager>(*radioSerial, *usbSerial))
     {}
 
-    uint32_t bootSyncs() { return rm->powerSession().bootSyncRequestCount(); }
+    uint32_t bootSyncs() const { return rm->powerSession().bootSyncRequestCount(); }
 
     std::unique_ptr<MockSerialHandler> radioSerial;
     std::unique_ptr<MockSerialHandler> usbSerial;

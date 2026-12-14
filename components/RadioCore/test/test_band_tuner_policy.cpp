@@ -33,7 +33,7 @@ struct TunerFixture {
           rm(std::make_unique<TunerTestRadioManager>(*radioSerial, *usbSerial))
     {}
 
-    uint32_t saveRequests() { return rm->bandTunerPolicy().saveRequestCount(); }
+    uint32_t saveRequests() const { return rm->bandTunerPolicy().saveRequestCount(); }
 
     std::unique_ptr<MockSerialHandler> radioSerial;
     std::unique_ptr<MockSerialHandler> usbSerial;

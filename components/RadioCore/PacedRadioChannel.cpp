@@ -3,7 +3,7 @@
 
 namespace radio {
 
-esp_err_t PacedRadioChannel::sendMessage(std::string_view message)
+esp_err_t PacedRadioChannel::sendMessage(const std::string_view message)
 {
     // sendRadioCommand validates the command and either enqueues it on the
     // paced TX queue (production) or sends it inline synchronously to the
