@@ -59,7 +59,7 @@ public:
     }
 
     // Call when FA is suppressed from display
-    void markDisplaySuppressed(SuppressReason reason)
+    void markDisplaySuppressed(const SuppressReason reason)
     {
         displaySuppressCount_.fetch_add(1, std::memory_order_relaxed);
         switch (reason) {
@@ -116,7 +116,7 @@ public:
     // drainer task. queueLatencyUs = enqueue->wire latency (time the command spent
     // waiting in the TX queue plus its own pacing); pacingUs = time this send spent
     // in the drainer's min-gap vTaskDelay (0 if it did not have to wait).
-    void markRadioTx(uint64_t queueLatencyUs, uint64_t pacingUs)
+    void markRadioTx(const uint64_t queueLatencyUs, const uint64_t pacingUs)
     {
         radioTxCount_.fetch_add(1, std::memory_order_relaxed);
         radioTxPacingUs_.fetch_add(pacingUs, std::memory_order_relaxed);
@@ -262,7 +262,7 @@ private:
         uint32_t count;
     };
 
-    void updateStats(LatencyStats &stats, uint64_t value)
+    void updateStats(LatencyStats &stats, const uint64_t value)
     {
         stats.sum.fetch_add(value, std::memory_order_relaxed);
         stats.count.fetch_add(1, std::memory_order_relaxed);

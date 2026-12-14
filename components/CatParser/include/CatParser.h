@@ -70,7 +70,7 @@ public:
     /**
      * @brief Get current parsing statistics
      */
-    const UnifiedCATStatistics &getStatistics() const { return stats_; }
+    [[nodiscard]] const UnifiedCATStatistics &getStatistics() const { return stats_; }
 
     /**
      * @brief Reset parsing statistics

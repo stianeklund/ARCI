@@ -116,7 +116,7 @@ struct DispatcherStatistics {
         return *this;
     }
 
-    static void storeToBuf(char (&buf)[CMD_BUF_SIZE], std::string_view src)
+    static void storeToBuf(char (&buf)[CMD_BUF_SIZE], const std::string_view src)
     {
         const size_t n = std::min(src.size(), CMD_BUF_SIZE - 1);
         std::memcpy(buf, src.data(), n);
@@ -151,8 +151,8 @@ struct DispatcherStatistics {
     }
 
     // Returns true only when a live burst first crosses 10 errors in 5 seconds.
-    bool recordError(std::string_view errorType, std::string_view lastCmd, std::string_view lastSource,
-                     const uint64_t currentTime)
+    bool recordError(const std::string_view errorType, const std::string_view lastCmd,
+                     const std::string_view lastSource, const uint64_t currentTime)
     {
         totalErrorResponses++;
         if (errorType == "?")
@@ -297,7 +297,7 @@ private:
     //  - Heap allocations for bucket storage
     //  - Cache misses from pointer chasing
     static constexpr size_t HASH_TABLE_SIZE = 26 * 26; // 676 entries, ~5.4KB
-    static constexpr size_t compactHash(char c1, char c2)
+    static constexpr size_t compactHash(const char c1, const char c2)
     {
         // Assumes uppercase A-Z; for safety, mask to valid range
         const size_t idx1 = (static_cast<unsigned char>(c1) - 'A') & 0x1F; // 0-25

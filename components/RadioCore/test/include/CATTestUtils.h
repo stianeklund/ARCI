@@ -69,7 +69,7 @@ public:
     /**
      * @brief Assert that a command was forwarded to the radio
      */
-    static void assertForwardedToRadio(const MockSerialHandler &radioSerial, std::string_view expectedCmd)
+    static void assertForwardedToRadio(const MockSerialHandler &radioSerial, const std::string_view expectedCmd)
     {
         TEST_ASSERT_FALSE_MESSAGE(radioSerial.sentMessages.empty(), "Expected message to radio but none sent");
         bool found = false;
@@ -89,7 +89,7 @@ public:
     /**
      * @brief Assert that a response was sent to USB
      */
-    static void assertSentToUSB(const MockSerialHandler &usbSerial, std::string_view expectedResp)
+    static void assertSentToUSB(const MockSerialHandler &usbSerial, const std::string_view expectedResp)
     {
         TEST_ASSERT_FALSE_MESSAGE(usbSerial.sentMessages.empty(), "Expected USB response but none sent");
         TEST_ASSERT_EQUAL_STRING_MESSAGE(expectedResp.data(), usbSerial.sentMessages.back().c_str(),
