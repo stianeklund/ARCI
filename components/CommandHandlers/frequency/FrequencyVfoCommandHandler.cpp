@@ -1074,8 +1074,10 @@ bool FrequencyVfoCommandHandler::handleTS(const RadioCommand &cmd, ISerialChanne
                 const bool tfSetStatus = state.vfo.tfSet;
                 const std::string response = buildCommand("TS", std::to_string(tfSetStatus ? 1 : 0));
                 respondToSource(cmd, response, usbSerial, rm);
-                // Background refresh to update cache
-                sendToRadio(radioSerial, buildCommand("TS"));
+                // Background refresh. The client already has its answer: claim the
+                // radio's reply so an AI2/AI4 client is not sent TS a second time.
+                rm.noteQueryOrigin("TS", cmd.source, esp_timer_get_time(), /*cacheServed=*/true);
+                sendQuery(radioSerial, rm, "TS", buildCommand("TS"));
             }
         } else {
             // Non-local query - forward to radio

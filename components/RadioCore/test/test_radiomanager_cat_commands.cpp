@@ -2967,6 +2967,86 @@ void test_radio_answer_returns_to_ai0_cdc1_that_queried()
     tearDownTestRadioManager();
 }
 
+// The radio's "...?;" error quirk fails parsing, so it comes back Unhandled.
+// It must not be passed on to AI clients or the display.
+void test_malformed_radio_frame_is_not_forwarded()
+{
+    setUpTestRadioManager();
+    mockCdc1Serial.clearSentMessages();
+    testRadioManager->setUsbCdc1Serial(&mockCdc1Serial);
+    testRadioManager->getState().catPorts[radio::CatPort::UsbCdc0].aiMode.store(radio::AiMode::On);
+    testRadioManager->getState().catPorts[radio::CatPort::UsbCdc1].aiMode.store(radio::AiMode::On);
+    MockSerialHandler mockDisplaySerial;
+    testRadioManager->setDisplaySerial(&mockDisplaySerial);
+
+    testRadioManager->forwardUnhandledRadioFrame("FA00014070000?;");
+
+    const bool reachedCdc0 = sentTo(mockUsbSerial.sentMessages, "FA00014070000?;");
+    const bool reachedCdc1 = sentTo(mockCdc1Serial.sentMessages, "FA00014070000?;");
+    const bool reachedDisplay = sentTo(mockDisplaySerial.sentMessages, "FA00014070000?;");
+    testRadioManager->setUsbCdc1Serial(nullptr);
+    testRadioManager->setDisplaySerial(nullptr);
+
+    TEST_ASSERT_FALSE_MESSAGE(reachedCdc0, "malformed frame must not reach AI2 CDC0");
+    TEST_ASSERT_FALSE_MESSAGE(reachedCdc1, "malformed frame must not reach AI2 CDC1");
+    TEST_ASSERT_FALSE_MESSAGE(reachedDisplay, "malformed frame must not reach the display");
+    tearDownTestRadioManager();
+}
+
+// A stale-cache TS read is answered from the cache and refreshed in the
+// background. The radio's refresh answer must not reach the AI2 client again.
+void test_stale_ts_read_answers_ai2_cdc1_once()
+{
+    setUpTestRadioManager();
+    testRadioManager->getState().queryTracker.clear();
+    mockCdc1Serial.clearSentMessages();
+    testRadioManager->setUsbCdc1Serial(&mockCdc1Serial);
+    testRadioManager->getState().catPorts[radio::CatPort::UsbCdc1].aiMode.store(radio::AiMode::On);
+    testRadioManager->getState().vfo.tfSet = true;
+
+    radio::PacedRadioChannel pacedRadio(*testRadioManager, mockRadioSerial);
+    radio::CATHandler cdc1Handler(testRadioManager->getCommandDispatcher(), *testRadioManager, pacedRadio,
+                                  mockCdc1Serial, radio::CommandSource::UsbCdc1);
+    cdc1Handler.parseMessage("TS;");
+    const bool refreshed = sentTo(mockRadioSerial.sentMessages, "TS;");
+    testRadioManager->getRemoteCATHandler().parseMessage("TS1;");
+
+    const auto cdc1Answers =
+        std::count(mockCdc1Serial.sentMessages.begin(), mockCdc1Serial.sentMessages.end(), "TS1;");
+    testRadioManager->setUsbCdc1Serial(nullptr);
+
+    TEST_ASSERT_TRUE_MESSAGE(refreshed, "stale TS read must refresh from the radio");
+    TEST_ASSERT_EQUAL_MESSAGE(1, cdc1Answers, "AI2 CDC1 must get exactly one TS answer per read");
+    tearDownTestRadioManager();
+}
+
+// The display needs XO in every AI mode, exactly once: sent directly in AI0,
+// by the answer router in AI2.
+void test_xo_answer_reaches_display_once_in_ai0_and_ai2()
+{
+    setUpTestRadioManager();
+    testRadioManager->getState().queryTracker.clear();
+    MockSerialHandler mockDisplaySerial;
+    testRadioManager->setDisplaySerial(&mockDisplaySerial);
+    auto &displayAi = testRadioManager->getState().catPorts[radio::CatPort::Display].aiMode;
+
+    displayAi.store(radio::AiMode::Off);
+    testRadioManager->getRemoteCATHandler().parseMessage("XO000116000000;");
+    const auto ai0Count =
+        std::count(mockDisplaySerial.sentMessages.begin(), mockDisplaySerial.sentMessages.end(), "XO000116000000;");
+
+    // A different offset, so display dedup cannot hide a missing or extra send.
+    displayAi.store(radio::AiMode::On);
+    testRadioManager->getRemoteCATHandler().parseMessage("XO000144000000;");
+    const auto ai2Count =
+        std::count(mockDisplaySerial.sentMessages.begin(), mockDisplaySerial.sentMessages.end(), "XO000144000000;");
+    testRadioManager->setDisplaySerial(nullptr);
+
+    TEST_ASSERT_EQUAL_MESSAGE(1, ai0Count, "AI0 display must get the XO answer exactly once");
+    TEST_ASSERT_EQUAL_MESSAGE(1, ai2Count, "AI2 display must get the XO answer exactly once");
+    tearDownTestRadioManager();
+}
+
 // A macro EX read must not make an AI2 client receive EX answers it never asked for.
 void test_macro_ex_read_does_not_reach_ai_client()
 {
@@ -3826,6 +3906,9 @@ extern "C" void run_radiomanager_cat_tests(void)
     RUN_TEST(test_ex_answer_in_ai_mode_reaches_only_the_querying_port);
     RUN_TEST(test_radio_answers_reach_ai2_cdc1);
     RUN_TEST(test_radio_answer_returns_to_ai0_cdc1_that_queried);
+    RUN_TEST(test_malformed_radio_frame_is_not_forwarded);
+    RUN_TEST(test_stale_ts_read_answers_ai2_cdc1_once);
+    RUN_TEST(test_xo_answer_reaches_display_once_in_ai0_and_ai2);
     RUN_TEST(test_macro_ex_read_does_not_reach_ai_client);
     RUN_TEST(test_question_mark_without_ring_entry_is_suppressed);
     RUN_TEST(test_macro_query_is_logged_as_sent_to_radio);
