@@ -922,14 +922,7 @@ bool StatusInfoCommandHandler::handleBY(const RadioCommand &cmd, ISerialChannel 
     }
 
     if (cmd.type == CommandType::Answer) {
-        if (rm.shouldForwardTo(CatPort::UsbCdc0, cmd.originalMessage)) {
-            // Forward the answer from radio to USB
-            const int busy = getIntParam(cmd, 0, 0);
-            const int reserved = getIntParam(cmd, 1, 0);
-            const std::string params = std::to_string(busy) + std::to_string(reserved);
-            const auto response = buildCommand("BY", params);
-            respondToSource(cmd, response, usbSerial, rm);
-        }
+        routeAnswerResponse(cmd, cmd.originalMessage, usbSerial, rm);
         return true;
     }
 

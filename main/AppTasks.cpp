@@ -191,28 +191,8 @@ void App::radioTask()
                                      static_cast<int>(messageResult.second.length()), messageResult.second.data());
                         }
                     }
-                    const bool wasHandled = (outcome == radio::DispatchOutcome::Handled);
-
-                    // Forward to USB if not handled by a command handler
-                    if (!wasHandled && radioManager_.shouldForwardTo(radio::CatPort::UsbCdc0, messageResult.second)) {
-                        usbSerial_.sendMessage(messageResult.second);
-                    }
-
-                    // Forward to Display (tuning suppression handled by ForwardingPolicy)
-                    if (!wasHandled && radioManager_.shouldForwardTo(radio::CatPort::Display, messageResult.second)) {
-                        // Block bare query commands (3 chars like "FA;") except RX/TX status notifications
-                        const bool isStatusNotification =
-                            messageResult.second.size() >= 2 &&
-                            ((messageResult.second[0] == 'R' && messageResult.second[1] == 'X') ||
-                             (messageResult.second[0] == 'T' && messageResult.second[1] == 'X'));
-                        const bool isBareQuery = messageResult.second.length() == 3 && messageResult.second[2] == ';' &&
-                                                 !isStatusNotification;
-
-                        if (!isBareQuery) {
-                            // The display sink honours UIDE0 and undoes the dedup commit
-                            // made by shouldForwardTo() when the frame does not arrive.
-                            radioManager_.sendToDisplay(messageResult.second);
-                        }
+                    if (outcome != radio::DispatchOutcome::Handled) {
+                        radioManager_.forwardUnhandledRadioFrame(messageResult.second);
                     }
                 }
                 if (moreData) {

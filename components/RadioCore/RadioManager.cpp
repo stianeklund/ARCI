@@ -207,6 +207,27 @@ void RadioManager::announceToAIClients(const std::string_view frame, const Comma
     }
 }
 
+void RadioManager::forwardUnhandledRadioFrame(const std::string_view frame) const
+{
+    // A bare "XX;" from the radio is not state the display can show; RX;/TX; are
+    // the exception (transmit status notifications).
+    const bool isStatusNotification = frame.starts_with("RX") || frame.starts_with("TX");
+    const bool isBareQuery = frame.size() == 3 && frame[2] == ';' && !isStatusNotification;
+
+    const uint64_t nowUs = esp_timer_get_time();
+    for (const CatPort port : ALL_CAT_PORTS) {
+        if (!ForwardingPolicy::shouldForwardTo(port, frame, state_, nowUs)) {
+            continue;
+        }
+        if (port == CatPort::Display && isBareQuery) {
+            continue;
+        }
+        // The display sink honours UIDE0 and undoes the policy's dedup commit
+        // when the frame does not arrive.
+        sendToSource(toCommandSource(port), frame);
+    }
+}
+
 void RadioManager::setPanelLock(const bool locked, const CommandSource origin)
 {
     if (state_.panelLock.exchange(locked, std::memory_order_relaxed) == locked) {
@@ -742,11 +763,6 @@ bool RadioManager::sendRadioCommand(const char *command) const
 uint64_t RadioManager::getCurrentTimestamp()
 {
     return esp_timer_get_time();
-}
-
-bool RadioManager::shouldForwardTo(const CatPort port, const std::string_view response) const
-{
-    return ForwardingPolicy::shouldForwardTo(port, response, state_, esp_timer_get_time());
 }
 
 void RadioManager::recordButtonActivity()

@@ -2901,6 +2901,72 @@ void test_ex_answer_in_ai_mode_reaches_only_the_querying_port()
     tearDownTestRadioManager();
 }
 
+// TS, BY and XO answers, and radio frames no handler takes, used to reach CDC0
+// only. They now follow the ForwardingPolicy for every port: an AI2 CDC1 gets
+// them, an AI0 CDC0 that never asked does not.
+void test_radio_answers_reach_ai2_cdc1()
+{
+    setUpTestRadioManager();
+    testRadioManager->getState().queryTracker.clear();
+    mockCdc1Serial.clearSentMessages();
+    testRadioManager->setUsbCdc1Serial(&mockCdc1Serial);
+    testRadioManager->getState().catPorts[radio::CatPort::UsbCdc1].aiMode.store(radio::AiMode::On);
+    // The suite shares one RadioManager: drop any CDC0 query an earlier test left pending.
+    auto &cdc0Queries = testRadioManager->getState().catPorts[radio::CatPort::UsbCdc0].forward.localQueryTracker;
+    for (const char *prefix : {"TS", "BY", "XO", "ZZ"}) {
+        cdc0Queries.invalidate(prefix);
+    }
+
+    auto &radioHandler = testRadioManager->getRemoteCATHandler();
+    radioHandler.parseMessage("TS1;");
+    radioHandler.parseMessage("BY10;");
+    radioHandler.parseMessage("XO000116000000;");
+    testRadioManager->forwardUnhandledRadioFrame("ZZ1;");
+
+    const std::vector<std::string> cdc0 = mockUsbSerial.sentMessages;
+    const std::vector<std::string> cdc1 = mockCdc1Serial.sentMessages;
+    testRadioManager->setUsbCdc1Serial(nullptr);
+
+    TEST_ASSERT_TRUE_MESSAGE(sentTo(cdc1, "TS1;"), "TS answer must reach AI2 CDC1");
+    TEST_ASSERT_TRUE_MESSAGE(sentTo(cdc1, "BY10;"), "BY answer must reach AI2 CDC1");
+    TEST_ASSERT_TRUE_MESSAGE(sentTo(cdc1, "XO000116000000;"), "XO answer must reach AI2 CDC1");
+    TEST_ASSERT_TRUE_MESSAGE(sentTo(cdc1, "ZZ1;"), "unhandled radio frame must reach AI2 CDC1");
+    TEST_ASSERT_FALSE_MESSAGE(sentTo(cdc0, "TS1;"), "AI0 CDC0 did not ask for TS");
+    TEST_ASSERT_FALSE_MESSAGE(sentTo(cdc0, "BY10;"), "AI0 CDC0 did not ask for BY");
+    TEST_ASSERT_FALSE_MESSAGE(sentTo(cdc0, "XO000116000000;"), "AI0 CDC0 did not ask for XO");
+    TEST_ASSERT_FALSE_MESSAGE(sentTo(cdc0, "ZZ1;"), "AI0 CDC0 did not ask for ZZ");
+    tearDownTestRadioManager();
+}
+
+// In AI0 the radio's answer goes back to the port that asked, once, and not to
+// another AI0 port.
+void test_radio_answer_returns_to_ai0_cdc1_that_queried()
+{
+    setUpTestRadioManager();
+    testRadioManager->getState().queryTracker.clear();
+    mockCdc1Serial.clearSentMessages();
+    testRadioManager->setUsbCdc1Serial(&mockCdc1Serial);
+
+    radio::PacedRadioChannel pacedRadio(*testRadioManager, mockRadioSerial);
+    radio::CATHandler cdc1Handler(testRadioManager->getCommandDispatcher(), *testRadioManager, pacedRadio,
+                                  mockCdc1Serial, radio::CommandSource::UsbCdc1);
+    cdc1Handler.parseMessage("XO;");
+    const bool queried = sentTo(mockRadioSerial.sentMessages, "XO;");
+
+    mockUsbSerial.clearSentMessages();
+    mockCdc1Serial.clearSentMessages();
+    testRadioManager->getRemoteCATHandler().parseMessage("XO000116000000;");
+    const auto cdc1Answers =
+        std::count(mockCdc1Serial.sentMessages.begin(), mockCdc1Serial.sentMessages.end(), "XO000116000000;");
+    const bool leakedToCdc0 = sentTo(mockUsbSerial.sentMessages, "XO000116000000;");
+
+    testRadioManager->setUsbCdc1Serial(nullptr);
+    TEST_ASSERT_TRUE_MESSAGE(queried, "CDC1's XO read must reach the radio");
+    TEST_ASSERT_EQUAL_MESSAGE(1, cdc1Answers, "XO answer must reach CDC1, which queried it, exactly once");
+    TEST_ASSERT_FALSE_MESSAGE(leakedToCdc0, "XO answer must not reach AI0 CDC0, which did not query it");
+    tearDownTestRadioManager();
+}
+
 // A macro EX read must not make an AI2 client receive EX answers it never asked for.
 void test_macro_ex_read_does_not_reach_ai_client()
 {
@@ -3758,6 +3824,8 @@ extern "C" void run_radiomanager_cat_tests(void)
     RUN_TEST(test_error_reply_routes_to_requesting_interface);
     RUN_TEST(test_error_attributed_to_last_wire_write_not_cached_query);
     RUN_TEST(test_ex_answer_in_ai_mode_reaches_only_the_querying_port);
+    RUN_TEST(test_radio_answers_reach_ai2_cdc1);
+    RUN_TEST(test_radio_answer_returns_to_ai0_cdc1_that_queried);
     RUN_TEST(test_macro_ex_read_does_not_reach_ai_client);
     RUN_TEST(test_question_mark_without_ring_entry_is_suppressed);
     RUN_TEST(test_macro_query_is_logged_as_sent_to_radio);
