@@ -77,8 +77,7 @@ private:
     bool handleXO(const RadioCommand &cmd, ISerialChannel &radioSerial, ISerialChannel &usbSerial,
                   RadioManager &rm) const;
 
-    static bool handleEM(const RadioCommand &cmd, ISerialChannel &radioSerial, ISerialChannel &usbSerial,
-                         const RadioManager &rm);
+    static bool handleEM(const RadioCommand &cmd, ISerialChannel &radioSerial);
     bool handleCH(const RadioCommand &cmd, ISerialChannel &radioSerial, ISerialChannel &usbSerial,
                   RadioManager &rm) const;
 

@@ -239,9 +239,6 @@ public:
          */
     void refreshDisplayFrequencies() const;
 
-    /// ForwardingPolicy::shouldForwardTo with the current time.
-    bool shouldForwardTo(CatPort port, std::string_view response) const;
-
     /**
          * @brief Record button activity timestamp (used for tuning debounce)
          */
@@ -310,6 +307,10 @@ public:
     // Send an unsolicited frame to every interface in AI2/AI4 (USB0/1, TCP0/1, display)
     // except its origin. AI0/AI1 interfaces never receive it.
     void announceToAIClients(std::string_view frame, CommandSource origin) const;
+
+    // Forward a radio frame no command handler took to every interface the
+    // ForwardingPolicy allows: AI2/AI4 ports, and an AI0 port that queried it.
+    void forwardUnhandledRadioFrame(std::string_view frame) const;
 
     // ARCI panel lock: CAT LK and ENT long-press. A change is announced as LK10;/LK00;
     // to AI2/AI4 interfaces other than its origin; setting the current state announces nothing.

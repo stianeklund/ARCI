@@ -79,7 +79,7 @@ bool FrequencyVfoCommandHandler::handleCommand(const RadioCommand &cmd, ISerialC
         return handleXO(cmd, radioSerial, usbSerial, rm);
     }
     if (cmd.command == "EM") {
-        return handleEM(cmd, radioSerial, usbSerial, rm);
+        return handleEM(cmd, radioSerial);
     }
     if (cmd.command == "CH") {
         return handleCH(cmd, radioSerial, usbSerial, rm);
@@ -1044,12 +1044,7 @@ bool FrequencyVfoCommandHandler::handleRO(const RadioCommand &cmd, ISerialChanne
             rm.updateRitOffset(offset);
         }
 
-        // Forward to USB if query was sent from USB client
-        if (rm.shouldForwardTo(CatPort::UsbCdc0, cmd.originalMessage)) {
-            respondToSource(cmd, cmd.originalMessage, usbSerial, rm);
-            ESP_LOGV(TAG, "Forwarded RO to USB: %s", cmd.originalMessage.c_str());
-        }
-
+        routeAnswerResponse(cmd, cmd.originalMessage, usbSerial, rm);
         return true;
     }
 
@@ -1127,10 +1122,7 @@ bool FrequencyVfoCommandHandler::handleTS(const RadioCommand &cmd, ISerialChanne
             ESP_LOGD(TAG, "Updated TF-Set from radio: %s", tfState ? "enabled" : "disabled");
         }
 
-        if (rm.shouldForwardTo(CatPort::UsbCdc0, cmd.originalMessage)) {
-            const std::string response = buildCommand("TS", std::to_string(tfState));
-            respondToSource(cmd, response, usbSerial, rm);
-        }
+        routeAnswerResponse(cmd, cmd.originalMessage, usbSerial, rm);
         return true;
     }
 
@@ -1286,35 +1278,26 @@ bool FrequencyVfoCommandHandler::handleXO(const RadioCommand &cmd, ISerialChanne
             response = paramStr.empty() ? std::string("XO;") : "XO" + paramStr + ";";
         }
 
-        // Forward to USB if policy allows
-        if (rm.shouldForwardTo(CatPort::UsbCdc0, cmd.originalMessage)) {
-            respondToSource(cmd, response, usbSerial, rm);
-            ESP_LOGD(TAG, "XO answer forwarded to USB: %s", response.c_str());
-        }
+        routeAnswerResponse(cmd, response, usbSerial, rm);
 
-        // Always forward XO answers to display so it knows the transverter offset
-        rm.sendToDisplay(response);
-        ESP_LOGD(TAG, "XO answer forwarded to display: %s", response.c_str());
+        // The display needs the transverter offset even in AI0; in AI2/AI4 the
+        // router above already sent it.
+        if (!sendsAutoInformation(rm.getState().catPorts.aiMode(CatPort::Display))) {
+            rm.sendToDisplay(response);
+        }
         return true;
     }
 
     return false;
 }
 
-bool FrequencyVfoCommandHandler::handleEM(const RadioCommand &cmd, ISerialChannel &radioSerial,
-                                          ISerialChannel &usbSerial, const RadioManager &rm)
+bool FrequencyVfoCommandHandler::handleEM(const RadioCommand &cmd, ISerialChannel &radioSerial)
 {
-    // EM: Emergency communication frequency mode - implementation needed
-    // For now, just forward to radio
+    // EM: Emergency communication frequency mode. Set-only (spec): the radio
+    // never answers it, so there is nothing to route back.
     if (shouldSendToRadio(cmd)) {
         sendToRadio(radioSerial, buildCommand("EM"));
     }
-
-    // Forward answer if from radio
-    if (cmd.type == CommandType::Answer && rm.shouldForwardTo(CatPort::UsbCdc0, cmd.originalMessage)) {
-        respondToSource(cmd, buildCommand("EM"), usbSerial, rm);
-    }
-
     return true;
 }
 
