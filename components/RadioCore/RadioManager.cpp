@@ -13,6 +13,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "include/ForwardingPolicy.h"
+#include "ParserUtils.h"
 #include "FrequencyFormatter.h"
 #include "TcpCatBridge.h"
 
@@ -209,6 +210,14 @@ void RadioManager::announceToAIClients(const std::string_view frame, const Comma
 
 void RadioManager::forwardUnhandledRadioFrame(const std::string_view frame) const
 {
+    // Frames the parser rejects (e.g. the radio's "FA...?;" error quirk) are
+    // dropped, not passed on: Unhandled covers parse failures too.
+    if (!cat::ParserUtils::isValidCAT(cat::ParserUtils::sanitizeFrame(frame))) {
+        ESP_LOGD(RadioManager::TAG, "Dropping malformed radio frame: %.*s", static_cast<int>(frame.size()),
+                 frame.data());
+        return;
+    }
+
     // A bare "XX;" from the radio is not state the display can show; RX;/TX; are
     // the exception (transmit status notifications).
     const bool isStatusNotification = frame.starts_with("RX") || frame.starts_with("TX");
