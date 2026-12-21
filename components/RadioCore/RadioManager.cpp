@@ -72,7 +72,7 @@ constexpr int controlPriority(const CommandSource source)
 RadioManager::RadioManager(ISerialChannel &radioSerial, ISerialChannel &usbSerial)
     : usbSerial_(usbSerial), pacedRadioSerial_(*this, radioSerial), radioTx_(radioSerial, state_),
       bandTuner_(state_, radioTx_), powerSession_(state_, radioTx_, bandTuner_), txSafety_(*this, radioTx_),
-      displaySink_(state_), panelUi_(*this, state_, displaySink_)
+      displaySink_(state_), panelUi_(*this, state_, displaySink_), openRrc_(state_, radioTx_)
 {
     commandDispatcher_ = std::make_unique<CommandDispatcher>();
 
@@ -210,6 +210,12 @@ void RadioManager::announceToAIClients(const std::string_view frame, const Comma
 
 void RadioManager::forwardUnhandledRadioFrame(const std::string_view frame) const
 {
+    // OpenRRC extension replies must not leak to CAT clients, even on a
+    // dispatch lock timeout or malformed reply.
+    if (OpenRrc::isOpenRrcFrame(frame)) {
+        return;
+    }
+
     // Frames the parser rejects (e.g. the radio's "FA...?;" error quirk) are
     // dropped, not passed on: Unhandled covers parse failures too.
     if (!cat::ParserUtils::isValidCAT(cat::ParserUtils::sanitizeFrame(frame))) {
@@ -253,6 +259,59 @@ void RadioManager::setPanelLock(const bool locked, const CommandSource origin)
 void RadioManager::sendRawRadioCommand(const std::string_view command) const
 {
     sendRadioCommand(command);
+}
+
+void RadioManager::setRadioConnected(const bool connected)
+{
+    state_.radioConnected.store(connected);
+    // A reply or retry must not survive into the next session.
+    if (!connected) {
+        if (const auto lock = lockDispatch(); lock.owns_lock()) {
+            openRrc_.reset();
+        }
+    }
+}
+
+void RadioManager::requestOpenRrcMute(const bool mute)
+{
+    if (const auto lock = lockDispatch(); lock.owns_lock()) {
+        (void)openRrc_.requestMute(mute, getCurrentTimestamp());
+    }
+}
+
+void RadioManager::releaseOpenRrcMuteAfterAdjust(const bool panelWasMuted)
+{
+    if (const auto lock = lockDispatch(); lock.owns_lock()) {
+        (void)openRrc_.releaseMuteAfterAdjust(panelWasMuted, getCurrentTimestamp());
+    }
+}
+
+void RadioManager::handleOpenRrcFrame(const std::string_view frame)
+{
+    if (const auto lock = lockDispatch(); lock.owns_lock()) {
+        openRrc_.onFrame(frame, getCurrentTimestamp());
+    }
+}
+
+void RadioManager::serviceOpenRrc(const uint64_t nowUs)
+{
+    // On a lock timeout the next monitor tick retries.
+    if (const auto lock = lockDispatch(); lock.owns_lock()) {
+        openRrc_.service(nowUs);
+    }
+}
+
+bool RadioManager::onRadioPowerOn(const bool interfaceTurnedOn)
+{
+    const bool syncDue = powerSession_.onRadioPowerOn(interfaceTurnedOn);
+    // Same moment as the boot sync: the radio confirmed PS1 and a local power-off
+    // request has been cleared, so the first query is not gated away.
+    if (syncDue) {
+        if (const auto lock = lockDispatch(); lock.owns_lock()) {
+            openRrc_.onRadioPowerOn(getCurrentTimestamp());
+        }
+    }
+    return syncDue;
 }
 
 void RadioManager::requestFrequencyUpdate()
@@ -506,6 +565,9 @@ bool RadioManager::updatePowerState(const bool powerOn)
 
         // The radio turns Visual Scan off at power-off; that is known without asking.
         if (!powerOn) {
+            if (const auto lock = lockDispatch(); lock.owns_lock()) {
+                openRrc_.reset();
+            }
             state_.memory.visualScan.store(VisualScan::Off);
             state_.commandCache.record("VS0", getCurrentTimestamp());
         }

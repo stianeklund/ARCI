@@ -17,6 +17,7 @@
 #include "PacedRadioChannel.h"
 #include "RadioTxScheduler.h"
 #include "PowerSession.h"
+#include "OpenRrc.h"
 #include "BandTunerPolicy.h"
 #include "TxSafetyMonitor.h"
 #include "QueryOriginRouter.h"
@@ -123,7 +124,7 @@ public:
     /**
          * @brief Manually mark radio as connected/disconnected
          */
-    void setRadioConnected(const bool connected) { state_.radioConnected.store(connected); }
+    void setRadioConnected(bool connected);
 
     /**
          * @brief Get statistics about command processing
@@ -181,7 +182,8 @@ public:
 
     // The radio answered PS1 (past the power-off debounce). Starts the boot sync when
     // the answer turned the interface on or confirms a local power-on. True then.
-    bool onRadioPowerOn(const bool interfaceTurnedOn) { return powerSession_.onRadioPowerOn(interfaceTurnedOn); }
+    // Also starts the OpenRRC power-on query (OpenRrc::onRadioPowerOn) then.
+    bool onRadioPowerOn(bool interfaceTurnedOn);
 
     // PowerSession::syncTransverterMenuSettings. Never call under the dispatch lock.
     bool syncTransverterMenuSettings() const { return powerSession_.syncTransverterMenuSettings(); }
@@ -323,6 +325,23 @@ public:
          * that need to align the physical radio with local policy.
          */
     void sendRawRadioCommand(std::string_view command) const;
+
+    // === OpenRRC server extensions (OpenRrc; opt-in CONFIG_RADIOCORE_OPENRRC) ===
+    // No CAT or UI command. Each forwarder takes the dispatch lock (recursive; the
+    // encoder callbacks already hold it).
+
+    // AF button press: RRM1; (mute) or RRM0;, the absolute target of the button's latch.
+    void requestOpenRrcMute(bool mute);
+
+    // Accepted AF gain adjustment: RRM0; unless the override is known to be off
+    // (OpenRrc::releaseMuteAfterAdjust).
+    void releaseOpenRrcMuteAfterAdjust(bool panelWasMuted);
+
+    // An OpenRRC frame from the radio UART (CATHandler, Remote source).
+    void handleOpenRrcFrame(std::string_view frame);
+
+    // Power-on query retries. Called on every TxSafetyMonitor tick (about 1 s).
+    void serviceOpenRrc(uint64_t nowUs);
 
     /**
          * @brief Request immediate frequency update from radio
@@ -687,6 +706,8 @@ private:
     mutable DisplaySink displaySink_;
     // Owns UIState (see PanelUiController). mutable: the const adjustment forwarders.
     mutable PanelUiController panelUi_;
+    // OpenRRC server extensions. Guarded by dispatchMutex_.
+    OpenRrc openRrc_;
     ISerialChannel *usbCdc1Serial_ = nullptr;            // Optional second CDC output (CDC1)
     tcp_cat_bridge::TcpCatBridge *tcp0Bridge_ = nullptr; // Optional TCP port 0 bridge
     tcp_cat_bridge::TcpCatBridge *tcp1Bridge_ = nullptr; // Optional TCP port 1 bridge
@@ -709,6 +730,7 @@ protected:
 
     PowerSession &powerSession() { return powerSession_; }
     BandTunerPolicy &bandTunerPolicy() { return bandTuner_; }
+    OpenRrc &openRrc() { return openRrc_; }
 
 private:
     // Statistics and monitoring. mutable: incremented from the const dispatch path

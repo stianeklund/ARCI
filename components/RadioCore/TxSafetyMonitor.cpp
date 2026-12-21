@@ -134,6 +134,9 @@ void TxSafetyMonitor::txTimeoutLoop()
 
         recoverTxTimeout(currentTime, "tx_timeout");
 
+        // OpenRRC power-on query retries (no-op unless the opt-in is on).
+        rm_.serviceOpenRrc(currentTime);
+
         // Backstop if the encoder misses the end of a VFO gesture.
         // Fresh timestamp: currentTime was sampled before the TX-timeout handling above.
         if (shouldClearStuckTuning(state, esp_timer_get_time())) {

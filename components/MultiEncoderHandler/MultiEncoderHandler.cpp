@@ -388,6 +388,11 @@ void MultiEncoderHandler::configureDefaultCallbacks()
             state.panelActivity.afGainKnob.adjusting.store(true);
             state.panelActivity.afGainKnob.lastAdjustUs.store(esp_timer_get_time());
             m_radioManager->setAfGain(afGainValue);
+            // An accepted adjustment ends the panel mute, and the OpenRRC override
+            // with it (no-op unless CONFIG_RADIOCORE_OPENRRC).
+            const bool panelWasMuted = m_afMuted;
+            m_afMuted = false;
+            m_radioManager->releaseOpenRrcMuteAfterAdjust(panelWasMuted);
             break;
         }
 
@@ -500,6 +505,10 @@ void MultiEncoderHandler::configureDefaultCallbacks()
                 m_radioManager->setAfGain(m_savedAfGainValue);
                 ESP_LOGI(TAG, "AF UNMUTED (restored gain: %d)", m_savedAfGainValue);
             }
+            // Also request OpenRRC's RTP mute (no-op unless CONFIG_RADIOCORE_OPENRRC).
+            // The target is the absolute AF latch state, never the last OpenRRC readback:
+            // the latch and the RTP state are independent and are not forced equal.
+            m_radioManager->requestOpenRrcMute(m_afMuted);
             break;
         }
 

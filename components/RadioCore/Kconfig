@@ -46,6 +46,21 @@ config RADIOCORE_EMULATE_TS2000
         When enabled, ID; responds with ID020; and FV; responds with FV1.20; to
         better align with TS-2000 behavior, useful for transverter workflows.
 
+config RADIOCORE_OPENRRC
+    bool "OpenRRC server extensions"
+    default n
+    help
+        Enable only with a compatible OpenRRC control unit and radio-side
+        OpenRRC server. OpenRRC commands pass through the control-side RRC to
+        the server, which answers them without forwarding them to the radio.
+        A stock server might forward them to the physical radio; with a
+        directly attached radio, ARCI sends them to that radio.
+
+        Features:
+        - Temporary RTP audio mute (RRM) on the AF gain push button: RRM1; /
+          RRM0;, and an RRM; query when the radio powers on. The mute silences
+          transmit audio too.
+
 config RADIOCORE_MANUAL_KEEPALIVE
     bool "Enable Manual KeepAlive (RRC-1258 compatibility)"
     default n

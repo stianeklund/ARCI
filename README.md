@@ -72,6 +72,47 @@ USB/TCP/Display/Radio responses (source-aware routing)
 - **TTL-Based Cache System**: Reduces radio traffic by serving cached responses when data is fresh
 - **Unified Command Processing**: Both USB and Display use identical CAT command pipeline
 
+## OpenRRC server extensions
+
+With a compatible OpenRRC control unit and radio-side OpenRRC server, ARCI can use
+the server's own commands. They travel through the control-side RRC to the server,
+which answers them without forwarding them to the physical radio. There is no CAT
+or UI command for them, and nothing is written to flash.
+
+**Opt-in (default off).** Enable `RADIOCORE_OPENRRC` ("OpenRRC server extensions",
+RadioCore options in menuconfig). It is a build-time setting. With it off, ARCI
+never sends an OpenRRC frame.
+
+### Temporary audio mute (RRM)
+
+- The AF push button keeps its existing function: mute sets AF gain to 0, unmute
+  restores it. With the option on, the same press also sends `RRM1;` (mute) or
+  `RRM0;` (unmute). The frame always follows the button's own mute latch (an
+  absolute set or clear, never a toggle of the RTP state). The latch and the RTP
+  mute are not forced to match; another controller can change the RTP mute
+  independently. An accepted AF gain adjustment clears the local mute latch and
+  sends `RRM0;` unless the override is confirmed off or a clear is already awaiting
+  its reply. It does not change the server's saved audio setting.
+- The mute is two-way. It silences **transmit audio** too: while it is active, FM
+  sends a dead carrier and SSB sends no audio.
+- The server answers `RRMxy;` (x = override, y = effective audio off, each 0 or 1).
+  ARCI updates its known state only from a reply that matches an outstanding
+  request and arrives within 5 s of it. Replies are not forwarded to CAT clients
+  or the display; the state is logged at INFO.
+- When the radio confirms a power-on (its `PS1` answer, the same moment as the boot
+  sync) ARCI queries `RRM;`. With no reply after about 2 s it repeats, 3 queries in
+  total, then leaves the state **unknown**. A confirmed state stays until power-off.
+- Nothing is sent while the radio is off or a user power-off is pending.
+- An `RRM` frame from a CAT client, the panel or a macro is never forwarded to the
+  radio (the sender gets `?;`).
+
+**Safety.** ARCI cannot detect what is on the radio UART or identify the server.
+**Enable the option only with a compatible OpenRRC control unit and radio-side
+OpenRRC server.** A stock server might forward `RRM` to the physical radio. With a
+radio attached directly, ARCI sends `RRM` to that radio. ARCI cannot tell a genuine
+reply from one that imitates it. The existing AF gain `AG` commands go to the radio
+as before.
+
 ## Display Interface (UART2)
 
 See: [RemoteRadioDisplay](https://github.com/stianeklund/RemoteRadioDisplay)

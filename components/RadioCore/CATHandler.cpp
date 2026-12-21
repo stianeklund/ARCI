@@ -3,6 +3,7 @@
 #include "CommandDispatcher.h"
 #include "RadioManager.h"
 #include "ISerialChannel.h"
+#include "OpenRrc.h"
 #include "esp_log.h"
 
 namespace radio {
@@ -30,6 +31,20 @@ bool CATHandler::parseMessage(const std::string_view message)
 
     bool anyCommandHandled = false;
     unifiedParser_.parseMessage(message, source_, [this, &anyCommandHandled](const RadioCommand &command) {
+        // OpenRRC extensions (RRM) are not Kenwood commands. It is consumed
+        // here, malformed frames included, and never reaches the dispatcher, a
+        // CAT client or the radio. Only the radio's solicited reply has an effect.
+        // Intercepted before the dispatcher: its pre-handler bookkeeping would
+        // record a local RRM as a pending radio request.
+        if (OpenRrc::isOpenRrcFrame(command.originalMessage)) {
+            if (source_ == CommandSource::Remote) {
+                manager_.handleOpenRrcFrame(command.originalMessage);
+            } else {
+                manager_.sendToSource(source_, "?;");
+            }
+            anyCommandHandled = true;
+            return;
+        }
         if (dispatcher_.dispatchCommand(command, radioSerial_, usbSerial_, manager_)) {
             anyCommandHandled = true;
         } else {

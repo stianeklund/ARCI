@@ -53,6 +53,8 @@ extern "C" void run_power_session_tests(void);
 extern "C" void run_band_tuner_policy_tests(void);
 extern "C" void run_display_sink_tests(void);
 extern "C" void run_panel_ui_controller_tests(void);
+extern "C" void run_openrrc_tests(void);
+extern "C" void run_multi_encoder_openrrc_tests(void);
 extern "C" void run_encoder_handler_tests(void);
 extern "C" void run_radio_macro_manager_tests(void);
 extern "C" void run_cat_parser_tests(void);
@@ -95,6 +97,8 @@ extern "C" void run_all_tests(void)
     runTestSuiteWithFailureTracking("BandTunerPolicy", run_band_tuner_policy_tests);
     runTestSuiteWithFailureTracking("DisplaySink", run_display_sink_tests);
     runTestSuiteWithFailureTracking("PanelUiController", run_panel_ui_controller_tests);
+    runTestSuiteWithFailureTracking("OpenRrc", run_openrrc_tests);
+    runTestSuiteWithFailureTracking("MultiEncoder OpenRRC", run_multi_encoder_openrrc_tests);
     runTestSuiteWithFailureTracking("CAT Parser", run_cat_parser_tests);
     runTestSuiteWithFailureTracking("CAT Parser Frame", run_cat_parser_frame_tests);
     runTestSuiteWithFailureTracking("Cache", run_cache_tests); // Consolidated cache tests

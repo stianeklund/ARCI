@@ -80,6 +80,7 @@ public:
     void configureDefaultCallbacks();
 
 private:
+    friend class MultiEncoderHandlerTestAccess;
     radio::RadioManager *m_radioManager;
 
     // Direct GPIO encoders (multi-knob only)

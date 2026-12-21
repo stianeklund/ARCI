@@ -13,6 +13,7 @@ idf_component_register(
         "DisplaySink.cpp"
         "PanelUiController.cpp"
         "ExtendedMenuState.cpp"
+        "OpenRrc.cpp"
     INCLUDE_DIRS 
         "include"
     REQUIRES

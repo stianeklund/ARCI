@@ -9,6 +9,8 @@ idf_component_register(
          "../RadioCore/test/test_band_tuner_policy.cpp"
          "../RadioCore/test/test_display_sink.cpp"
          "../RadioCore/test/test_panel_ui_controller.cpp"
+         "../RadioCore/test/test_openrrc.cpp"
+         "../MultiEncoderHandler/test/test_multi_encoder_openrrc.cpp"
          "../RadioCore/test/CATTestUtils.cpp"
          "../CatParser/test/test_cat_parser.cpp"
          "../CatParser/test/test_cat_parser_utils.cpp"
@@ -47,7 +49,8 @@ idf_component_register(
              CatParser
              StateManager
              CommandHandlers
-             EncoderHandler 
+             EncoderHandler
+             MultiEncoderHandler
              RadioMacroManager
              TransmitControl
              CatPorts
