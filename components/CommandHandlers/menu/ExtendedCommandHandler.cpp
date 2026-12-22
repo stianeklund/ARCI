@@ -5,6 +5,7 @@
 #include "esp_timer.h"
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <iomanip>
 #include <sstream>
 #include <string_view>
@@ -14,108 +15,106 @@ namespace {
 using namespace std::string_view_literals;
 
 constexpr auto MENU_ITEMS = std::to_array<ExtendedMenuItem>({
-    ExtendedMenuItem{"000"sv, "Version information"sv, "0|1|2|3|4|5"sv},
-    ExtendedMenuItem{"001"sv, "Power on message"sv, ""sv},
-    ExtendedMenuItem{"002"sv, "Display brightness"sv, "0|1|2|3|4|5|6"sv},
-    ExtendedMenuItem{"003"sv, "Back light color"sv, "0|1|2|3|4|5|6|7|8|9|10"sv},
-    ExtendedMenuItem{"004"sv, "Panel key response for double function"sv, "1|2|3"sv},
-    ExtendedMenuItem{"005"sv, "Beep volume"sv, "0|1|2|3|4|5|6|7|8|9"sv},
-    ExtendedMenuItem{"006"sv, "Sidetone volume"sv, "0|1|2|3|4|5|6|7|8|9|10|11|12|13|14|15|16|17|18|19|20"sv},
-    ExtendedMenuItem{"007"sv, "Message playback volume"sv, "0|1|2|3|4|5|6|7|8|9"sv},
-    ExtendedMenuItem{"008"sv, "Voice guide volume"sv, "0|1|2|3|4|5|6|7|8|9"sv},
-    ExtendedMenuItem{"009"sv, "Voice guide speed"sv, "0|1|2|3|4"sv},
-    ExtendedMenuItem{"010"sv, "Voice guide language"sv, "EN|JP"sv},
-    ExtendedMenuItem{"011"sv, "Auto announcement"sv, "0|1|2"sv},
-    ExtendedMenuItem{"012"sv, "MHz step (MHz)"sv, "0|1|2"sv},
-    ExtendedMenuItem{"013"sv, "Tuning control adjustment rate (Hz)"sv, "0|1|2"sv},
-    ExtendedMenuItem{"014"sv, "MULTI/CH control rounding off process"sv, "0|1"sv},
-    ExtendedMenuItem{"015"sv, "Dedicated step change inside BC band (AM)"sv, "0|1"sv},
-    ExtendedMenuItem{"016"sv, "MULTI/CH control step change for SSB (kHz)"sv, "0|1|2|3|4|5"sv},
-    ExtendedMenuItem{"017"sv, "MULTI/CH control step change for CW/FSK (kHz)"sv, "0|1|2|3|4|5"sv},
-    ExtendedMenuItem{"018"sv, "MULTI/CH control step change for AM (kHz)"sv, "0|1|2|3|4|5|6|7|8|9|10|11|12|13"sv},
-    ExtendedMenuItem{"019"sv, "MULTI/CH control step change for FM (kHz)"sv, "0|1|2|3|4|5|6|7|8|9|10|11|12|13"sv},
-    ExtendedMenuItem{"020"sv, "Shiftable RX frequency during split transmission"sv, "0|1"sv},
-    ExtendedMenuItem{"021"sv, "Maximum number of Quick Memory channels"sv, "3|5|10"sv},
-    ExtendedMenuItem{"022"sv, "Temporary variable of the standard/extension memory frequency"sv, "0|1"sv},
-    ExtendedMenuItem{"023"sv, "Program Scan slow down function"sv, "0|1"sv},
-    ExtendedMenuItem{"024"sv, "Program Scan slow down frequency range (Hz)"sv, "0|1|2|3|4"sv},
-    ExtendedMenuItem{"025"sv, "Program Scan hold"sv, "0|1"sv},
-    ExtendedMenuItem{"026"sv, "Scan Resume method"sv, "TO|CO"sv},
-    ExtendedMenuItem{"027"sv, "Auto mode change"sv, "0|1"sv},
-    ExtendedMenuItem{"028"sv, "Low Cut / Low Cut and Width/Shift change (SSB)"sv, "1|2"sv},
-    ExtendedMenuItem{"029"sv, "Low Cut / Low Cut and Width/Shift change (SSB-DATA)"sv, "1|2"sv},
-    ExtendedMenuItem{"030"sv, "Following speed setting of AUTO NOTCH"sv, "0|1|2|3|4"sv},
-    ExtendedMenuItem{"031"sv, "SSB/AM Low Cut transmit filter (Hz)"sv, "0|1|2|3|4|5"sv},
-    ExtendedMenuItem{"032"sv, "SSB/AM High Cut transmit filter (Hz)"sv, "0|1|2|3|4|5"sv},
-    ExtendedMenuItem{"033"sv, "SSB-DATA Low Cut transmit filter (Hz)"sv, "0|1|2|3|4|5"sv},
-    ExtendedMenuItem{"034"sv, "SSB-DATA High Cut transmit filter (Hz)"sv, "0|1|2|3|4|5"sv},
-    ExtendedMenuItem{"035"sv, "Effective change of Speech Processor"sv, "SOFT|HARD"sv},
-    ExtendedMenuItem{"036"sv, "Transmit equalizer"sv, "0|1|2|3|4|5|6|7|8"sv},
-    ExtendedMenuItem{"037"sv, "Receive equalizer"sv, "0|1|2|3|4|5|6|7|8"sv},
-    ExtendedMenuItem{"038"sv, "Electronic keyer operation mode"sv, "A|B"sv},
-    ExtendedMenuItem{"039"sv, "Insert keying ON/OFF"sv, "0|1"sv},
-    ExtendedMenuItem{"040"sv, "Side tone/pitch frequency setting (Hz)"sv, "0|1|2|3|4|5|6|7|8|9|10|11|12|13|14"sv},
-    ExtendedMenuItem{"041"sv, "CW clipping (ms)"sv, "1|2|4|6"sv},
-    ExtendedMenuItem{"042"sv, "Keying weight ratio"sv, "AUTO|0|1|2|3|4|5|6|7|8|9|10|11|12|13|14|15"sv},
-    ExtendedMenuItem{"043"sv, "Reverse keying auto weight ratio"sv, "0|1"sv},
-    ExtendedMenuItem{"044"sv, "Bug key function"sv, "0|1"sv},
-    ExtendedMenuItem{"045"sv, "Paddle dot/dash replacement setting"sv, "PA|PF"sv},
-    ExtendedMenuItem{"046"sv, "Mic paddle function"sv, "0|1"sv},
-    ExtendedMenuItem{"047"sv, "Auto CW TX in SSB mode"sv, "0|1"sv},
-    ExtendedMenuItem{"048"sv, "Frequency correction for changing SSB to CW mode"sv, "0|1"sv},
-    ExtendedMenuItem{"049"sv, "Break-in null configuration at time of keying speed configuration"sv, "0|1"sv},
-    ExtendedMenuItem{"050"sv, "FSK shift"sv, "0|1|2|3"sv},
-    ExtendedMenuItem{"051"sv, "FSK keying polarity"sv, "0|1"sv},
-    ExtendedMenuItem{"052"sv, "FSK tone frequency (Hz)"sv, "0|1"sv},
-    ExtendedMenuItem{"053"sv, "Mic gain for FM"sv, "1|2|3"sv},
-    ExtendedMenuItem{"054"sv, "Power fine"sv, "0|1"sv},
-    ExtendedMenuItem{"055"sv, "Time-out Timer"sv, "0|1|2|3|4|5"sv},
-    ExtendedMenuItem{"056"sv, "Configuring the Transverter function and power down"sv, "0|1|2"sv},
-    ExtendedMenuItem{"057"sv, "TX hold when AT completes tuning"sv, "0|1"sv},
-    ExtendedMenuItem{"058"sv, "AT operation when receiving"sv, "0|1"sv},
-    ExtendedMenuItem{"059"sv, "HF linear amplifier control"sv, "0|1|2|3|4|5"sv},
-    ExtendedMenuItem{"060"sv, "50 MHz linear amplifier control"sv, "0|1|2|3|4|5"sv},
-    ExtendedMenuItem{"061"sv, "Constant recording"sv, "0|1"sv},
-    ExtendedMenuItem{"062"sv, "Voice/message playback repeat"sv, "0|1"sv},
-    ExtendedMenuItem{"063"sv, "Voice/message playback repeat duration (seconds)"sv,
-                     "0|1|2|3|4|5|6|7|8|9|10|11|12|13|14|15|16|17|18|19|20"sv},
-    ExtendedMenuItem{"064"sv, "Split transfer function"sv, "0|1"sv},
-    ExtendedMenuItem{"065"sv, "Write split transfer data to the VFO"sv, "0|1"sv},
-    ExtendedMenuItem{"066"sv, "Transmit inhibit"sv, "0|1"sv},
-    ExtendedMenuItem{"067"sv, "COM port communication speed"sv, "0|1|2|3|4|5"sv},
-    ExtendedMenuItem{"068"sv, "USB port communication speed"sv, "0|1|2|3|4|5"sv},
-    ExtendedMenuItem{"069"sv, "DATA modulation line"sv, "ACC2|USB"sv},
-    ExtendedMenuItem{"070"sv, "Audio source of SEND/PTT transmission for data mode"sv, "FRONT|REAR"sv},
-    ExtendedMenuItem{"071"sv, "USB audio input level"sv, "0|1|2|3|4|5|6|7|8|9"sv},
-    ExtendedMenuItem{"072"sv, "USB audio output level"sv, "0|1|2|3|4|5|6|7|8|9"sv},
-    ExtendedMenuItem{"073"sv, "ACC2 terminal AF input level"sv, "0|1|2|3|4|5|6|7|8|9"sv},
-    ExtendedMenuItem{"074"sv, "ACC2 terminal AF output level"sv, "0|1|2|3|4|5|6|7|8|9"sv},
-    ExtendedMenuItem{"075"sv, "External AF output beep mix"sv, "0|1"sv},
-    ExtendedMenuItem{"076"sv, "DATA VOX"sv, "0|1"sv},
-    ExtendedMenuItem{"077"sv, "DATA VOX delay"sv, "0|1|2|3|4|5|6|7|8|9|10|11|12|13|14|15|16|17|18|19|20"sv},
-    ExtendedMenuItem{"078"sv, "DATA VOX gain for USB audio input"sv, "0|1|2|3|4|5|6|7|8|9"sv},
-    ExtendedMenuItem{"079"sv, "DATA VOX gain for ACC2 terminal input"sv, "0|1|2|3|4|5|6|7|8|9"sv},
-    ExtendedMenuItem{"080"sv, "PKS polarity change"sv, "0|1"sv},
-    ExtendedMenuItem{"081"sv, "Busy transmit inhibit"sv, "0|1"sv},
-    ExtendedMenuItem{"082"sv, "CTCSS mute operation change"sv, "1|2"sv},
-    ExtendedMenuItem{"083"sv, "PSQ control signal logic selection"sv, "LO|OPEN"sv},
-    ExtendedMenuItem{"084"sv, "PSQ control signal output condition"sv, "0|1|2|3|4|5"sv},
-    // Accept both named and numeric synonyms for EX085
-    ExtendedMenuItem{"085"sv, "DRV connector output function"sv, "DRO|ANT|0|1"sv},
-    ExtendedMenuItem{"086"sv, "APO function (minutes)"sv, "0|1|2|3"sv},
-    ExtendedMenuItem{"087"sv, "Panel PF A function"sv, ""sv},
-    ExtendedMenuItem{"088"sv, "Panel PF B function"sv, ""sv},
-    ExtendedMenuItem{"089"sv, "RIT Key function"sv, ""sv},
-    ExtendedMenuItem{"090"sv, "XIT Key function"sv, ""sv},
-    ExtendedMenuItem{"091"sv, "CL Key function"sv, ""sv},
-    ExtendedMenuItem{"092"sv, "Front panel MULTI/CH key assignment (exclude CW mode)"sv, ""sv},
-    ExtendedMenuItem{"093"sv, "Front panel MULTI/CH key assignment (CW mode)"sv, ""sv},
-    ExtendedMenuItem{"094"sv, "Mic PF 1 function"sv, ""sv},
-    ExtendedMenuItem{"095"sv, "Mic PF 2 function"sv, ""sv},
-    ExtendedMenuItem{"096"sv, "Mic PF 3 function"sv, ""sv},
-    ExtendedMenuItem{"097"sv, "Mic PF 4 function"sv, ""sv},
-    ExtendedMenuItem{"098"sv, "Mic PF (DWN) function"sv, ""sv},
-    ExtendedMenuItem{"099"sv, "Mic PF (UP) function"sv, ""sv},
+    ExtendedMenuItem{"000"sv, "Version information"sv, 0, ExValueKind::ReadOnly},
+    ExtendedMenuItem{"001"sv, "Power on message"sv, 0, ExValueKind::Text},
+    ExtendedMenuItem{"002"sv, "Display brightness"sv, 6},
+    ExtendedMenuItem{"003"sv, "Back light color"sv, 9},
+    ExtendedMenuItem{"004"sv, "Panel key response for double function"sv, 2},
+    ExtendedMenuItem{"005"sv, "Beep volume"sv, 20},
+    ExtendedMenuItem{"006"sv, "Sidetone volume"sv, 20},
+    ExtendedMenuItem{"007"sv, "Message playback volume"sv, 20},
+    ExtendedMenuItem{"008"sv, "Voice guide volume"sv, 20},
+    ExtendedMenuItem{"009"sv, "Voice guide speed"sv, 4},
+    ExtendedMenuItem{"010"sv, "Voice guide language"sv, 1},
+    ExtendedMenuItem{"011"sv, "Auto announcement"sv, 2},
+    ExtendedMenuItem{"012"sv, "MHz step (MHz)"sv, 2},
+    ExtendedMenuItem{"013"sv, "Tuning control adjustment rate (Hz)"sv, 2},
+    ExtendedMenuItem{"014"sv, "MULTI/CH control rounding off process"sv, 1},
+    ExtendedMenuItem{"015"sv, "Dedicated step change inside BC band (AM)"sv, 1},
+    ExtendedMenuItem{"016"sv, "MULTI/CH control step change for SSB (kHz)"sv, 6},
+    ExtendedMenuItem{"017"sv, "MULTI/CH control step change for CW/FSK (kHz)"sv, 6},
+    ExtendedMenuItem{"018"sv, "MULTI/CH control step change for AM (kHz)"sv, 10},
+    ExtendedMenuItem{"019"sv, "MULTI/CH control step change for FM (kHz)"sv, 10},
+    ExtendedMenuItem{"020"sv, "Shiftable RX frequency during split transmission"sv, 1},
+    ExtendedMenuItem{"021"sv, "Maximum number of Quick Memory channels"sv, 2},
+    ExtendedMenuItem{"022"sv, "Temporary variable of the standard/extension memory frequency"sv, 1},
+    ExtendedMenuItem{"023"sv, "Program Scan slow down function"sv, 1},
+    ExtendedMenuItem{"024"sv, "Program Scan slow down frequency range (Hz)"sv, 4},
+    ExtendedMenuItem{"025"sv, "Program Scan hold"sv, 1},
+    ExtendedMenuItem{"026"sv, "Scan Resume method"sv, 1},
+    ExtendedMenuItem{"027"sv, "Auto mode change"sv, 1},
+    ExtendedMenuItem{"028"sv, "Low Cut / Low Cut and Width/Shift change (SSB)"sv, 1},
+    ExtendedMenuItem{"029"sv, "Low Cut / Low Cut and Width/Shift change (SSB-DATA)"sv, 1},
+    ExtendedMenuItem{"030"sv, "Following speed setting of AUTO NOTCH"sv, 4},
+    ExtendedMenuItem{"031"sv, "SSB/AM Low Cut transmit filter (Hz)"sv, 5},
+    ExtendedMenuItem{"032"sv, "SSB/AM High Cut transmit filter (Hz)"sv, 5},
+    ExtendedMenuItem{"033"sv, "SSB-DATA Low Cut transmit filter (Hz)"sv, 5},
+    ExtendedMenuItem{"034"sv, "SSB-DATA High Cut transmit filter (Hz)"sv, 5},
+    ExtendedMenuItem{"035"sv, "Effective change of Speech Processor"sv, 1},
+    ExtendedMenuItem{"036"sv, "Transmit equalizer"sv, 7},
+    ExtendedMenuItem{"037"sv, "Receive equalizer"sv, 7},
+    ExtendedMenuItem{"038"sv, "Electronic keyer operation mode"sv, 1},
+    ExtendedMenuItem{"039"sv, "Insert keying ON/OFF"sv, 1},
+    ExtendedMenuItem{"040"sv, "Side tone/pitch frequency setting (Hz)"sv, 14},
+    ExtendedMenuItem{"041"sv, "CW clipping (ms)"sv, 3},
+    ExtendedMenuItem{"042"sv, "Keying weight ratio"sv, 16},
+    ExtendedMenuItem{"043"sv, "Reverse keying auto weight ratio"sv, 1},
+    ExtendedMenuItem{"044"sv, "Bug key function"sv, 1},
+    ExtendedMenuItem{"045"sv, "Paddle dot/dash replacement setting"sv, 1},
+    ExtendedMenuItem{"046"sv, "Mic paddle function"sv, 1},
+    ExtendedMenuItem{"047"sv, "Auto CW TX in SSB mode"sv, 1},
+    ExtendedMenuItem{"048"sv, "Frequency correction for changing SSB to CW mode"sv, 1},
+    ExtendedMenuItem{"049"sv, "Break-in null configuration at time of keying speed configuration"sv, 1},
+    ExtendedMenuItem{"050"sv, "FSK shift"sv, 3},
+    ExtendedMenuItem{"051"sv, "FSK keying polarity"sv, 1},
+    ExtendedMenuItem{"052"sv, "FSK tone frequency (Hz)"sv, 1},
+    ExtendedMenuItem{"053"sv, "Mic gain for FM"sv, 2},
+    ExtendedMenuItem{"054"sv, "Power fine"sv, 1},
+    ExtendedMenuItem{"055"sv, "Time-out Timer"sv, 5},
+    ExtendedMenuItem{"056"sv, "Configuring the Transverter function and power down"sv, 2},
+    ExtendedMenuItem{"057"sv, "TX hold when AT completes tuning"sv, 1},
+    ExtendedMenuItem{"058"sv, "AT operation when receiving"sv, 1},
+    ExtendedMenuItem{"059"sv, "HF linear amplifier control"sv, 5},
+    ExtendedMenuItem{"060"sv, "50 MHz linear amplifier control"sv, 5},
+    ExtendedMenuItem{"061"sv, "Constant recording"sv, 1},
+    ExtendedMenuItem{"062"sv, "Voice/message playback repeat"sv, 1},
+    ExtendedMenuItem{"063"sv, "Voice/message playback repeat duration (seconds)"sv, 60},
+    ExtendedMenuItem{"064"sv, "Split transfer function"sv, 3},
+    ExtendedMenuItem{"065"sv, "Write split transfer data to the VFO"sv, 1},
+    ExtendedMenuItem{"066"sv, "Transmit inhibit"sv, 1},
+    ExtendedMenuItem{"067"sv, "COM port communication speed"sv, 5},
+    ExtendedMenuItem{"068"sv, "USB port communication speed"sv, 5},
+    ExtendedMenuItem{"069"sv, "DATA modulation line"sv, 1},
+    ExtendedMenuItem{"070"sv, "Audio source of SEND/PTT transmission for data mode"sv, 1},
+    ExtendedMenuItem{"071"sv, "USB audio input level"sv, 9},
+    ExtendedMenuItem{"072"sv, "USB audio output level"sv, 9},
+    ExtendedMenuItem{"073"sv, "ACC2 terminal AF input level"sv, 9},
+    ExtendedMenuItem{"074"sv, "ACC2 terminal AF output level"sv, 9},
+    ExtendedMenuItem{"075"sv, "External AF output beep mix"sv, 1},
+    ExtendedMenuItem{"076"sv, "DATA VOX"sv, 1},
+    ExtendedMenuItem{"077"sv, "DATA VOX delay"sv, 20},
+    ExtendedMenuItem{"078"sv, "DATA VOX gain for USB audio input"sv, 9},
+    ExtendedMenuItem{"079"sv, "DATA VOX gain for ACC2 terminal input"sv, 9},
+    ExtendedMenuItem{"080"sv, "PKS polarity change"sv, 1},
+    ExtendedMenuItem{"081"sv, "Busy transmit inhibit"sv, 1},
+    ExtendedMenuItem{"082"sv, "CTCSS mute operation change"sv, 1},
+    ExtendedMenuItem{"083"sv, "PSQ control signal logic selection"sv, 1},
+    ExtendedMenuItem{"084"sv, "PSQ control signal output condition"sv, 5},
+    ExtendedMenuItem{"085"sv, "DRV connector output function"sv, 1},
+    ExtendedMenuItem{"086"sv, "APO function (minutes)"sv, 3},
+    ExtendedMenuItem{"087"sv, "Panel PF A function"sv, 255},
+    ExtendedMenuItem{"088"sv, "Panel PF B function"sv, 255},
+    ExtendedMenuItem{"089"sv, "RIT Key function"sv, 255},
+    ExtendedMenuItem{"090"sv, "XIT Key function"sv, 255},
+    ExtendedMenuItem{"091"sv, "CL Key function"sv, 255},
+    ExtendedMenuItem{"092"sv, "Front panel MULTI/CH key assignment (exclude CW mode)"sv, 255},
+    ExtendedMenuItem{"093"sv, "Front panel MULTI/CH key assignment (CW mode)"sv, 255},
+    ExtendedMenuItem{"094"sv, "Mic PF 1 function"sv, 255},
+    ExtendedMenuItem{"095"sv, "Mic PF 2 function"sv, 255},
+    ExtendedMenuItem{"096"sv, "Mic PF 3 function"sv, 255},
+    ExtendedMenuItem{"097"sv, "Mic PF 4 function"sv, 255},
+    ExtendedMenuItem{"098"sv, "Mic PF (DWN) function"sv, 255},
+    ExtendedMenuItem{"099"sv, "Mic PF (UP) function"sv, 255},
 });
 } // namespace
 
@@ -270,42 +269,19 @@ const ExtendedMenuItem *ExtendedCommandHandler::findMenuItem(std::string_view me
 
 bool ExtendedCommandHandler::isValidParameterValue(const ExtendedMenuItem &menuItem, const std::string_view value) const
 {
-    auto is_digits = [](std::string_view s) -> bool {
-        if (s.empty()) return false;
-        return std::ranges::all_of(s, [](unsigned char ch) { return std::isdigit(ch); });
-    };
-
-    auto parse_int = [](std::string_view s, int &out) -> bool {
-        const char *first = s.data();
-        const char *last = first + s.size();
-        auto res = std::from_chars(first, last, out, 10);
-        return res.ec == std::errc{} && res.ptr == last; // consumed all chars
-    };
-
-    const bool value_is_digits = is_digits(value);
-    int value_num{};
-    if (value_is_digits && !parse_int(value, value_num)) return false; // overflow or bad
-
-    if (menuItem.allowedValues.empty()) return true;
-
-    std::string_view allowed = menuItem.allowedValues;
-    size_t start = 0;
-    while (start <= allowed.size()) {
-        size_t end = allowed.find('|', start);
-        std::string_view token =
-            (end == std::string_view::npos) ? allowed.substr(start) : allowed.substr(start, end - start);
-
-        if (token == value) return true;
-
-        if (value_is_digits && is_digits(token)) {
-            int allowed_num{};
-            if (parse_int(token, allowed_num) && allowed_num == value_num) return true;
-        }
-
-        if (end == std::string_view::npos) break;
-        start = end + 1;
+    switch (menuItem.kind) {
+    case ExValueKind::ReadOnly:
+        return false;
+    case ExValueKind::Text:
+        return true; // the CAT spec frame already limits the length
+    case ExValueKind::Number:
+        break;
     }
-    return false;
+
+    int number{};
+    const char *last = value.data() + value.size();
+    const auto [end, error] = std::from_chars(value.data(), last, number);
+    return error == std::errc{} && end == last && number >= 0 && number <= menuItem.maxValue;
 }
 
 bool ExtendedCommandHandler::parseEXCommand(const RadioCommand &command, std::string_view &menuNumber,
