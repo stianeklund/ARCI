@@ -14,7 +14,7 @@ struct ExtendedMenuItem {
     std::string_view function;
     // Highest value of a Number menu. The value is the setting's zero-based position
     // in the radio's list, not the label the radio shows: menu 028 shows 1/2, P5 is 0/1.
-    int maxValue;
+    unsigned maxValue;
     ExValueKind kind = ExValueKind::Number;
 };
 
