@@ -452,9 +452,8 @@ void PanelUiController::stepCut(const FilterCut cut, const int delta)
         return;
     }
 
-    // EX028 (SSB) / EX029 (SSB-DATA): only a 0 gets the shorter low-cut table. Whether
-    // the radio codes high/low cut and width/shift as 0/1 or 1/2 is unconfirmed; this
-    // rule never stops short of the radio's maximum under either.
+    // EX028 (SSB) / EX029 (SSB-DATA): 0 is high/low cut, 1 is width/shift. A menu not
+    // read yet gets the longer width table; the radio clamps the excess.
     const char *filterMenu = state_.vfo.dataMode.load() != 0 ? "029" : "028";
     const bool widthShift = rm_.getExtendedMenuState().intValue(filterMenu) != 0;
     const int max = maxCutIndex(cut, state_.vfo.mode.load(), widthShift);
