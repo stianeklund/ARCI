@@ -2,14 +2,20 @@
 
 #include "BaseCommandHandler.h"
 #include "RadioState.h"
+#include <cstdint>
 #include <string>
 #include <string_view>
 
 namespace radio {
+enum class ExValueKind : uint8_t { Number, Text, ReadOnly };
+
 struct ExtendedMenuItem {
     std::string_view menuNumber;
     std::string_view function;
-    std::string_view allowedValues; // '|' separated list; empty means unconstrained
+    // Highest value of a Number menu. The value is the setting's zero-based position
+    // in the radio's list, not the label the radio shows: menu 028 shows 1/2, P5 is 0/1.
+    int maxValue;
+    ExValueKind kind = ExValueKind::Number;
 };
 
 class ExtendedCommandHandler final : public BaseCommandHandler {

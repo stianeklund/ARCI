@@ -18,6 +18,7 @@ idf_component_register(
          "../CommandHandlers/test/test_consolidated_command_handlers.cpp"
          "../RadioCore/test/test_cache.cpp"
          "../CommandHandlers/test/test_transverter_features.cpp"
+         "../CommandHandlers/test/test_extended_menu_values.cpp"
          "../EncoderHandler/test/test_encoder_handler.cpp"
          "../RadioMacroManager/test/test_radio_macro_manager.cpp"
          "../SerialHandler/test/test_serial_handler_queue.cpp"
