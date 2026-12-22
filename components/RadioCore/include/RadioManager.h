@@ -677,8 +677,10 @@ public:
     void checkUITimeout() { panelUi_.checkTimeout(esp_timer_get_time()); }
 
 private:
-    // Marks SH/SL as unread; called when the mode or data mode changes.
-    void forgetCutIndices() const;
+    // Marks SH, SL and FW as unread; called when the mode or data mode changes.
+    void forgetModeFilters() const;
+    // Asks the radio for FW in the modes that have it (CW, FSK, FM).
+    void readFilterWidth() const;
 
     // Core components
     RadioState state_;

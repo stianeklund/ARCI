@@ -492,15 +492,9 @@ bool RadioManager::updateMode(const int mode)
 
     if (oldMode != mode) {
         ESP_LOGD(RadioManager::TAG, "Mode updated: %d -> %d", oldMode, mode);
-        forgetCutIndices();
-        // FW means a bandwidth in CW/FSK and a narrow flag in FM, and the panel's
-        // narrow toggle needs the FM one.
-        constexpr int MODE_FM = 4;
-        if (mode == MODE_FM) {
-            state_.commandCache.invalidate("FW");
-            sendLocal("FW;");
-        }
+        forgetModeFilters();
         applyAutoFilterPolicy();
+        readFilterWidth(); // after the policy, which can switch the IF filter
         return true;
     }
     return false;
@@ -520,7 +514,7 @@ bool RadioManager::updateDataMode(const int dataMode)
 
     if (oldDataMode != dataMode) {
         ESP_LOGD(RadioManager::TAG, "Data mode updated: %d -> %d", oldDataMode, dataMode);
-        forgetCutIndices();
+        forgetModeFilters();
         return true;
     }
     return false;
@@ -872,11 +866,26 @@ bool RadioManager::updateSplitEnabled(const bool enabled)
     return false;
 }
 
-void RadioManager::forgetCutIndices() const
+void RadioManager::forgetModeFilters() const
 {
-    // The next read goes to the radio instead of returning the old mode's index.
+    // The next read goes to the radio instead of returning the old mode's value.
     state_.commandCache.invalidate("SH");
     state_.commandCache.invalidate("SL");
+    state_.commandCache.invalidate("FW");
+}
+
+void RadioManager::readFilterWidth() const
+{
+    constexpr int MODE_CW = 3;
+    constexpr int MODE_FM = 4;
+    constexpr int MODE_FSK = 6;
+    constexpr int MODE_CW_REV = 7;
+    constexpr int MODE_FSK_REV = 9;
+    const int mode = state_.vfo.mode.load();
+    if (mode == MODE_CW || mode == MODE_CW_REV || mode == MODE_FSK || mode == MODE_FSK_REV || mode == MODE_FM) {
+        // Raw: ARCI's own read, so no CAT port is recorded as waiting for the answer.
+        sendRawRadioCommand("FW;");
+    }
 }
 
 void RadioManager::applyAutoFilterPolicy() const
