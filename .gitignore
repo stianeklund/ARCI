@@ -33,3 +33,4 @@ CLAUDE.md
 *gitignore.un~
 *gitignore~
 build_s3
+docs/ARCHITECTURE.md

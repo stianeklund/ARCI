@@ -200,7 +200,6 @@ The firmware forwards Set/Read to the radio and returns Answer frames to the PC,
 
 ## Documentation
 
-- `docs/ARCHITECTURE.md`: Quick Memory of the command‑based system and component locations.
 - `docs/WIRING_DIAGRAM.md`: Hardware wiring reference.
 
 
