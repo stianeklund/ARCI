@@ -291,6 +291,22 @@ void test_data_mode_change_drops_cached_cuts()
     TEST_ASSERT_FALSE(f.radioSent("SL06;"));
 }
 
+// FM leaves FW at 0 or 1, which the CW table would treat as its first entry.
+void test_filter_width_is_reread_after_a_visit_to_fm()
+{
+    UiFixture f;
+    auto &state = f.rm->getState();
+    state.vfo.mode.store(4); // FM, with its answer cached
+    state.rx.dspFilterBandwidth.store(0);
+    state.commandCache.record("FW", esp_timer_get_time());
+
+    f.rm->updateMode(3); // CW
+    TEST_ASSERT_TRUE_MESSAGE(f.radioSent("FW;"), "entering CW reads the width");
+    f.radioSerial->sentMessages.clear();
+    f.rm->setFilterWidth(1);
+    TEST_ASSERT_FALSE(f.radioSent("FW0080;"));
+}
+
 // Entering FM reads narrow/normal, and only after the radio has the new mode.
 void test_entering_fm_reads_fw_after_setting_the_mode()
 {
@@ -326,4 +342,5 @@ extern "C" void run_panel_ui_controller_tests(void)
     RUN_TEST(test_mode_change_drops_cached_cuts);
     RUN_TEST(test_data_mode_change_drops_cached_cuts);
     RUN_TEST(test_entering_fm_reads_fw_after_setting_the_mode);
+    RUN_TEST(test_filter_width_is_reread_after_a_visit_to_fm);
 }

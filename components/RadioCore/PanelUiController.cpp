@@ -344,15 +344,17 @@ void PanelUiController::setFilterWidth(const int delta)
 
     // The radio's answer updates the cached width. SSB, AM and FM use setHighCut/setLowCut.
     const int8_t mode = state_.vfo.mode.load();
-    int width = -1;
-    if (isCw(mode)) {
-        width = stepCwBandwidthHz(state_.rx.dspFilterBandwidth.load(), delta);
-    } else if (mode == MODE_FSK || mode == MODE_FSK_R) {
-        width = stepFskBandwidthHz(state_.rx.dspFilterBandwidth.load(), delta);
-    }
-    if (width < 0) {
+    const bool cw = isCw(mode);
+    if (!cw && mode != MODE_FSK && mode != MODE_FSK_R) {
         return;
     }
+    if (state_.commandCache.get("FW") == 0) {
+        // Not read since the mode changed: query it; this move changes nothing.
+        dispatchPanel("FW;");
+        return;
+    }
+    const int current = state_.rx.dspFilterBandwidth.load();
+    const int width = cw ? stepCwBandwidthHz(current, delta) : stepFskBandwidthHz(current, delta);
 
     char cmd[16];
     std::snprintf(cmd, sizeof(cmd), "FW%04d;", width);
@@ -366,7 +368,7 @@ void PanelUiController::toggleFmNarrow()
         return;
     }
     if (state_.commandCache.get("FW") == 0) {
-        // Not read since entering FM: query it; this press changes nothing.
+        // Not read since the mode changed: query it; this press changes nothing.
         dispatchPanel("FW;");
         return;
     }
