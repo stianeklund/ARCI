@@ -3,6 +3,7 @@
  * @brief PanelUiController: pure popup/filter helpers and the UIState lock (R6).
  */
 
+#include <algorithm>
 #include <memory>
 #include <string>
 #include "unity.h"
@@ -219,11 +220,11 @@ void test_cut_steps_stop_at_the_mode_maximum()
     TEST_ASSERT_TRUE_MESSAGE(f.radioSent("SH02;"), "first click back moves");
 }
 
-// An index cached from another mode can exceed this mode's table.
+// A CAT client's set can cache an index above the mode's table.
 void test_cut_step_from_above_the_maximum_starts_at_the_maximum()
 {
     UiFixture f;
-    primeCuts(f, 5, 8, 8); // AM, SSB-sized indices still cached
+    primeCuts(f, 5, 8, 8); // AM, SSB-sized indices
     f.rm->setHighCut(-1);
     TEST_ASSERT_TRUE(f.radioSent("SH02;"));
 }
@@ -252,10 +253,57 @@ void test_fm_narrow_toggles_only_in_fm()
     TEST_ASSERT_TRUE(f.radioSerial->sentMessages.empty());
 
     f.rm->getState().vfo.mode.store(4); // FM
+    f.rm->getState().commandCache.record("FW", esp_timer_get_time());
     f.rm->toggleFmNarrow();
     TEST_ASSERT_TRUE(f.radioSent("FW0001;"));
     f.rm->toggleFmNarrow();
     TEST_ASSERT_TRUE(f.radioSent("FW0000;"));
+}
+
+// Without a reading the toggle cannot know which way to go.
+void test_fm_narrow_reads_the_radio_before_the_first_toggle()
+{
+    UiFixture f;
+    f.rm->getState().vfo.mode.store(4); // FM
+    f.rm->toggleFmNarrow();
+    TEST_ASSERT_TRUE(f.radioSent("FW;"));
+    TEST_ASSERT_FALSE(f.radioSent("FW0001;"));
+}
+
+// SH/SL differ per mode: a step after a mode change must not start from the old mode's index.
+void test_mode_change_drops_cached_cuts()
+{
+    UiFixture f;
+    primeCuts(f, 5, 3, 3); // AM
+    f.rm->updateMode(2);   // USB
+    f.rm->setHighCut(-1);
+    TEST_ASSERT_TRUE(f.radioSent("SH;"));
+    TEST_ASSERT_FALSE(f.radioSent("SH02;"));
+}
+
+void test_data_mode_change_drops_cached_cuts()
+{
+    UiFixture f;
+    primeCuts(f, 2, 5, 5); // USB
+    f.rm->updateDataMode(1);
+    f.rm->setLowCut(1);
+    TEST_ASSERT_TRUE(f.radioSent("SL;"));
+    TEST_ASSERT_FALSE(f.radioSent("SL06;"));
+}
+
+// Entering FM reads narrow/normal, and only after the radio has the new mode.
+void test_entering_fm_reads_fw_after_setting_the_mode()
+{
+    UiFixture f;
+    f.rm->getState().vfo.mode.store(2); // USB
+    f.rm->getLocalCATHandler().parseMessage("MD4;");
+
+    const auto &sent = f.radioSerial->sentMessages;
+    const auto mode = std::find(sent.begin(), sent.end(), "MD4;");
+    const auto width = std::find(sent.begin(), sent.end(), "FW;");
+    TEST_ASSERT_TRUE(mode != sent.end());
+    TEST_ASSERT_TRUE(width != sent.end());
+    TEST_ASSERT_TRUE(mode < width);
 }
 } // namespace
 
@@ -274,4 +322,8 @@ extern "C" void run_panel_ui_controller_tests(void)
     RUN_TEST(test_cut_step_from_above_the_maximum_starts_at_the_maximum);
     RUN_TEST(test_ssb_low_cut_maximum_follows_the_filter_menu);
     RUN_TEST(test_fm_narrow_toggles_only_in_fm);
+    RUN_TEST(test_fm_narrow_reads_the_radio_before_the_first_toggle);
+    RUN_TEST(test_mode_change_drops_cached_cuts);
+    RUN_TEST(test_data_mode_change_drops_cached_cuts);
+    RUN_TEST(test_entering_fm_reads_fw_after_setting_the_mode);
 }

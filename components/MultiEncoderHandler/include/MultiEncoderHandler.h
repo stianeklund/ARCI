@@ -74,8 +74,9 @@ public:
      * - RF_GAIN: Controls RF gain (0-255)
      * - AF_GAIN: Controls AF gain (0-255), switch toggles mute
      * - MULTI_KNOB: Sends CH0/CH1 commands
-     * - EC11E2_ENC1: IF Shift (CW/CW-R) or High Cut (SSB/AM)
-     * - EC11E2_ENC2: Low Cut (SSB/AM) or Filter Width (other modes)
+     * - EC11E2_ENC1: IF Shift (CW/CW-R) or High Cut (SSB/FM/AM); switch resets IF shift
+     *   or toggles FM normal/narrow
+     * - EC11E2_ENC2: Low Cut (SSB/FM/AM) or Filter Width (CW/FSK)
      */
     void configureDefaultCallbacks();
 
@@ -163,15 +164,15 @@ private:
     // Note: A1/B1 = outer shaft, A2/B2 = inner shaft
     // CRITICAL: PCF8575 uses P10-P17 naming but they map to bits 8-15, NOT bits 10-17!
     //           P10→bit8, P11→bit9, P12→bit10, P13→bit11, P14→bit12
-    static constexpr uint8_t EC11E2_ENC1_A = 8; // Outer shaft A (High Cut in SSB/AM, IF Shift in CW) - P10 (A1) → bit 8
+    static constexpr uint8_t EC11E2_ENC1_A = 8; // Outer shaft A (High Cut in SSB/FM/AM, IF Shift in CW) - P10 (A1) → bit 8
     static constexpr uint8_t EC11E2_ENC1_B =
-        10; // Outer shaft B (High Cut in SSB/AM, IF Shift in CW) - P12 (B1) → bit 10
+        10; // Outer shaft B (High Cut in SSB/FM/AM, IF Shift in CW) - P12 (B1) → bit 10
     static constexpr uint8_t EC11E2_ENC2_A =
-        9; // Inner shaft A (Low Cut in SSB/AM, Filter Width in CW/FSK/FM) - P11 (A2) → bit 9
+        9; // Inner shaft A (Low Cut in SSB/FM/AM, Filter Width in CW/FSK) - P11 (A2) → bit 9
     static constexpr uint8_t EC11E2_ENC2_B =
-        11; // Inner shaft B (Low Cut in SSB/AM, Filter Width in CW/FSK/FM) - P13 (B2) → bit 11
+        11; // Inner shaft B (Low Cut in SSB/FM/AM, Filter Width in CW/FSK) - P13 (B2) → bit 11
     static constexpr uint8_t EC11E2_SW =
-        12; // Outer shaft switch (IF Shift/High Cut reset, active low) - P14 (D1) → bit 12
+        12; // Outer shaft switch (IF Shift/High Cut reset, FM narrow; active low) - P14 (D1) → bit 12
 
     void handlePCF8575Change(uint8_t pinNumber, bool newState);
     void processI2CEncoder(I2CEncoderState &state, bool pinA, bool pinB, bool pinSw, EncoderId encoderId);

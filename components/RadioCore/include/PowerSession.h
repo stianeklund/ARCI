@@ -136,7 +136,7 @@ private:
 
     // Core state queried first. PS/AI are not here: InterfaceSystemCommandHandler
     // handles them. Commands that may return ?; in some modes are last.
-    static constexpr size_t BOOT_SEQUENCE_SIZE = 24;
+    static constexpr size_t BOOT_SEQUENCE_SIZE = 25;
     static constexpr std::array<const char *, BOOT_SEQUENCE_SIZE> bootSequence_{
         // Core state: VFO, mode, frequencies
         "IF;", "FR;", "FT;", "MD;", "FA;", "FB;",
@@ -150,7 +150,7 @@ private:
         // Button states for panel sync
         "PA;", "RA;", "NB;", "NR;", "NT;", "VX;",
         // Optional (may fail in some modes)
-        "GC;", "TO;", "SP;"};
+        "GC;", "TO;", "SP;", "FW;"};
 
     // Phase 2: common commands the TS-590G Programmer queries, plus VS0 so the panel
     // knows about a Visual Scan already running when ARCI starts.

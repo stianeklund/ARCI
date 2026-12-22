@@ -630,7 +630,7 @@ public:
 
     void setAfGain(const int gain) const { panelUi_.setAfGain(gain); }
     void setRfGain(const int gain) const { panelUi_.setRfGain(gain); }
-    // FW: CW/FSK bandwidth table step, FM normal/narrow. delta > 0 is wider.
+    // FW: CW/FSK bandwidth table step. delta > 0 is wider.
     void setFilterWidth(const int delta) const { panelUi_.setFilterWidth(delta); }
     void toggleFmNarrow() const { panelUi_.toggleFmNarrow(); }
     // CW/CW-R only: IS to valueHz (0-9999) and the IF-shift popup.
@@ -677,6 +677,9 @@ public:
     void checkUITimeout() { panelUi_.checkTimeout(esp_timer_get_time()); }
 
 private:
+    // Marks SH/SL as unread; called when the mode or data mode changes.
+    void forgetCutIndices() const;
+
     // Core components
     RadioState state_;
     ControlLease controlLease_;

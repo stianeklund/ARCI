@@ -96,15 +96,15 @@ bool ModeCommandHandler::handleMD(const RadioCommand &command, ISerialChannel &r
             return false;
         }
 
-        // Update the radio manager state
-        radioManager.updateMode(mode);
-        ESP_LOGD(ModeCommandHandler::TAG, "Mode set to: %s (%d)", getModeName(mode).data(), mode);
-
         // Always send to radio when requested, regardless of state change
         if (shouldSendToRadio(command)) {
             const std::string cmd = buildCommand("MD", std::to_string(mode));
             sendToRadio(radioSerial, cmd);
         }
+
+        // After the send: updateMode may query the radio, which must have the new mode by then.
+        radioManager.updateMode(mode);
+        ESP_LOGD(ModeCommandHandler::TAG, "Mode set to: %s (%d)", getModeName(mode).data(), mode);
 
         return true;
     }
