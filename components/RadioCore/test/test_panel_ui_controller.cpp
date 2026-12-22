@@ -7,6 +7,7 @@
 #include <string>
 #include "unity.h"
 #include "test_hooks.h"
+#include "esp_timer.h"
 #include "../../SerialHandler/mock/include/MockSerialHandler.h"
 #include "PanelUiController.h"
 #include "RadioManager.h"
@@ -178,6 +179,84 @@ void test_if_shift_reset_centres_on_cw_pitch()
     TEST_ASSERT_TRUE_MESSAGE(f.radioSent("IS 0800;"), "EX040 setting 10 is an 800 Hz pitch");
     TEST_ASSERT_FALSE(f.radioSent("IS 0000;"));
 }
+// SH/SL table sizes per mode (TS-590SG command reference).
+void test_cut_index_maxima_per_mode()
+{
+    using Cut = PanelUiController::FilterCut;
+    constexpr int LSB = 1, USB = 2, FM = 4, AM = 5;
+    for (const bool widthShift : {false, true}) {
+        TEST_ASSERT_EQUAL(3, PanelUiController::maxCutIndex(Cut::High, AM, widthShift));
+        TEST_ASSERT_EQUAL(3, PanelUiController::maxCutIndex(Cut::Low, AM, widthShift));
+        TEST_ASSERT_EQUAL(13, PanelUiController::maxCutIndex(Cut::High, FM, widthShift));
+        TEST_ASSERT_EQUAL(11, PanelUiController::maxCutIndex(Cut::Low, FM, widthShift));
+        TEST_ASSERT_EQUAL(13, PanelUiController::maxCutIndex(Cut::High, USB, widthShift));
+    }
+    TEST_ASSERT_EQUAL(11, PanelUiController::maxCutIndex(Cut::Low, LSB, false));
+    TEST_ASSERT_EQUAL(13, PanelUiController::maxCutIndex(Cut::Low, USB, true));
+}
+
+// Fixture with SH and SL already read from the radio.
+void primeCuts(UiFixture &f, const int mode, const int high, const int low)
+{
+    auto &state = f.rm->getState();
+    state.vfo.mode.store(static_cast<int8_t>(mode));
+    state.rx.receiveHighCut.store(high);
+    state.rx.receiveLowCut.store(low);
+    state.commandCache.record("SH", esp_timer_get_time());
+    state.commandCache.record("SL", esp_timer_get_time());
+}
+
+// A sweep past the top of the table must not count beyond it, or turning back has dead clicks.
+void test_cut_steps_stop_at_the_mode_maximum()
+{
+    UiFixture f;
+    primeCuts(f, 5, 2, 2); // AM
+    f.rm->setHighCut(7);
+    f.rm->setLowCut(7);
+    TEST_ASSERT_TRUE(f.radioSent("SH03;"));
+    TEST_ASSERT_TRUE(f.radioSent("SL03;"));
+    f.rm->setHighCut(-1);
+    TEST_ASSERT_TRUE_MESSAGE(f.radioSent("SH02;"), "first click back moves");
+}
+
+// An index cached from another mode can exceed this mode's table.
+void test_cut_step_from_above_the_maximum_starts_at_the_maximum()
+{
+    UiFixture f;
+    primeCuts(f, 5, 8, 8); // AM, SSB-sized indices still cached
+    f.rm->setHighCut(-1);
+    TEST_ASSERT_TRUE(f.radioSent("SH02;"));
+}
+
+// EX028 (SSB) or EX029 (SSB-DATA) decides whether SL is low cut or width.
+void test_ssb_low_cut_maximum_follows_the_filter_menu()
+{
+    UiFixture f;
+    auto &menu = f.rm->getExtendedMenuState();
+    menu.setValue("028", "0"); // SSB: high/low cut
+    menu.setValue("029", "1"); // SSB-DATA: width/shift
+    primeCuts(f, 2, 5, 11); // USB
+    f.rm->setLowCut(1);
+    TEST_ASSERT_TRUE(f.radioSent("SL11;"));
+
+    f.rm->getState().vfo.dataMode.store(1);
+    f.rm->setLowCut(1);
+    TEST_ASSERT_TRUE(f.radioSent("SL12;"));
+}
+
+void test_fm_narrow_toggles_only_in_fm()
+{
+    UiFixture f;
+    f.rm->getState().vfo.mode.store(2); // USB
+    f.rm->toggleFmNarrow();
+    TEST_ASSERT_TRUE(f.radioSerial->sentMessages.empty());
+
+    f.rm->getState().vfo.mode.store(4); // FM
+    f.rm->toggleFmNarrow();
+    TEST_ASSERT_TRUE(f.radioSent("FW0001;"));
+    f.rm->toggleFmNarrow();
+    TEST_ASSERT_TRUE(f.radioSent("FW0000;"));
+}
 } // namespace
 
 extern "C" void run_panel_ui_controller_tests(void)
@@ -190,4 +269,9 @@ extern "C" void run_panel_ui_controller_tests(void)
     RUN_TEST(test_ui_timeout_dismisses_without_applying);
     RUN_TEST(test_if_shift_follows_radio_range);
     RUN_TEST(test_if_shift_reset_centres_on_cw_pitch);
+    RUN_TEST(test_cut_index_maxima_per_mode);
+    RUN_TEST(test_cut_steps_stop_at_the_mode_maximum);
+    RUN_TEST(test_cut_step_from_above_the_maximum_starts_at_the_maximum);
+    RUN_TEST(test_ssb_low_cut_maximum_follows_the_filter_menu);
+    RUN_TEST(test_fm_narrow_toggles_only_in_fm);
 }

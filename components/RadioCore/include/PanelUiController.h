@@ -59,17 +59,26 @@ public:
 
     void setAfGain(int gain);
     void setRfGain(int gain);
-    // CW/CW-R and FSK/FSK-R: steps the FW bandwidth table; FM: normal/narrow.
+    // CW/CW-R and FSK/FSK-R only: steps the FW bandwidth table.
     void setFilterWidth(int delta);
+    // FM only: switches between normal and narrow (FW0000 / FW0001).
+    void toggleFmNarrow();
     // CW/CW-R only: IS to valueHz (0-9999) and the IF-shift popup (2 s timeout).
     void setIfShift(int valueHz);
     void resetIfShift();
-    // SH/SL index (0-99) by delta. The first move only queries the radio when the
-    // value was never read (0 would be a wrong starting point).
+    // SH/SL table index by delta, clamped to maxCutIndex(). The first move only
+    // queries the radio when the value was never read (0 would be a wrong starting point).
     void setHighCut(int delta);
     void setLowCut(int delta);
 
     // === Pure helpers ===
+
+    // SH (High) or SL (Low). In SSB with the filter menu set to width/shift they
+    // carry the shift and the width.
+    enum class FilterCut : uint8_t { High, Low };
+    // Highest index of the radio's SH/SL table in an SSB, AM or FM mode. widthShift
+    // only matters for SSB.
+    static int maxCutIndex(FilterCut cut, int mode, bool widthShift);
 
     // current + delta * step, clamped to [minValue, maxValue].
     static int steppedValue(int current, int delta, int step, int minValue, int maxValue);
@@ -88,8 +97,7 @@ public:
 private:
     void dispatchPanel(std::string_view frame) const;
     void showOnDisplay(std::string_view frame) const;
-    // setHighCut / setLowCut: prefix "SH" or "SL".
-    void stepCut(const char *prefix, const std::atomic<int> &current, int delta);
+    void stepCut(FilterCut cut, int delta);
 
     RadioManager &rm_;
     RadioState &state_;

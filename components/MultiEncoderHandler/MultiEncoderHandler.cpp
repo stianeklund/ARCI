@@ -7,6 +7,12 @@
 
 static const char *TAG = "MultiEncoderHandler";
 
+// LSB, USB, FM and AM: the modes where the EC11E #2 knobs adjust SH (high cut) and SL (low cut).
+static constexpr bool hasCutFilters(const int mode)
+{
+    return mode == 1 || mode == 2 || mode == 4 || mode == 5;
+}
+
 MultiEncoderHandler::MultiEncoderHandler(radio::RadioManager *radioManager)
     : m_radioManager(radioManager), m_multiKnobEncoder(nullptr), m_pcf8575(nullptr), m_encoderCallback(nullptr),
       m_switchCallback(nullptr)
@@ -420,7 +426,7 @@ void MultiEncoderHandler::configureDefaultCallbacks()
         }
 
         case EncoderId::EC11E2_ENC1: {
-            // EC11E #2 Encoder 1 (Outer shaft): High Cut (LSB/USB/AM) or IF Shift (CW/CW-R)
+            // EC11E #2 Encoder 1 (Outer shaft): High Cut (LSB/USB/FM/AM) or IF Shift (CW/CW-R)
             const int currentMode = state.vfo.mode.load();
             if (radio::cat::cw_if_shift::appliesInMode(currentMode)) {
                 // IF Shift: one 50 Hz radio step per click, from the shift the radio
@@ -430,7 +436,7 @@ void MultiEncoderHandler::configureDefaultCallbacks()
 
                 m_radioManager->setIfShift(newShift);
                 ESP_LOGI(TAG, "EC11E2_ENC1: IF Shift %d -> %d Hz", currentShift, newShift);
-            } else if (currentMode == 1 || currentMode == 2 || currentMode == 5) { // LSB/USB/AM
+            } else if (hasCutFilters(currentMode)) {
                 // High Cut: adjust by delta
                 m_radioManager->setHighCut(static_cast<int>(delta));
                 ESP_LOGV(TAG, "EC11E2_ENC1: HIGH CUT adjusted (delta=%ld)", delta);
@@ -441,15 +447,15 @@ void MultiEncoderHandler::configureDefaultCallbacks()
         }
 
         case EncoderId::EC11E2_ENC2: {
-            // EC11E #2 Encoder 2 (Inner shaft with switch): Low Cut (LSB/USB/AM) or Filter Width (CW/FM/FSK)
+            // EC11E #2 Encoder 2 (Inner shaft): Low Cut (LSB/USB/FM/AM) or Filter Width (CW/FSK)
             const int currentMode = state.vfo.mode.load();
 
-            if (currentMode == 1 || currentMode == 2 || currentMode == 5) { // LSB/USB/AM
+            if (hasCutFilters(currentMode)) {
                 // Low Cut: adjust by delta
                 m_radioManager->setLowCut(static_cast<int>(delta));
                 ESP_LOGV(TAG, "EC11E2_ENC2: LOW CUT adjusted (delta=%ld)", delta);
             } else {
-                // Other modes: use setFilterWidth for CW/FM/FSK bandwidth control
+                // Other modes: use setFilterWidth for CW/FSK bandwidth control
                 m_radioManager->setFilterWidth(static_cast<int>(delta));
                 ESP_LOGV(TAG, "EC11E2_ENC2: Filter width adjusted (delta=%ld)", delta);
             }
@@ -534,13 +540,17 @@ void MultiEncoderHandler::configureDefaultCallbacks()
             break;
 
         case EncoderId::EC11E2_ENC1: {
-            // EC11E #2 Encoder 1 switch (outer shaft - non-standard wiring): Reset IF Shift or High Cut
+            // EC11E #2 Encoder 1 switch (outer shaft - non-standard wiring):
+            // Reset IF Shift (CW), toggle narrow (FM) or reset High Cut (SSB/AM)
             const int currentMode = state.vfo.mode.load();
 
             if (radio::cat::cw_if_shift::appliesInMode(currentMode)) {
                 // Reset IF Shift: centre the passband on the CW pitch
                 m_radioManager->resetIfShift();
                 ESP_LOGI(TAG, "EC11E2_ENC1: IF Shift reset to the CW pitch");
+            } else if (currentMode == 4) { // FM
+                m_radioManager->toggleFmNarrow();
+                ESP_LOGI(TAG, "EC11E2_ENC1: FM normal/narrow toggled");
             } else if (currentMode == 1 || currentMode == 2 || currentMode == 5) { // LSB/USB/AM
                 // Reset High Cut to default
                 ESP_LOGI(TAG, "EC11E2_ENC1: High cut reset");
