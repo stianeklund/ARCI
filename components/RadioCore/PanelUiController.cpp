@@ -15,6 +15,7 @@ namespace radio {
 namespace {
 constexpr int MODE_CW = 3;
 constexpr int MODE_FM = 4;
+constexpr int MODE_AM = 5;
 constexpr int MODE_FSK = 6;
 constexpr int MODE_CW_R = 7;
 constexpr int MODE_FSK_R = 9;
@@ -22,6 +23,12 @@ constexpr int MODE_FSK_R = 9;
 // FW takes the bandwidth in Hz, not a table index.
 constexpr std::array<int, 14> CW_BANDWIDTHS_HZ{50, 80, 100, 150, 200, 250, 300, 400, 500, 600, 1000, 1500, 2000, 2500};
 constexpr std::array<int, 4> FSK_BANDWIDTHS_HZ{250, 500, 1000, 1500};
+
+// Last index of the SH/SL tables (TS-590SG command reference).
+constexpr int AM_CUT_MAX = 3;         // SH and SL
+constexpr int HIGH_CUT_MAX = 13;      // SH in SSB and FM; also the SSB shift table
+constexpr int LOW_CUT_MAX = 11;       // SL in SSB and FM
+constexpr int SSB_WIDTH_MAX = 13;     // SL as width
 
 template <size_t N>
 int stepTable(const std::array<int, N> &table, const int currentHz, const int delta)
@@ -55,6 +62,17 @@ int PanelUiController::stepCwBandwidthHz(const int currentHz, const int delta)
 int PanelUiController::stepFskBandwidthHz(const int currentHz, const int delta)
 {
     return stepTable(FSK_BANDWIDTHS_HZ, currentHz, delta);
+}
+
+int PanelUiController::maxCutIndex(const FilterCut cut, const int mode, const bool widthShift)
+{
+    if (mode == MODE_AM) {
+        return AM_CUT_MAX;
+    }
+    if (cut == FilterCut::High) {
+        return HIGH_CUT_MAX;
+    }
+    return mode != MODE_FM && widthShift ? SSB_WIDTH_MAX : LOW_CUT_MAX;
 }
 
 std::string PanelUiController::popupFrame(const UIControl control, const int value)
@@ -324,22 +342,13 @@ void PanelUiController::setFilterWidth(const int delta)
         return;
     }
 
-    // The radio's answer updates the cached width. LSB/USB/AM use setHighCut/setLowCut.
+    // The radio's answer updates the cached width. SSB, AM and FM use setHighCut/setLowCut.
     const int8_t mode = state_.vfo.mode.load();
     int width = -1;
     if (isCw(mode)) {
         width = stepCwBandwidthHz(state_.rx.dspFilterBandwidth.load(), delta);
     } else if (mode == MODE_FSK || mode == MODE_FSK_R) {
         width = stepFskBandwidthHz(state_.rx.dspFilterBandwidth.load(), delta);
-    } else if (mode == MODE_FM) {
-        // FW0000 normal, FW0001 narrow.
-        width = state_.rx.dspFilterBandwidth.load();
-        if (delta > 0 && width == 1) {
-            width = 0;
-        }
-        if (delta < 0 && width == 0) {
-            width = 1;
-        }
     }
     if (width < 0) {
         return;
@@ -348,6 +357,16 @@ void PanelUiController::setFilterWidth(const int delta)
     char cmd[16];
     std::snprintf(cmd, sizeof(cmd), "FW%04d;", width);
     dispatchPanel(cmd);
+}
+
+void PanelUiController::toggleFmNarrow()
+{
+    const auto lock = rm_.lockDispatch();
+    if (!lock.owns_lock() || state_.vfo.mode.load() != MODE_FM) {
+        return;
+    }
+    // In FM, FW is a flag: 0 normal, 1 narrow. A cached CW/FSK width reads as normal.
+    dispatchPanel(state_.rx.dspFilterBandwidth.load() == 1 ? "FW0000;" : "FW0001;");
 }
 
 void PanelUiController::setIfShift(const int valueHz)
@@ -401,21 +420,22 @@ void PanelUiController::resetIfShift()
 
 void PanelUiController::setHighCut(const int delta)
 {
-    stepCut("SH", state_.rx.receiveHighCut, delta);
+    stepCut(FilterCut::High, delta);
 }
 
 void PanelUiController::setLowCut(const int delta)
 {
-    stepCut("SL", state_.rx.receiveLowCut, delta);
+    stepCut(FilterCut::Low, delta);
 }
 
-void PanelUiController::stepCut(const char *prefix, const std::atomic<int> &current, const int delta)
+void PanelUiController::stepCut(const FilterCut cut, const int delta)
 {
     const auto lock = rm_.lockDispatch();
     if (!lock.owns_lock()) {
         return;
     }
 
+    const char *prefix = cut == FilterCut::High ? "SH" : "SL";
     char cmd[16];
     if (state_.commandCache.get(prefix) == 0) {
         // Never read: 0 is not the radio's value. Query it; this move changes nothing.
@@ -425,10 +445,17 @@ void PanelUiController::stepCut(const char *prefix, const std::atomic<int> &curr
         return;
     }
 
-    // Indices 0-99 map to per-mode frequency tables; the radio clamps an index that
-    // is not valid in the current mode, so a boundary can take more than one move.
-    const int from = current.load();
-    const int to = std::clamp(from + delta, 0, 99);
+    // EX028 (SSB) / EX029 (SSB-DATA): 0 selects high/low cut. Any other value, or a
+    // menu not read yet, gets the longer width table; the radio clamps the excess.
+    const char *filterMenu = state_.vfo.dataMode.load() != 0 ? "029" : "028";
+    const bool widthShift = rm_.getExtendedMenuState().intValue(filterMenu) != 0;
+    const int max = maxCutIndex(cut, state_.vfo.mode.load(), widthShift);
+
+    // The radio does not echo a set, so the cached index must not leave the table.
+    // It can start above it: it may date from another mode.
+    const auto &current = cut == FilterCut::High ? state_.rx.receiveHighCut : state_.rx.receiveLowCut;
+    const int from = std::min(current.load(), max);
+    const int to = std::clamp(from + delta, 0, max);
     std::snprintf(cmd, sizeof(cmd), "%s%02d;", prefix, to);
     dispatchPanel(cmd);
     ESP_LOGD(TAG, "%s: %d + %d = %d", prefix, from, delta, to);

@@ -46,8 +46,8 @@ encoders.setEncoderCallback([](EncoderId id, int32_t delta) {
 - **RF_GAIN**: Adjusts RF gain (0-255)
 - **AF_GAIN**: Adjusts AF gain, switch toggles mute
 - **MULTI_KNOB**: Sends CH0/CH1 commands
-- **EC11E2_ENC1**: IF Shift (CW/CW-R) or High Cut (SSB/AM)
-- **EC11E2_ENC2**: Low Cut (SSB/AM) or Filter Width (other modes)
+- **EC11E2_ENC1**: IF Shift (CW/CW-R) or High Cut (SSB/FM/AM); switch resets IF shift (CW/CW-R) or toggles FM normal/narrow
+- **EC11E2_ENC2**: Low Cut (SSB/FM/AM) or Filter Width (CW/FSK)
 
 ## Dependencies
 
