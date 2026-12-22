@@ -365,7 +365,12 @@ void PanelUiController::toggleFmNarrow()
     if (!lock.owns_lock() || state_.vfo.mode.load() != MODE_FM) {
         return;
     }
-    // In FM, FW is a flag: 0 normal, 1 narrow. A cached CW/FSK width reads as normal.
+    if (state_.commandCache.get("FW") == 0) {
+        // Not read since entering FM: query it; this press changes nothing.
+        dispatchPanel("FW;");
+        return;
+    }
+    // In FM, FW is a flag: 0 normal, 1 narrow.
     dispatchPanel(state_.rx.dspFilterBandwidth.load() == 1 ? "FW0000;" : "FW0001;");
 }
 
@@ -445,14 +450,15 @@ void PanelUiController::stepCut(const FilterCut cut, const int delta)
         return;
     }
 
-    // EX028 (SSB) / EX029 (SSB-DATA): 0 selects high/low cut. Any other value, or a
-    // menu not read yet, gets the longer width table; the radio clamps the excess.
+    // EX028 (SSB) / EX029 (SSB-DATA): only a 0 gets the shorter low-cut table. Whether
+    // the radio codes high/low cut and width/shift as 0/1 or 1/2 is unconfirmed; this
+    // rule never stops short of the radio's maximum under either.
     const char *filterMenu = state_.vfo.dataMode.load() != 0 ? "029" : "028";
     const bool widthShift = rm_.getExtendedMenuState().intValue(filterMenu) != 0;
     const int max = maxCutIndex(cut, state_.vfo.mode.load(), widthShift);
 
-    // The radio does not echo a set, so the cached index must not leave the table.
-    // It can start above it: it may date from another mode.
+    // The set is cached as sent, so it must not leave the table. The cached index
+    // can start above it, after a CAT client's set.
     const auto &current = cut == FilterCut::High ? state_.rx.receiveHighCut : state_.rx.receiveLowCut;
     const int from = std::min(current.load(), max);
     const int to = std::clamp(from + delta, 0, max);

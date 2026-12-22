@@ -492,6 +492,14 @@ bool RadioManager::updateMode(const int mode)
 
     if (oldMode != mode) {
         ESP_LOGD(RadioManager::TAG, "Mode updated: %d -> %d", oldMode, mode);
+        forgetCutIndices();
+        // FW means a bandwidth in CW/FSK and a narrow flag in FM, and the panel's
+        // narrow toggle needs the FM one.
+        constexpr int MODE_FM = 4;
+        if (mode == MODE_FM) {
+            state_.commandCache.invalidate("FW");
+            sendLocal("FW;");
+        }
         applyAutoFilterPolicy();
         return true;
     }
@@ -512,6 +520,7 @@ bool RadioManager::updateDataMode(const int dataMode)
 
     if (oldDataMode != dataMode) {
         ESP_LOGD(RadioManager::TAG, "Data mode updated: %d -> %d", oldDataMode, dataMode);
+        forgetCutIndices();
         return true;
     }
     return false;
@@ -861,6 +870,13 @@ bool RadioManager::updateSplitEnabled(const bool enabled)
         return true;
     }
     return false;
+}
+
+void RadioManager::forgetCutIndices() const
+{
+    // The next read goes to the radio instead of returning the old mode's index.
+    state_.commandCache.invalidate("SH");
+    state_.commandCache.invalidate("SL");
 }
 
 void RadioManager::applyAutoFilterPolicy() const
