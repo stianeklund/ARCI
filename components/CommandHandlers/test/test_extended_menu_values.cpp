@@ -61,6 +61,7 @@ void test_ex_rejects_values_outside_the_menu()
         "EX018000011;",   // AM step stops at 100 kHz, value 10
         "EX02100003;",    // quick memory channels: 0-2
         "EX02800002;",    // the radio's label, not its value
+        "EX0050000-0;",   // no sign, not even on zero
         "EX0350000SOFT;", // label text
         "EX03600008;",    // equalizer has 8 settings
         "EX0990000256;"};

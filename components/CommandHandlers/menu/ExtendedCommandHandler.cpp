@@ -278,10 +278,10 @@ bool ExtendedCommandHandler::isValidParameterValue(const ExtendedMenuItem &menuI
         break;
     }
 
-    int number{};
+    unsigned number{}; // unsigned: from_chars then refuses a sign, "-0" included
     const char *last = value.data() + value.size();
     const auto [end, error] = std::from_chars(value.data(), last, number);
-    return error == std::errc{} && end == last && number >= 0 && number <= menuItem.maxValue;
+    return error == std::errc{} && end == last && number <= menuItem.maxValue;
 }
 
 bool ExtendedCommandHandler::parseEXCommand(const RadioCommand &command, std::string_view &menuNumber,
