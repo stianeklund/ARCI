@@ -596,6 +596,7 @@ bool ReceiverProcessingCommandHandler::handleNL(const RadioCommand &command, ISe
         }
         radioManager.getState().rx.noiseBlankerLevel = level;
         radioManager.getState().commandCache.record("NL", esp_timer_get_time());
+        radioManager.correctUnturnedPopup(UIControl::NbLevel, level);
         routeAnswerResponse(command, formatResponse3D("NL", level), usbSerial, radioManager);
         return true;
     }
@@ -699,12 +700,14 @@ bool ReceiverProcessingCommandHandler::handleRL(const RadioCommand &command, ISe
         }
         // Store in appropriate field based on NR mode
         auto &state = radioManager.getState();
-        if (state.rx.noiseReductionMode == NR2) {
+        const bool nr2 = state.rx.noiseReductionMode == NR2;
+        if (nr2) {
             state.rx.nr2Speed = level;
         } else {
             state.rx.nr1Level = level;
         }
         state.commandCache.record("RL", esp_timer_get_time());
+        radioManager.correctUnturnedPopup(nr2 ? UIControl::Nr2Speed : UIControl::NrLevel, level);
         routeAnswerResponse(command, formatResponse2D("RL", level), usbSerial, radioManager);
         return true;
     }
@@ -806,6 +809,7 @@ bool ReceiverProcessingCommandHandler::handleBP(const RadioCommand &command, ISe
         if (notchValue >= 0 && notchValue <= 127) {
             state.rx.manualNotchFrequency = notchValue;
             state.commandCache.record("BP", esp_timer_get_time());
+            radioManager.correctUnturnedPopup(UIControl::NotchFrequency, notchValue);
             ESP_LOGD(TAG, "Updated manual notch from radio: %d", notchValue);
             routeAnswerResponse(command, formatResponse3D("BP", notchValue), usbSerial, radioManager);
         }

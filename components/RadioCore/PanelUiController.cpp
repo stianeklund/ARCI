@@ -162,23 +162,51 @@ bool PanelUiController::openReceiverLevel(const UIControl control)
     }
 
     const auto &rx = state_.rx;
-    const auto open = [this, control](const int cached, const int minValue, const int maxValue) {
+    const auto open = [this, control](const char *prefix, const int cached, const int minValue, const int maxValue) {
         enter(control, std::clamp(cached, minValue, maxValue), minValue, maxValue, 1, UIState::UI_TIMEOUT_DEFAULT_US);
+        // Unknown when the boot read got no answer. RL also after every NR change: the radio
+        // does not report it then, and refuses the read while NR is off. Read it now; the
+        // answer reaches correctUnturned().
+        if (state_.commandCache.get(prefix) == 0) {
+            char cmd[16];
+            std::snprintf(cmd, sizeof(cmd), "%s;", prefix);
+            rm_.sendRawRadioCommand(cmd);
+        }
         return true;
     };
     switch (control) {
     case UIControl::NrLevel:
-        return rx.noiseReductionMode.load() == 1 && open(rx.nr1Level.load(), 1, 10);
+        return rx.noiseReductionMode.load() == 1 && open("RL", rx.nr1Level.load(), 1, 10);
     case UIControl::Nr2Speed:
         // SPAC speed: 0-9 is 2-20 ms.
-        return rx.noiseReductionMode.load() == 2 && open(rx.nr2Speed.load(), 0, 9);
+        return rx.noiseReductionMode.load() == 2 && open("RL", rx.nr2Speed.load(), 0, 9);
     case UIControl::NbLevel:
-        return rx.noiseBlanker.load() != 0 && open(rx.noiseBlankerLevel.load(), 1, 10);
+        return rx.noiseBlanker.load() != 0 && open("NL", rx.noiseBlankerLevel.load(), 1, 10);
     case UIControl::NotchFrequency:
         // BP acts in Manual Notch only.
-        return rx.notchFilterMode.load() == 2 && open(rx.manualNotchFrequency.load(), 0, 127);
+        return rx.notchFilterMode.load() == 2 && open("BP", rx.manualNotchFrequency.load(), 0, 127);
     default:
         return false;
+    }
+}
+
+void PanelUiController::correctUnturned(const UIControl control, const int value)
+{
+    const auto lock = rm_.lockDispatch();
+    if (!lock.owns_lock()) {
+        return;
+    }
+
+    auto &ui = uiState_;
+    // enter() sets both times equal; the first detent moves lastUpdateTime on.
+    const bool unturned = ui.lastUpdateTime.load() == ui.activationTime.load();
+    if (!ui.isActive() || ui.getActiveControl() != control || !unturned) {
+        return;
+    }
+    const int corrected = std::clamp(value, static_cast<int>(ui.minValue.load()), static_cast<int>(ui.maxValue.load()));
+    if (corrected != ui.currentValue.load()) {
+        ui.currentValue.store(static_cast<int16_t>(corrected));
+        showOnDisplay(popupFrame(control, corrected));
     }
 }
 

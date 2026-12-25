@@ -49,7 +49,11 @@ public:
     // Opens the popup of a receiver level at its cached value: NR1 level, NR2 speed, NB
     // level or manual notch position. False, with nothing changed, for any other control
     // and while the radio function the level belongs to is not on.
+    // A level the radio has not reported yet is read from it.
     bool openReceiverLevel(UIControl control);
+    // The radio's own value for control: moves an open popup to it, unless the user has
+    // already turned it.
+    void correctUnturned(UIControl control, int value);
     // Closes the popup; applyValue sends the value of the controls that apply on
     // confirm (ML, AG, RG, MG). The others were applied on every detent.
     void exit(bool applyValue);

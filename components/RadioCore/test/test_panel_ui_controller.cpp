@@ -393,6 +393,60 @@ void test_display_query_replaces_another_popup()
     }
 }
 
+// The cached value is unknown when the boot read got no answer, and for RL also after NR is
+// switched on: opening reads it, and the answer corrects a popup nobody has turned yet.
+void test_popup_reads_an_unknown_level()
+{
+    struct Case {
+        UIControl control;
+        const char *frames;
+        const char *read;
+        const char *answer;
+        const char *corrected;
+        const char *next;
+    };
+    constexpr Case cases[] = {
+        {UIControl::NrLevel, "NR1;UIRL;", "RL;", "RL03;", "UIRL003;", "RL04;"},
+        {UIControl::Nr2Speed, "NR2;UIRS;", "RL;", "RL02;", "UIRS002;", "RL03;"},
+        {UIControl::NbLevel, "NB1;UINL;", "NL;", "NL007;", "UINL007;", "NL008;"},
+        {UIControl::NotchFrequency, "NT20;UINF;", "BP;", "BP064;", "UINF064;", "BP065;"},
+    };
+    for (const auto &c : cases) {
+        DisplayFixture f;
+        f.displaySends(c.frames);
+        TEST_ASSERT_TRUE_MESSAGE(f.isOpen(c.control), c.frames);
+        TEST_ASSERT_TRUE_MESSAGE(f.radioSent(c.read), c.read);
+
+        f.rm->dispatchMessage(f.rm->getRemoteCATHandler(), c.answer);
+        TEST_ASSERT_TRUE_MESSAGE(f.shown(c.corrected), c.corrected);
+        f.rm->adjustUIValue(1);
+        TEST_ASSERT_TRUE_MESSAGE(f.radioSent(c.next), c.next);
+
+        // The value is known now: opening again reads nothing.
+        f.rm->exitUIMode(false);
+        f.radioSerial->clearSentMessages();
+        TEST_ASSERT_TRUE(f.rm->openReceiverLevel(c.control));
+        TEST_ASSERT_FALSE_MESSAGE(f.radioSent(c.read), "read once");
+    }
+}
+
+// An answer that arrives after the first detent must not pull the value back, and an
+// answer for the NR level must not touch another control's popup.
+void test_nr_level_answer_leaves_a_turned_or_other_popup()
+{
+    DisplayFixture f;
+    f.displaySends("NR1;UIRL;");
+    f.rm->uiState().activationTime.store(1); // opened well before the detent
+    f.rm->adjustUIValue(1);
+    const int turned = f.rm->uiState().currentValue.load();
+    f.rm->dispatchMessage(f.rm->getRemoteCATHandler(), "RL02;");
+    TEST_ASSERT_EQUAL(turned, f.rm->uiState().currentValue.load());
+
+    f.rm->enterUIMode(UIControl::Power, 50, 5, 100, 5);
+    f.rm->dispatchMessage(f.rm->getRemoteCATHandler(), "RL07;");
+    TEST_ASSERT_EQUAL(50, f.rm->uiState().currentValue.load());
+}
+
 // SH/SL table sizes per mode (TS-590SG command reference).
 void test_cut_index_maxima_per_mode()
 {
@@ -553,6 +607,8 @@ extern "C" void run_panel_ui_controller_tests(void)
     RUN_TEST(test_display_query_refused_answers_the_value);
     RUN_TEST(test_display_query_keeps_an_open_receiver_level);
     RUN_TEST(test_display_query_replaces_another_popup);
+    RUN_TEST(test_popup_reads_an_unknown_level);
+    RUN_TEST(test_nr_level_answer_leaves_a_turned_or_other_popup);
     RUN_TEST(test_cut_index_maxima_per_mode);
     RUN_TEST(test_cut_steps_stop_at_the_mode_maximum);
     RUN_TEST(test_cut_step_from_above_the_maximum_starts_at_the_maximum);
