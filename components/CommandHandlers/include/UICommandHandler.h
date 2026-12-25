@@ -1,6 +1,7 @@
 #pragma once
 
 #include "BaseCommandHandler.h"
+#include "UIState.h"
 
 namespace radio {
 
@@ -31,6 +32,10 @@ namespace radio {
      * - UIKS: Keying Speed UI (slider for KS command, 4-60 WPM)
      * - UIFF: IF-filter follow on Split+CW toggle (0=OFF, 1=ON)
      * - UITL: TX time limit in seconds (030-600). Only the display sets it, anyone may ask
+     *
+     * A bare UICG;, UIRL;, UIRS;, UINL; or UINF; from the display also opens that control
+     * on the MULTI knob when the radio is in a state that allows it. Otherwise, and for
+     * every other control, a query only returns the value.
      *
      * Command format: UIxxPPP; where xx is the control type and PPP is the value
      *
@@ -93,6 +98,10 @@ private:
     bool handleUIKS(const RadioCommand &cmd, RadioManager &rm) const;
     bool handleUIFF(const RadioCommand &cmd, RadioManager &rm) const;
     bool handleUITL(const RadioCommand &cmd, ISerialChannel &usbSerial, RadioManager &rm) const;
+
+    // UIRL;, UIRS;, UINL; and UINF;: opens the popup when the display asks, the panel keys
+    // are live and the radio function is on. Else shows the open popup's value or cachedValue.
+    static void answerReceiverLevelQuery(const RadioCommand &cmd, RadioManager &rm, UIControl control, int cachedValue);
 
     // Sends a UI frame to the display only (RadioManager::sendToDisplay: dropped while
     // UIDE0). The UIDE answer uses RadioManager::sendDisplayCommsReply instead.

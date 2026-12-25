@@ -11,6 +11,7 @@
 #include "test_hooks.h"
 #include "esp_timer.h"
 #include "../../SerialHandler/mock/include/MockSerialHandler.h"
+#include "CATHandler.h"
 #include "PanelUiController.h"
 #include "RadioManager.h"
 #include "freertos/FreeRTOS.h"
@@ -212,7 +213,12 @@ const ReceiverLevelCase kReceiverLevels[] = {
 
 // A fixture with a display attached.
 struct DisplayFixture : UiFixture {
-    DisplayFixture() { rm->setDisplaySerial(&display); }
+    DisplayFixture()
+        : fromDisplay(rm->getCommandDispatcher(), *rm, *radioSerial, rm->displayChannel(),
+                      radio::CommandSource::Display)
+    {
+        rm->setDisplaySerial(&display);
+    }
     ~DisplayFixture() { rm->setDisplaySerial(nullptr); }
 
     bool isOpen(const UIControl control) const
@@ -231,7 +237,15 @@ struct DisplayFixture : UiFixture {
         rm->dispatchMessage(rm->getPanelCATHandler(), function);
     }
 
+    // One UART read from the display, which can hold several frames.
+    void displaySends(const std::string_view frames)
+    {
+        display.clearSentMessages();
+        fromDisplay.parseMessage(frames);
+    }
+
     MockSerialHandler display;
+    radio::CATHandler fromDisplay;
 };
 
 // One detent starts from the cached value and stays in the control's range.
@@ -291,6 +305,91 @@ void test_receiver_level_needs_its_function()
         TEST_ASSERT_FALSE(f.rm->isUIModeActive());
         TEST_ASSERT_TRUE(f.display.sentMessages.empty());
         TEST_ASSERT_TRUE(f.radioSerial->sentMessages.empty());
+    }
+}
+
+// The display switches the function on and asks for the value in one write: the popup
+// opens before the radio has answered, and MULTI then sets the level.
+void test_display_query_opens_the_receiver_level()
+{
+    for (const auto &c : kReceiverLevels) {
+        DisplayFixture f;
+        (f.rm->getState().rx.*c.level).store(c.value);
+        f.displaySends(std::string(c.enable) + c.query);
+        TEST_ASSERT_TRUE_MESSAGE(f.radioSent(c.enable), c.enable);
+        TEST_ASSERT_TRUE_MESSAGE(f.isOpen(c.control), c.query);
+        TEST_ASSERT_TRUE_MESSAGE(f.shown(c.shown), c.shown);
+        TEST_ASSERT_FALSE_MESSAGE(f.radioSent(c.query), "UI frames stay off the radio");
+
+        f.rm->adjustUIValue(1);
+        TEST_ASSERT_TRUE_MESSAGE(f.shown(c.shownUp), c.shownUp);
+        TEST_ASSERT_TRUE_MESSAGE(f.radioSent(c.radioUp), c.radioUp);
+    }
+}
+
+// Every refused query still answers with the cached value and opens nothing.
+void test_display_query_refused_answers_the_value()
+{
+    for (const auto &c : kReceiverLevels) {
+        const auto expectValueOnly = [&c](DisplayFixture &f, const char *why) {
+            TEST_ASSERT_FALSE_MESSAGE(f.rm->isUIModeActive(), why);
+            TEST_ASSERT_EQUAL_MESSAGE(1, f.display.sentMessages.size(), why);
+            TEST_ASSERT_EQUAL_STRING_MESSAGE(c.shown, f.display.sentMessages.back().c_str(), why);
+        };
+
+        DisplayFixture f;
+        f.prime(c, c.value, c.disable);
+        f.displaySends(c.query);
+        expectValueOnly(f, "function off");
+
+        f.prime(c, c.value, c.enable);
+        f.rm->getState().panelLock.store(true);
+        f.displaySends(c.query);
+        expectValueOnly(f, "panel locked");
+        f.rm->getState().panelLock.store(false);
+
+        f.rm->getState().keepAlive.store(false);
+        f.displaySends(c.query);
+        expectValueOnly(f, "no contact with the radio");
+        f.rm->getState().keepAlive.store(true);
+
+        f.display.clearSentMessages();
+        f.rm->dispatchMessage(f.rm->getLocalCATHandler(), c.query);
+        expectValueOnly(f, "asked by a CAT port");
+    }
+}
+
+// Asking again must not restart the popup: the value stays and it still times out.
+void test_display_query_keeps_an_open_receiver_level()
+{
+    for (const auto &c : kReceiverLevels) {
+        DisplayFixture f;
+        f.prime(c, c.value, c.enable);
+        f.displaySends(c.query);
+        f.rm->adjustUIValue(1);
+        auto &ui = f.rm->uiState();
+        ui.activationTime.store(1);
+        ui.lastUpdateTime.store(2);
+
+        f.displaySends(c.query);
+        TEST_ASSERT_EQUAL(1, f.display.sentMessages.size());
+        TEST_ASSERT_EQUAL_STRING(c.shownUp, f.display.sentMessages.back().c_str());
+        TEST_ASSERT_TRUE(f.isOpen(c.control));
+        TEST_ASSERT_TRUE_MESSAGE(ui.activationTime.load() == 1 && ui.lastUpdateTime.load() == 2, c.query);
+    }
+}
+
+// Another control's popup is replaced, as with the panel keys.
+void test_display_query_replaces_another_popup()
+{
+    for (const auto &c : kReceiverLevels) {
+        DisplayFixture f;
+        f.prime(c, c.value, c.enable);
+        f.rm->enterUIMode(UIControl::Power, 50, 5, 100, 5);
+        f.displaySends(c.query);
+        TEST_ASSERT_TRUE_MESSAGE(f.isOpen(c.control), c.query);
+        TEST_ASSERT_EQUAL_STRING(c.shown, f.display.sentMessages.back().c_str());
+        TEST_ASSERT_FALSE_MESSAGE(f.radioSent("PC050;"), "the replaced popup sends nothing");
     }
 }
 
@@ -450,6 +549,10 @@ extern "C" void run_panel_ui_controller_tests(void)
     RUN_TEST(test_receiver_level_opens_at_the_cached_value);
     RUN_TEST(test_receiver_level_clamps_the_cached_value);
     RUN_TEST(test_receiver_level_needs_its_function);
+    RUN_TEST(test_display_query_opens_the_receiver_level);
+    RUN_TEST(test_display_query_refused_answers_the_value);
+    RUN_TEST(test_display_query_keeps_an_open_receiver_level);
+    RUN_TEST(test_display_query_replaces_another_popup);
     RUN_TEST(test_cut_index_maxima_per_mode);
     RUN_TEST(test_cut_steps_stop_at_the_mode_maximum);
     RUN_TEST(test_cut_step_from_above_the_maximum_starts_at_the_maximum);
