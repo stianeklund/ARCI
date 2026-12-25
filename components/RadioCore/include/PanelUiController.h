@@ -46,6 +46,10 @@ public:
     // Opens (or replaces) the popup for control and shows its first value.
     // timeoutUs 0: UIState::UI_TIMEOUT_DEFAULT_US.
     void enter(UIControl control, int initialValue, int minValue, int maxValue, int stepSize, uint64_t timeoutUs);
+    // Opens the popup of a receiver level at its cached value: NR1 level, NR2 speed, NB
+    // level or manual notch position. False, with nothing changed, for any other control
+    // and while the radio function the level belongs to is not on.
+    bool openReceiverLevel(UIControl control);
     // Closes the popup; applyValue sends the value of the controls that apply on
     // confirm (ML, AG, RG, MG). The others were applied on every detent.
     void exit(bool applyValue);
