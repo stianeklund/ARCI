@@ -665,6 +665,8 @@ public:
     {
         panelUi_.enter(control, initialValue, minValue, maxValue, stepSize, timeoutUs);
     }
+    // Opens the popup of an NR, NB or manual notch level; false while that function is off.
+    bool openReceiverLevel(const UIControl control) { return panelUi_.openReceiverLevel(control); }
     // Closes the popup; applyValue sends the value of the confirm-applied controls.
     void exitUIMode(const bool applyValue = true) { panelUi_.exit(applyValue); }
     // Lock-free hint for routing input; the UI methods re-check under the lock.

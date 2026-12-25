@@ -4,6 +4,7 @@
  */
 
 #include <algorithm>
+#include <atomic>
 #include <memory>
 #include <string>
 #include "unity.h"
@@ -180,6 +181,119 @@ void test_if_shift_reset_centres_on_cw_pitch()
     TEST_ASSERT_TRUE_MESSAGE(f.radioSent("IS 0800;"), "EX040 setting 10 is an 800 Hz pitch");
     TEST_ASSERT_FALSE(f.radioSent("IS 0000;"));
 }
+// The four receiver levels: the radio function each one needs, its cached value, the
+// popup frame that shows the value, and the frames of one detent up.
+struct ReceiverLevelCase {
+    UIControl control;
+    const char *enable;
+    const char *disable;
+    std::atomic<int> radio::RxMirror::*level;
+    int value;
+    int belowMin;
+    int aboveMax;
+    const char *query;
+    const char *shown;
+    const char *shownUp;
+    const char *radioUp;
+    const char *shownMin;
+    const char *shownMax;
+};
+
+const ReceiverLevelCase kReceiverLevels[] = {
+    {UIControl::NrLevel, "NR1;", "NR0;", &radio::RxMirror::nr1Level, 4, 0, 11, "UIRL;", "UIRL004;", "UIRL005;", "RL05;",
+     "UIRL001;", "UIRL010;"},
+    {UIControl::Nr2Speed, "NR2;", "NR0;", &radio::RxMirror::nr2Speed, 7, -1, 10, "UIRS;", "UIRS007;", "UIRS008;",
+     "RL08;", "UIRS000;", "UIRS009;"},
+    {UIControl::NbLevel, "NB2;", "NB0;", &radio::RxMirror::noiseBlankerLevel, 3, 0, 11, "UINL;", "UINL003;", "UINL004;",
+     "NL004;", "UINL001;", "UINL010;"},
+    {UIControl::NotchFrequency, "NT21;", "NT00;", &radio::RxMirror::manualNotchFrequency, 64, -1, 128, "UINF;",
+     "UINF064;", "UINF065;", "BP065;", "UINF000;", "UINF127;"},
+};
+
+// A fixture with a display attached.
+struct DisplayFixture : UiFixture {
+    DisplayFixture() { rm->setDisplaySerial(&display); }
+    ~DisplayFixture() { rm->setDisplaySerial(nullptr); }
+
+    bool isOpen(const UIControl control) const
+    {
+        return rm->isUIModeActive() && rm->uiState().getActiveControl() == control;
+    }
+
+    bool shown(const std::string_view frame) const
+    {
+        return std::find(display.sentMessages.begin(), display.sentMessages.end(), frame) != display.sentMessages.end();
+    }
+
+    void prime(const ReceiverLevelCase &c, const int value, const char *function) const
+    {
+        (rm->getState().rx.*c.level).store(value);
+        rm->dispatchMessage(rm->getPanelCATHandler(), function);
+    }
+
+    MockSerialHandler display;
+};
+
+// One detent starts from the cached value and stays in the control's range.
+void test_receiver_level_opens_at_the_cached_value()
+{
+    for (const auto &c : kReceiverLevels) {
+        DisplayFixture f;
+        f.prime(c, c.value, c.enable);
+        f.display.clearSentMessages();
+        TEST_ASSERT_TRUE_MESSAGE(f.rm->openReceiverLevel(c.control), c.query);
+        TEST_ASSERT_TRUE_MESSAGE(f.isOpen(c.control), c.query);
+        TEST_ASSERT_EQUAL_STRING(c.shown, f.display.sentMessages.back().c_str());
+
+        f.rm->adjustUIValue(1);
+        TEST_ASSERT_TRUE_MESSAGE(f.shown(c.shownUp), c.shownUp);
+        TEST_ASSERT_TRUE_MESSAGE(f.radioSent(c.radioUp), c.radioUp);
+    }
+}
+
+void test_receiver_level_clamps_the_cached_value()
+{
+    for (const auto &c : kReceiverLevels) {
+        DisplayFixture f;
+        f.prime(c, c.belowMin, c.enable);
+        TEST_ASSERT_TRUE(f.rm->openReceiverLevel(c.control));
+        TEST_ASSERT_EQUAL_STRING(c.shownMin, f.display.sentMessages.back().c_str());
+        f.rm->adjustUIValue(-1);
+        TEST_ASSERT_EQUAL_STRING_MESSAGE(c.shownMin, f.display.sentMessages.back().c_str(), "at the bottom");
+
+        f.prime(c, c.aboveMax, c.enable);
+        TEST_ASSERT_TRUE(f.rm->openReceiverLevel(c.control));
+        TEST_ASSERT_EQUAL_STRING(c.shownMax, f.display.sentMessages.back().c_str());
+        f.rm->adjustUIValue(1);
+        TEST_ASSERT_EQUAL_STRING_MESSAGE(c.shownMax, f.display.sentMessages.back().c_str(), "at the top");
+    }
+}
+
+// RL is an error with NR off and means something else in the other NR mode; BP only
+// acts in Manual Notch.
+void test_receiver_level_needs_its_function()
+{
+    struct Refused {
+        UIControl control;
+        const char *function;
+    };
+    constexpr Refused cases[] = {
+        {UIControl::NrLevel, "NR0;"},         {UIControl::NrLevel, "NR2;"},        {UIControl::Nr2Speed, "NR0;"},
+        {UIControl::Nr2Speed, "NR1;"},        {UIControl::NbLevel, "NB0;"},        {UIControl::NotchFrequency, "NT00;"},
+        {UIControl::NotchFrequency, "NT10;"}, {UIControl::Power, "NR1;NB1;NT20;"},
+    };
+    for (const auto &c : cases) {
+        DisplayFixture f;
+        f.rm->dispatchMessage(f.rm->getPanelCATHandler(), c.function);
+        f.display.clearSentMessages();
+        f.radioSerial->clearSentMessages();
+        TEST_ASSERT_FALSE_MESSAGE(f.rm->openReceiverLevel(c.control), c.function);
+        TEST_ASSERT_FALSE(f.rm->isUIModeActive());
+        TEST_ASSERT_TRUE(f.display.sentMessages.empty());
+        TEST_ASSERT_TRUE(f.radioSerial->sentMessages.empty());
+    }
+}
+
 // SH/SL table sizes per mode (TS-590SG command reference).
 void test_cut_index_maxima_per_mode()
 {
@@ -333,6 +447,9 @@ extern "C" void run_panel_ui_controller_tests(void)
     RUN_TEST(test_ui_timeout_dismisses_without_applying);
     RUN_TEST(test_if_shift_follows_radio_range);
     RUN_TEST(test_if_shift_reset_centres_on_cw_pitch);
+    RUN_TEST(test_receiver_level_opens_at_the_cached_value);
+    RUN_TEST(test_receiver_level_clamps_the_cached_value);
+    RUN_TEST(test_receiver_level_needs_its_function);
     RUN_TEST(test_cut_index_maxima_per_mode);
     RUN_TEST(test_cut_steps_stop_at_the_mode_maximum);
     RUN_TEST(test_cut_step_from_above_the_maximum_starts_at_the_maximum);

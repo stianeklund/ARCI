@@ -788,10 +788,6 @@ void ButtonHandler::handleNotchButton(MatrixButton &button)
     auto &state = m_radioManager.getState();
     const auto &uiState = m_radioManager.uiState();
     const bool notchPopupOpen = uiState.isActive() && uiState.getActiveControl() == radio::UIControl::NotchFrequency;
-    const auto openNotchPopup = [this, &state] {
-        const int frequency = std::clamp(static_cast<int>(state.rx.manualNotchFrequency), 0, 127);
-        m_radioManager.enterUIMode(radio::UIControl::NotchFrequency, frequency, 0, 127, 1);
-    };
 
     // Long press toggles the notch frequency popup, which needs Manual Notch.
     if (button.wasLongPressed()) {
@@ -809,7 +805,7 @@ void ButtonHandler::handleNotchButton(MatrixButton &button)
             sendPanelCommand(command);
         }
         ESP_LOGI(TAG, "NTCH long press - notch frequency UI mode (0-127)");
-        openNotchPopup();
+        m_radioManager.openReceiverLevel(radio::UIControl::NotchFrequency);
         return;
     }
 
@@ -827,7 +823,7 @@ void ButtonHandler::handleNotchButton(MatrixButton &button)
         char command[8];
         std::snprintf(command, sizeof(command), "NT2%d;", newBandwidth);
         sendPanelCommand(command);
-        openNotchPopup();
+        m_radioManager.openReceiverLevel(radio::UIControl::NotchFrequency);
         return;
     }
 
@@ -998,16 +994,8 @@ void ButtonHandler::handleNoiseReductionButton(MatrixButton &button)
     const bool nrPopupOpen =
         uiState.isActive() && (activeCtrl == radio::UIControl::NrLevel || activeCtrl == radio::UIControl::Nr2Speed);
 
-    // NR1: level 1-10. NR2: SPAC speed 0-9 (2-20 ms).
     const auto openNrPopup = [this](const bool nr2) {
-        const auto &state = m_radioManager.getState();
-        if (nr2) {
-            m_radioManager.enterUIMode(radio::UIControl::Nr2Speed,
-                                       std::clamp(static_cast<int>(state.rx.nr2Speed), 0, 9), 0, 9, 1);
-        } else {
-            m_radioManager.enterUIMode(radio::UIControl::NrLevel,
-                                       std::clamp(static_cast<int>(state.rx.nr1Level), 1, 10), 1, 10, 1);
-        }
+        m_radioManager.openReceiverLevel(nr2 ? radio::UIControl::Nr2Speed : radio::UIControl::NrLevel);
     };
 
     // Long press toggles the NR level/speed popup (NR must be on to set a level)
@@ -1117,11 +1105,6 @@ void ButtonHandler::handleNoiseBlankerButton(MatrixButton &button)
 {
     const auto &uiState = m_radioManager.uiState();
     const bool nbPopupOpen = uiState.isActive() && uiState.getActiveControl() == radio::UIControl::NbLevel;
-    const auto openNbPopup = [this] {
-        // NL range 001-010
-        const int level = std::clamp(static_cast<int>(m_radioManager.getState().rx.noiseBlankerLevel), 1, 10);
-        m_radioManager.enterUIMode(radio::UIControl::NbLevel, level, 1, 10, 1);
-    };
 
     // Long press toggles the NB level popup (NB must be on to set a level)
     if (button.wasLongPressed()) {
@@ -1135,7 +1118,7 @@ void ButtonHandler::handleNoiseBlankerButton(MatrixButton &button)
             sendPanelCommand("NB1;");
         }
         ESP_LOGI(TAG, "NB long press - NB level UI mode (1-10)");
-        openNbPopup();
+        m_radioManager.openReceiverLevel(radio::UIControl::NbLevel);
         return;
     }
 
@@ -1147,7 +1130,7 @@ void ButtonHandler::handleNoiseBlankerButton(MatrixButton &button)
         // Popup open: cycle NB1 -> NB2 -> NB3 -> NB1 (never OFF) and refresh the popup
         m_radioManager.dispatchCycleLocked(m_radioManager.getPanelCATHandler(), radio::CycleTarget::NoiseBlankerActive);
         ESP_LOGI(TAG, "NB short press - cycled active mode (popup stays open)");
-        openNbPopup();
+        m_radioManager.openReceiverLevel(radio::UIControl::NbLevel);
         return;
     }
 

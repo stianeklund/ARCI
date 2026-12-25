@@ -154,6 +154,34 @@ void PanelUiController::enter(const UIControl control, const int initialValue, c
     showOnDisplay(frame.empty() ? UICommandHandler::formatUIMN(true) : frame);
 }
 
+bool PanelUiController::openReceiverLevel(const UIControl control)
+{
+    const auto lock = rm_.lockDispatch();
+    if (!lock.owns_lock()) {
+        return false;
+    }
+
+    const auto &rx = state_.rx;
+    const auto open = [this, control](const int cached, const int minValue, const int maxValue) {
+        enter(control, std::clamp(cached, minValue, maxValue), minValue, maxValue, 1, UIState::UI_TIMEOUT_DEFAULT_US);
+        return true;
+    };
+    switch (control) {
+    case UIControl::NrLevel:
+        return rx.noiseReductionMode.load() == 1 && open(rx.nr1Level.load(), 1, 10);
+    case UIControl::Nr2Speed:
+        // SPAC speed: 0-9 is 2-20 ms.
+        return rx.noiseReductionMode.load() == 2 && open(rx.nr2Speed.load(), 0, 9);
+    case UIControl::NbLevel:
+        return rx.noiseBlanker.load() != 0 && open(rx.noiseBlankerLevel.load(), 1, 10);
+    case UIControl::NotchFrequency:
+        // BP acts in Manual Notch only.
+        return rx.notchFilterMode.load() == 2 && open(rx.manualNotchFrequency.load(), 0, 127);
+    default:
+        return false;
+    }
+}
+
 void PanelUiController::exit(const bool applyValue)
 {
     const auto lock = rm_.lockDispatch();
