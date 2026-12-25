@@ -349,8 +349,9 @@ bool ModeCommandHandler::handleBU(const RadioCommand &command, ISerialChannel &r
             ESP_LOGV(TAG, "Sent BU band command: %d", band);
         }
 
-        // Update band state
+        // Update band state. The band in use counts too: the radio steps to its next stored place.
         state.vfo.bandNumber.store(band, std::memory_order_relaxed);
+        radioManager.forgetBandMemory();
         return true;
     }
 
@@ -384,8 +385,9 @@ bool ModeCommandHandler::handleBD(const RadioCommand &command, ISerialChannel &r
             ESP_LOGV(TAG, "Sent BD band command: %d", band);
         }
 
-        // Update band state
+        // Update band state. The band in use counts too: the radio steps to its next stored place.
         state.vfo.bandNumber.store(band, std::memory_order_relaxed);
+        radioManager.forgetBandMemory();
         return true;
     }
 

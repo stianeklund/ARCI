@@ -492,7 +492,7 @@ bool RadioManager::updateMode(const int mode)
 
     if (oldMode != mode) {
         ESP_LOGD(RadioManager::TAG, "Mode updated: %d -> %d", oldMode, mode);
-        forgetModeFilters();
+        forgetFilterValues();
         applyAutoFilterPolicy();
         readFilterWidth(); // after the policy, which can switch the IF filter
         return true;
@@ -514,10 +514,21 @@ bool RadioManager::updateDataMode(const int dataMode)
 
     if (oldDataMode != dataMode) {
         ESP_LOGD(RadioManager::TAG, "Data mode updated: %d -> %d", oldDataMode, dataMode);
-        forgetModeFilters();
+        forgetFilterValues();
         return true;
     }
     return false;
+}
+
+void RadioManager::updateIfFilter(const int filter)
+{
+    // An unread filter belongs to the last band or VFO, so an equal value can still be a change.
+    // The first FL after such a change therefore also drops filter values reported before it.
+    const bool known = state_.commandCache.get("FL") != 0;
+    if (const int oldFilter = state_.rx.ifFilter.exchange(filter); !known || oldFilter != filter) {
+        ESP_LOGD(RadioManager::TAG, "IF filter updated: %d -> %d", oldFilter, filter);
+        forgetFilterValues();
+    }
 }
 
 bool RadioManager::updateRxVfo(const int vfo)
@@ -534,6 +545,7 @@ bool RadioManager::updateRxVfo(const int vfo)
         // Split mode should only be set explicitly via updateSplitEnabled() or SP commands
         // Automatic detection causes incorrect split mode during simple VFO toggles
 
+        forgetBandMemory();
         applyAutoFilterPolicy();
         applyCurrentBandTunerSetting();
         return true;
@@ -866,12 +878,31 @@ bool RadioManager::updateSplitEnabled(const bool enabled)
     return false;
 }
 
-void RadioManager::forgetModeFilters() const
+void RadioManager::markUnread(const std::string_view command) const
 {
-    // The next read goes to the radio instead of returning the old mode's value.
-    state_.commandCache.invalidate("SH");
-    state_.commandCache.invalidate("SL");
-    state_.commandCache.invalidate("FW");
+    if (state_.powerOffRequestTime.load() != 0) {
+        return; // the change does not reach the radio, and an unread value could not be asked for
+    }
+    state_.commandCache.invalidate(command);
+    // Otherwise a read within the resend guard is neither answered nor sent.
+    state_.queryTracker.invalidate(command);
+}
+
+void RadioManager::forgetFilterValues() const
+{
+    markUnread("SH");
+    markUnread("SL");
+    markUnread("FW");
+    markUnread("IS");
+}
+
+void RadioManager::forgetBandMemory() const
+{
+    markUnread("MD");
+    markUnread("DA");
+    markUnread("FL");
+    markUnread("IF"); // carries the mode
+    forgetFilterValues();
 }
 
 void RadioManager::readFilterWidth() const

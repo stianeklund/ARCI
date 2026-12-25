@@ -930,6 +930,24 @@ void test_band_slot_cycle_uses_rx_vfo_band()
     TEST_ASSERT_FALSE_MESSAGE(sentFromVfoABand, "Slot cycle must not use VFO A's band held in bandNumber");
 }
 
+// The other band or VFO has its own mode and DATA, so the cached ones are not answered after the key.
+void test_band_and_vfo_keys_drop_cached_mode_and_data()
+{
+    constexpr auto kBandUp = TCA8418Handler::MatrixKey::KEY_0x1B;
+    constexpr auto kVfoAb = TCA8418Handler::MatrixKey::KEY_0x26;
+    seedBand21MHz();
+    int64_t downMs = 60000;
+    for (const auto key : {kBandUp, kVfoAb}) {
+        radioManager->getRemoteCATHandler().parseMessage("MD2;DA0;");
+        clearMessages();
+        keyTap(key, downMs);
+        radioManager->getLocalCATHandler().parseMessage("MD;DA;");
+        TEST_ASSERT_TRUE_MESSAGE(radioSentFrame("MD;"), "MD; reaches the radio after the key");
+        TEST_ASSERT_TRUE_MESSAGE(radioSentFrame("DA;"), "DA; reaches the radio after the key");
+        downMs += 1000;
+    }
+}
+
 // During a Visual Scan (on or paused) the radio refuses band, VFO A/B and TX changes,
 // so the panel drops BND+, A/B, MOX and TUNE instead of sending frames it would refuse.
 static void keyHold(TCA8418Handler::MatrixKey key, int64_t downMs)
@@ -1422,6 +1440,7 @@ extern "C" void run_button_handler_tests(void)
     RUN_TEST(test_band_up_short_press_still_changes_band);
     RUN_TEST(test_band_up_short_press_uses_rx_vfo_band);
     RUN_TEST(test_band_slot_cycle_uses_rx_vfo_band);
+    RUN_TEST(test_band_and_vfo_keys_drop_cached_mode_and_data);
     RUN_TEST(test_visual_scan_blocks_band_vfo_and_tx_keys);
     RUN_TEST(test_key_dropped_while_dispatch_lock_stuck);
 

@@ -406,6 +406,19 @@ public:
          */
     bool updateDataMode(int dataMode);
 
+    /**
+         * @brief Update the IF filter; the filter values become unread unless it is known to be the same
+         * @param filter 1=filter A, 2=filter B
+         */
+    void updateIfFilter(int filter);
+
+    /**
+         * @brief Mark mode, DATA, IF filter, the filter values and IF (it carries the mode) as unread
+         *
+         * Every VFO and band memory has its own. Call it when another one was selected.
+         */
+    void forgetBandMemory() const;
+
     // VFO selection methods for command handlers
     /**
          * @brief Get current RX VFO
@@ -681,8 +694,11 @@ public:
     void checkUITimeout() { panelUi_.checkTimeout(esp_timer_get_time()); }
 
 private:
-    // Marks SH, SL and FW as unread; called when the mode or data mode changes.
-    void forgetModeFilters() const;
+    // The next read of this command goes to the radio, also right after an earlier one.
+    // Does nothing after a power-off request.
+    void markUnread(std::string_view command) const;
+    // Marks SH, SL, FW and IS as unread; called when the mode, data mode or IF filter changes.
+    void forgetFilterValues() const;
     // Asks the radio for FW in the modes that have it (CW, FSK, FM).
     void readFilterWidth() const;
 

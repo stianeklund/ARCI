@@ -15,13 +15,15 @@ void QueryOriginRouter::note(const std::string_view prefix, const CommandSource 
     const int existingSrcVal = source_[id].load(std::memory_order_relaxed);
     const bool sameSlotSameSource = existingTime != 0 && (nowUs - existingTime) <= ORIGIN_TTL_US &&
                                     existingPfx == pfx && (existingSrcVal & 0xFF) == static_cast<int>(src);
-    if (sameSlotSameSource) {
+    // The value became unread after a cache-served query: this query has no answer yet, so
+    // it must not join a slot whose answers are suppressed.
+    const bool unansweredAfterCacheServed = !cacheServed && (existingSrcVal & ORIGIN_CACHE_SERVED_BIT) != 0;
+    if (sameSlotSameSource && !unansweredAfterCacheServed) {
         // Burst of same-prefix queries from the same source before any answer
         // arrived: count one more pending answer instead of clobbering the slot, so
         // each queued query still gets its own answer (see consume). The cache-served
         // bit is left untouched here; it is only set on the overwrite path below,
-        // when the pending count resets to 1. A mixed burst of cache-served and real
-        // queries for one prefix and source is rare and not handled specially.
+        // when the pending count resets to 1.
         const uint8_t prevPending = pending_[id].load(std::memory_order_relaxed);
         const uint8_t newPending = (prevPending < 255) ? static_cast<uint8_t>(prevPending + 1) : 255;
         pending_[id].store(newPending, std::memory_order_relaxed);

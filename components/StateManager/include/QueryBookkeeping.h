@@ -39,6 +39,9 @@ public:
         return table_.isFresh(command, nowUs, windowUs);
     }
 
+    // A query sent before the value changed must not hold back the next one.
+    void invalidate(const std::string_view command) const { table_.invalidate(command); }
+
     // 0 when the command was never queried
     [[nodiscard]] uint64_t lastQueryUs(const std::string_view command) const { return table_.get(command); }
 

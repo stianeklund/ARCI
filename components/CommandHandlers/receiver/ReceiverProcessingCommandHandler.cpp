@@ -238,8 +238,7 @@ bool ReceiverProcessingCommandHandler::handleFL(const RadioCommand &command, ISe
             return false;
         }
 
-        // Update state
-        state.rx.ifFilter = filter;
+        radioManager.updateIfFilter(filter);
 
         if (shouldSendToRadio(command)) {
             std::string cmdStr = buildCommand("FL", std::to_string(filter));
@@ -256,7 +255,7 @@ bool ReceiverProcessingCommandHandler::handleFL(const RadioCommand &command, ISe
             ESP_LOGW(TAG, "FL answer with invalid filter %d, not forwarding", filter);
             return true;
         }
-        state.rx.ifFilter = filter;
+        radioManager.updateIfFilter(filter);
         state.commandCache.record("FL", esp_timer_get_time());
         routeAnswerResponse(command, buildCommand("FL", filter == 2 ? "2" : "1"), usbSerial, radioManager);
         return true;

@@ -179,6 +179,7 @@ Use `idf.py menuconfig` to access RadioCore Options:
   - Real-time (500 ms): Meters and frequencies
   - Status (5 s): Status commands that change moderately
   - Static Config (30 s): Configuration commands that rarely change
+  - A change of mode, DATA, IF filter, band or RX VFO marks the values that depend on it as unread, so the next query goes to the radio
 - **No internal polling**: State sync relies on radio AI mode updates, client queries, and auto-readback
 
 ## Getting Started

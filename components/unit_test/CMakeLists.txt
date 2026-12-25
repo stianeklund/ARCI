@@ -9,6 +9,7 @@ idf_component_register(
          "../RadioCore/test/test_band_tuner_policy.cpp"
          "../RadioCore/test/test_display_sink.cpp"
          "../RadioCore/test/test_panel_ui_controller.cpp"
+         "../RadioCore/test/test_values_after_switch.cpp"
          "../RadioCore/test/test_openrrc.cpp"
          "../MultiEncoderHandler/test/test_multi_encoder_openrrc.cpp"
          "../RadioCore/test/CATTestUtils.cpp"
