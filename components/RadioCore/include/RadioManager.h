@@ -667,6 +667,8 @@ public:
     }
     // Opens the popup of an NR, NB or manual notch level; false while that function is off.
     bool openReceiverLevel(const UIControl control) { return panelUi_.openReceiverLevel(control); }
+    // The radio's own value for a popup that is open but not turned yet.
+    void correctUnturnedPopup(const UIControl control, const int value) { panelUi_.correctUnturned(control, value); }
     // Closes the popup; applyValue sends the value of the confirm-applied controls.
     void exitUIMode(const bool applyValue = true) { panelUi_.exit(applyValue); }
     // Lock-free hint for routing input; the UI methods re-check under the lock.
