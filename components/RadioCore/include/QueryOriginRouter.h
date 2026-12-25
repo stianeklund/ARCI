@@ -36,7 +36,8 @@ public:
 
     // Records the origin of a READ about to reach the radio (or answered from the
     // cache when cacheServed). A fresh unconsumed slot for the same prefix and source
-    // counts one more pending answer; anything else overwrites the slot.
+    // counts one more pending answer; anything else overwrites the slot, and so does a
+    // query without a cached answer after a cache-served one.
     void note(std::string_view prefix, CommandSource src, uint64_t nowUs, bool cacheServed);
 
     // Claims one pending answer for prefix. Nullopt when there is no fresh origin.
