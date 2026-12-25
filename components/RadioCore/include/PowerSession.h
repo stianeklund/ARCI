@@ -153,11 +153,12 @@ private:
         "GC;", "TO;", "SP;", "FW;"};
 
     // Phase 2: common commands the TS-590G Programmer queries, plus VS0 so the panel
-    // knows about a Visual Scan already running when ARCI starts.
+    // knows about a Visual Scan already running when ARCI starts. BP: the notch popup
+    // steps from the cached position, so unread it would move the notch to the bottom.
     // LK is not queried: it is ARCI's own panel lock, answered locally.
-    static constexpr size_t BOOT_PHASE2_CMD_COUNT = 13;
+    static constexpr size_t BOOT_PHASE2_CMD_COUNT = 14;
     static constexpr std::array<const char *, BOOT_PHASE2_CMD_COUNT> bootPhase2Commands_{
-        "FS;", "GT;", "KS;", "MG;", "ML;", "NL;", "PL;", "PR;", "RL;", "SD;", "VD;", "VG;", "VS0;"};
+        "BP;", "FS;", "GT;", "KS;", "MG;", "ML;", "NL;", "PL;", "PR;", "RL;", "SD;", "VD;", "VG;", "VS0;"};
 
     static constexpr size_t EX_MENU_COUNT = 100;
 
