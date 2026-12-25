@@ -228,18 +228,28 @@ bool UICommandHandler::handleUICG(const RadioCommand &cmd, RadioManager &rm) con
     return false;
 }
 
+void UICommandHandler::answerReceiverLevelQuery(const RadioCommand &cmd, RadioManager &rm, const UIControl control,
+                                                const int cachedValue)
+{
+    const auto &ui = rm.uiState();
+    const bool alreadyOpen = ui.isActive() && ui.getActiveControl() == control;
+    const auto &state = rm.getState();
+
+    // Same gate as the panel keys (ButtonHandler::isPanelInputAllowed). A locked panel
+    // blocks MULTI too, so a popup opened then could not be adjusted.
+    const bool mayOpen = cmd.source == CommandSource::Display && state.keepAlive.load() && !state.panelLock.load();
+    if (!alreadyOpen && mayOpen && rm.openReceiverLevel(control)) {
+        return; // its first frame is the answer
+    }
+    sendToDisplayOnly(PanelUiController::popupFrame(control, alreadyOpen ? ui.currentValue.load() : cachedValue), rm);
+}
+
 bool UICommandHandler::handleUIRL(const RadioCommand &cmd, RadioManager &rm) const
 {
     // UIRL: NR1 Level UI command
     // Format: UIRLnnn; where nnn is 001-010 (level)
-    auto &state = rm.getState();
-
     if (isQuery(cmd)) {
-        const int value = rm.uiState().isActive() && rm.uiState().getActiveControl() == UIControl::NrLevel
-                              ? rm.uiState().currentValue.load()
-                              : state.rx.nr1Level.load();
-        const std::string response = formatUIRL(value);
-        sendToDisplayOnly(response, rm);
+        answerReceiverLevelQuery(cmd, rm, UIControl::NrLevel, rm.getState().rx.nr1Level.load());
         return true;
     }
 
@@ -275,14 +285,8 @@ bool UICommandHandler::handleUIRS(const RadioCommand &cmd, RadioManager &rm) con
 {
     // UIRS: NR2 SPAC Speed UI command
     // Format: UIRSnnn; where nnn is 000-009 (speed 2-20ms in 2ms steps)
-    auto &state = rm.getState();
-
     if (isQuery(cmd)) {
-        const int value = rm.uiState().isActive() && rm.uiState().getActiveControl() == UIControl::Nr2Speed
-                              ? rm.uiState().currentValue.load()
-                              : state.rx.nr2Speed.load();
-        const std::string response = formatUIRS(value);
-        sendToDisplayOnly(response, rm);
+        answerReceiverLevelQuery(cmd, rm, UIControl::Nr2Speed, rm.getState().rx.nr2Speed.load());
         return true;
     }
 
@@ -318,14 +322,8 @@ bool UICommandHandler::handleUINL(const RadioCommand &cmd, RadioManager &rm) con
 {
     // UINL: Noise Blanker Level UI command
     // Format: UINLnnn; where nnn is 000-010 (level)
-    auto &state = rm.getState();
-
     if (isQuery(cmd)) {
-        const int value = rm.uiState().isActive() && rm.uiState().getActiveControl() == UIControl::NbLevel
-                              ? rm.uiState().currentValue.load()
-                              : state.rx.noiseBlankerLevel.load();
-        const std::string response = formatUINL(value);
-        sendToDisplayOnly(response, rm);
+        answerReceiverLevelQuery(cmd, rm, UIControl::NbLevel, rm.getState().rx.noiseBlankerLevel.load());
         return true;
     }
 
@@ -447,14 +445,8 @@ bool UICommandHandler::handleUINF(const RadioCommand &cmd, RadioManager &rm) con
 {
     // UINF: Manual Notch Frequency UI command
     // Format: UINFnnn; where nnn is 000-127 (frequency index)
-    auto &state = rm.getState();
-
     if (isQuery(cmd)) {
-        const int value = rm.uiState().isActive() && rm.uiState().getActiveControl() == UIControl::NotchFrequency
-                              ? rm.uiState().currentValue.load()
-                              : state.rx.manualNotchFrequency.load();
-        const std::string response = formatUINF(value);
-        sendToDisplayOnly(response, rm);
+        answerReceiverLevelQuery(cmd, rm, UIControl::NotchFrequency, rm.getState().rx.manualNotchFrequency.load());
         return true;
     }
 
