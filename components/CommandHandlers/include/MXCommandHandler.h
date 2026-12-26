@@ -34,6 +34,12 @@ class RadioManager;
      * MXW/MXA/MXD update the macro cache synchronously; MacroStorage writes
      * NVS in the background. MXE queues the slot on the macro worker.
      *
+     * A successful change from any source but the display is also announced to the display,
+     * in the frames it reads as answers:
+     * - MXW: MXR<id>,<name>,<cmds>;
+     * - MXA: MXA<slot>,<id>;
+     * - MXD: MXD<id>; then the MXA assignments response, as the delete empties slots
+     *
      * Key features:
      * - Standard 2-char "MX" prefix (no parser workarounds needed)
      * - Pipe '|' separates commands internally (converted to ';' at execution)
@@ -73,6 +79,15 @@ private:
     bool handleMXE(const RadioCommand &command, ISerialChannel &radioSerial, RadioManager &radioManager);
 
     bool handleMXD(const RadioCommand &command, ISerialChannel &usbSerial, RadioManager &radioManager);
+
+    // Helper: Tell the display about a change it did not make itself (the source
+    // already got its acknowledgment)
+    static void announceToDisplay(const RadioCommand &command, std::string_view frame,
+                                  const RadioManager &radioManager);
+
+    // Helper: Build the MXA response with all slot assignments
+    // Format: MXA<s1>,<s2>,...,<s12>;
+    std::string buildMXAResponse() const;
 
     // Helper: Build MXR response for a single macro
     // Format: MXR<ID>,<name>,<commands>;

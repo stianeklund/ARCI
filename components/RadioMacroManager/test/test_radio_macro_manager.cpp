@@ -418,6 +418,142 @@ void test_mxr_reply_uses_two_digit_id(void)
     radioMacroManagerTearDown();
 }
 
+// =============================================================================
+// MX changes: the display is told in the frames it reads as answers
+// =============================================================================
+
+static std::unique_ptr<MockSerialHandler> mockDisplaySerial;
+
+static storage::MacroStorage &registerMxHandlerWithDisplay()
+{
+    mockDisplaySerial = std::make_unique<MockSerialHandler>();
+    radioManager->setDisplaySerial(mockDisplaySerial.get());
+    return registerMxHandlerWithRamStorage();
+}
+
+static void tearDownWithDisplay()
+{
+    radioManager->setDisplaySerial(nullptr);
+    radioMacroManagerTearDown();
+    mockDisplaySerial.reset();
+}
+
+// Dispatches one frame from source and returns everything the display got for it.
+static std::string displayFramesAfter(const radio::CommandSource source, const std::string_view frame)
+{
+    CATHandler handler(*commandDispatcher, *radioManager, *mockRadioSerial, *mockUsbSerial, source);
+    mockDisplaySerial->clearSentMessages();
+    handler.parseMessage(frame);
+    std::string frames;
+    for (const std::string &sent : mockDisplaySerial->sentMessages) {
+        frames += sent;
+    }
+    return frames;
+}
+
+void test_mx_change_is_announced_to_display_once(void)
+{
+    using enum radio::CommandSource;
+    for (const auto source : {UsbCdc0, UsbCdc1, Tcp0, Tcp1, Panel, Macro}) {
+        const char *name = radio::RadioCommand::sourceName(source).data();
+        radioMacroManagerSetUp();
+        registerMxHandlerWithDisplay();
+
+        TEST_ASSERT_EQUAL_STRING_MESSAGE("MXR07,40M FT8,FA00007074000|MD2;",
+                                         displayFramesAfter(source, "MXW07,40M FT8,FA00007074000|MD2;").c_str(), name);
+        TEST_ASSERT_EQUAL_STRING_MESSAGE("MXA3,07;", displayFramesAfter(source, "MXA3,07;").c_str(), name);
+        TEST_ASSERT_EQUAL_STRING_MESSAGE("MXA10,07;", displayFramesAfter(source, "MXA10,07;").c_str(), name);
+        // Macro 07 was on slots 3 and 10: the delete empties both.
+        TEST_ASSERT_EQUAL_STRING_MESSAGE("MXD07;MXA01,02,00,04,05,00,00,00,00,00,00,00;",
+                                         displayFramesAfter(source, "MXD07;").c_str(), name);
+        tearDownWithDisplay();
+    }
+}
+
+void test_mx_change_from_display_is_only_acknowledged(void)
+{
+    radioMacroManagerSetUp();
+    registerMxHandlerWithDisplay();
+
+    constexpr auto kDisplay = radio::CommandSource::Display;
+    TEST_ASSERT_EQUAL_STRING("MXW07;", displayFramesAfter(kDisplay, "MXW07,40M FT8,FA00007074000|MD2;").c_str());
+    TEST_ASSERT_EQUAL_STRING("MXA3,07;", displayFramesAfter(kDisplay, "MXA3,07;").c_str());
+    TEST_ASSERT_EQUAL_STRING("MXD07;", displayFramesAfter(kDisplay, "MXD07;").c_str());
+    TEST_ASSERT_TRUE(mockUsbSerial->sentMessages.empty());
+    tearDownWithDisplay();
+}
+
+void test_mx_failed_change_and_query_are_not_announced(void)
+{
+    radioMacroManagerSetUp();
+    registerMxHandlerWithDisplay();
+
+    constexpr auto kPc = radio::CommandSource::UsbCdc0;
+    const std::string longName(storage::kMacroNameMaxLength, 'N');
+    for (const std::string &frame :
+         {std::string("MXW51,top,MD2;"), std::string("MXW07,no commands;"), "MXW07," + longName + ",MD2;",
+          std::string("MXA13,05;"), std::string("MXD51;"), std::string("MXR01;"), std::string("MXA;")}) {
+        TEST_ASSERT_EQUAL_STRING_MESSAGE("", displayFramesAfter(kPc, frame).c_str(), frame.c_str());
+    }
+    tearDownWithDisplay();
+}
+
+void test_mx_change_without_storage_is_not_announced(void)
+{
+    radioMacroManagerSetUp();
+    mockDisplaySerial = std::make_unique<MockSerialHandler>();
+    radioManager->setDisplaySerial(mockDisplaySerial.get());
+    commandDispatcher->registerHandler(std::make_unique<MXCommandHandler>(radioManager->getMacroStorage()));
+
+    constexpr auto kPc = radio::CommandSource::UsbCdc0;
+    TEST_ASSERT_EQUAL_STRING("", displayFramesAfter(kPc, "MXW07,40M FT8,MD2;").c_str());
+    TEST_ASSERT_EQUAL_STRING("", displayFramesAfter(kPc, "MXA3,05;").c_str());
+    TEST_ASSERT_EQUAL_STRING("", displayFramesAfter(kPc, "MXD05;").c_str());
+    TEST_ASSERT_TRUE(mockUsbSerial->sentMessages.empty());
+    tearDownWithDisplay();
+}
+
+void test_mx_change_is_not_announced_while_uide0(void)
+{
+    radioMacroManagerSetUp();
+    registerMxHandlerWithDisplay();
+    radioManager->setDisplayCommunicationEnabled(false);
+
+    constexpr auto kPc = radio::CommandSource::Tcp0;
+    TEST_ASSERT_EQUAL_STRING("", displayFramesAfter(kPc, "MXW07,40M FT8,MD2;").c_str());
+    TEST_ASSERT_EQUAL_STRING("", displayFramesAfter(kPc, "MXA3,07;").c_str());
+    TEST_ASSERT_EQUAL_STRING("", displayFramesAfter(kPc, "MXD07;").c_str());
+    tearDownWithDisplay();
+}
+
+void test_mx_pc_answers_do_not_change_with_display(void)
+{
+    radioMacroManagerSetUp();
+    registerMxHandlerWithDisplay();
+
+    for (const auto *frame : {"MXW07,40M FT8,FA00007074000|MD2;", "MXR07;", "MXA3,07;", "MXD07;", "MXA;"}) {
+        catHandler->parseMessage(frame);
+    }
+    const std::vector<std::string> expected = {"MXW07;", "MXR07,40M FT8,FA00007074000|MD2;", "MXA3,07;", "MXD07;",
+                                               "MXA01,02,00,04,05,00,00,00,00,00,00,00;"};
+    TEST_ASSERT_TRUE(expected == mockUsbSerial->sentMessages);
+    tearDownWithDisplay();
+}
+
+void test_mx_longest_announcement_fits_display_frame(void)
+{
+    radioMacroManagerSetUp();
+    registerMxHandlerWithDisplay();
+
+    constexpr size_t kDisplayFrameMax = 103; // the display drops longer frames
+    const std::string texts = "07," + std::string(storage::kMacroNameMaxLength - 1, 'N') + "," +
+                              std::string(storage::kMacroCommandMaxLength - 1, 'C') + ";";
+    const std::string sent = displayFramesAfter(radio::CommandSource::Tcp0, "MXW" + texts);
+    TEST_ASSERT_EQUAL_STRING(("MXR" + texts).c_str(), sent.c_str());
+    TEST_ASSERT_LESS_OR_EQUAL(kDisplayFrameMax, sent.size());
+    tearDownWithDisplay();
+}
+
 extern "C" void run_radio_macro_manager_tests(void)
 {
     RUN_TEST(test_transverter_macro_enable);
@@ -434,4 +570,11 @@ extern "C" void run_radio_macro_manager_tests(void)
     RUN_TEST(test_macro_cannot_requeue_itself);
     RUN_TEST(test_mxa_query_lists_every_slot_as_two_digits);
     RUN_TEST(test_mxr_reply_uses_two_digit_id);
+    RUN_TEST(test_mx_change_is_announced_to_display_once);
+    RUN_TEST(test_mx_change_from_display_is_only_acknowledged);
+    RUN_TEST(test_mx_failed_change_and_query_are_not_announced);
+    RUN_TEST(test_mx_change_without_storage_is_not_announced);
+    RUN_TEST(test_mx_change_is_not_announced_while_uide0);
+    RUN_TEST(test_mx_pc_answers_do_not_change_with_display);
+    RUN_TEST(test_mx_longest_announcement_fits_display_frame);
 }

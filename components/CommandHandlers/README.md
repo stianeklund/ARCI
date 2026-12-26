@@ -67,6 +67,7 @@ Base class `BaseCommandHandler` provides common functionality for CAT response g
 - Write/read/delete macro definitions (MXW, MXR, MXD)
 - F-button slot assignments (MXA)
 - Execute macros via protocol (MXE)
+- Announce a macro or slot change from another source to the display
 
 ## Usage
 

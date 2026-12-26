@@ -130,6 +130,7 @@ bool MXCommandHandler::handleMXW(const RadioCommand &command, ISerialChannel &us
 
     // MX commands are local-only - always respond to source, never to radio
     respondToSource(command, ack, usbSerial, radioManager);
+    announceToDisplay(command, buildMXRResponse(macro_id), radioManager);
 
     ESP_LOGI(TAG, "MXW saved macro %d: '%s' (%.40s...)", macro_id, name.c_str(), commands.c_str());
     return true;
@@ -232,22 +233,14 @@ bool MXCommandHandler::handleMXA(const RadioCommand &command, ISerialChannel &us
 
         // MX commands are local-only - always respond to source, never to radio
         respondToSource(command, ack, usbSerial, radioManager);
+        announceToDisplay(command, ack, radioManager);
 
         ESP_LOGI(TAG, "MXA: Slot %d assigned to macro %d", slot + 1, macro_id);
         return true;
     }
 
     // QUERY command: MXA; - return all 12 slot assignments
-    std::string response = "MXA";
-    uint8_t assignments[storage::kMacroSlotCount] = {0};
-
-    if (macroStorage_.getSlotAssignments(assignments) == ESP_OK) {
-        for (size_t i = 0; i < storage::kMacroSlotCount; i++) {
-            if (i > 0) response += ",";
-            appendMacroId(response, assignments[i]);
-        }
-    }
-    response += ";";
+    const std::string response = buildMXAResponse();
 
     // MX commands are local-only - always respond to source, never to radio
     respondToSource(command, response, usbSerial, radioManager);
@@ -345,9 +338,35 @@ bool MXCommandHandler::handleMXD(const RadioCommand &command, ISerialChannel &us
 
     // MX commands are local-only - always respond to source, never to radio
     respondToSource(command, ack, usbSerial, radioManager);
+    announceToDisplay(command, ack, radioManager);
+    // The delete also emptied every slot that held the macro.
+    announceToDisplay(command, buildMXAResponse(), radioManager);
 
     ESP_LOGI(TAG, "MXD deleted macro %d", macro_id);
     return true;
+}
+
+void MXCommandHandler::announceToDisplay(const RadioCommand &command, const std::string_view frame,
+                                         const RadioManager &radioManager)
+{
+    if (command.source != CommandSource::Display) {
+        radioManager.sendToDisplay(frame);
+    }
+}
+
+std::string MXCommandHandler::buildMXAResponse() const
+{
+    std::string response = "MXA";
+    uint8_t assignments[storage::kMacroSlotCount] = {0};
+
+    if (macroStorage_.getSlotAssignments(assignments) == ESP_OK) {
+        for (size_t i = 0; i < storage::kMacroSlotCount; i++) {
+            if (i > 0) response += ",";
+            appendMacroId(response, assignments[i]);
+        }
+    }
+    response += ";";
+    return response;
 }
 
 std::string MXCommandHandler::buildMXRResponse(uint8_t macro_id) const

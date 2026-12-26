@@ -44,11 +44,15 @@ static std::string_view confirmReadFor(const std::string_view setPrefix)
      * @brief Check if a handled SET is mirrored to the display to keep its UI in sync
      *
      * Applies to USB and Panel SETs. Panel FA/FB are left out: EncoderHandler already
-     * sends them to the display with the correct transverter offset.
+     * sends them to the display with the correct transverter offset. MX is left
+     * out too: MXCommandHandler announces a macro change itself, and only when it succeeded.
      */
 static bool shouldMirrorToDisplay(const RadioCommand &command)
 {
     if (command.type != CommandType::Set || !(command.isUsb() || command.source == CommandSource::Panel)) {
+        return false;
+    }
+    if (command.command == "MX") {
         return false;
     }
     const bool isFrequency = command.command == "FA" || command.command == "FB";
