@@ -28,12 +28,12 @@ It supports up to four concurrent interfaces for CAT control (2x USB CDC, 2x TPC
 ## Related Projects
 
 * [ARCI-PCB](https://github.com/stianeklund/ARCI-PCB)
-* [RemoteRadioDisplay](https://github.com/stianeklund/RemoteRadioDisplay)
+* [ARCI-Display](https://github.com/stianeklund/ARCI-Display)
 * ARCI-Enclosure (Not yet published)
 
 ## Features
 
-- **Multiple Interface Support**: TS‑590SG CAT emulation over USB‑CDC, TCP/IP network, and UART (for external displays, see RemoteRadioDisplay project)
+- **Multiple Interface Support**: TS‑590SG CAT emulation over USB‑CDC, TCP/IP network, and UART (for external displays, see the ARCI-Display project)
 - **Source‑aware routing**: USB/TCP/Display↔Radio
 - **Quad Interface**: Radio UART, USB‑CDC, TCP network, and Display UART2 with zero‑heap
 - **Cache System**: TTL-based query caching reduces radio traffic by serving fresh data from cache
@@ -115,7 +115,7 @@ as before.
 
 ## Display Interface (UART2)
 
-See: [RemoteRadioDisplay](https://github.com/stianeklund/RemoteRadioDisplay)
+See: [ARCI-Display](https://github.com/stianeklund/ARCI-Display)
 
 The firmware provides a complete virtual TS-590SG interface on UART2 for external displays:
 
