@@ -41,6 +41,21 @@ static std::string_view confirmReadFor(const std::string_view setPrefix)
 }
 
 /**
+     * @brief Check if a handled SET is mirrored to the display to keep its UI in sync
+     *
+     * Applies to USB and Panel SETs. Panel FA/FB are left out: EncoderHandler already
+     * sends them to the display with the correct transverter offset.
+     */
+static bool shouldMirrorToDisplay(const RadioCommand &command)
+{
+    if (command.type != CommandType::Set || !(command.isUsb() || command.source == CommandSource::Panel)) {
+        return false;
+    }
+    const bool isFrequency = command.command == "FA" || command.command == "FB";
+    return !(command.source == CommandSource::Panel && isFrequency);
+}
+
+/**
      * @brief Check if automatic READ query should be sent after SET command
      *
      * Always-on behavior (not gated by Kconfig). After a local SET, sends the
@@ -402,16 +417,9 @@ bool CommandDispatcher::dispatchCommand(const RadioCommand &command, ::ISerialCh
                 stats_.commandsHandled++;
                 ESP_LOGV(CommandDispatcher::TAG, "Command '%s' handled successfully via perfect hash",
                          command.command.c_str());
-                // Mirror local SET commands to display (if present) to keep UI in sync
-                // Skip FA/FB Panel commands - EncoderHandler already sends to display with correct transverter offset
-                if ((command.isUsb() || command.source == CommandSource::Panel) && command.type == CommandType::Set) {
-                    const bool isPanelFreqCmd = (command.source == CommandSource::Panel) &&
-                                                (command.command == "FA" || command.command == "FB");
-                    if (!isPanelFreqCmd) {
-                        ESP_LOGV(CommandDispatcher::TAG, "Mirroring SET to display: %s",
-                                 command.originalMessage.c_str());
-                        radioManager.sendToDisplay(command.originalMessage);
-                    }
+                if (shouldMirrorToDisplay(command)) {
+                    ESP_LOGV(CommandDispatcher::TAG, "Mirroring SET to display: %s", command.originalMessage.c_str());
+                    radioManager.sendToDisplay(command.originalMessage);
                 }
 
                 // Auto-query after SET commands when not in AI2/AI4 mode
@@ -447,16 +455,9 @@ bool CommandDispatcher::dispatchCommand(const RadioCommand &command, ::ISerialCh
             if (handler->handleCommand(command, radioSerial, usbSerial, radioManager)) {
                 stats_.commandsHandled++;
                 ESP_LOGV(CommandDispatcher::TAG, "Command '%s' handled via fallback", command.command.c_str());
-                // Mirror local SET commands to display (if present)
-                // Skip FA/FB Panel commands - EncoderHandler already sends to display with correct transverter offset
-                if ((command.isUsb() || command.source == CommandSource::Panel) && command.type == CommandType::Set) {
-                    const bool isPanelFreqCmd = (command.source == CommandSource::Panel) &&
-                                                (command.command == "FA" || command.command == "FB");
-                    if (!isPanelFreqCmd) {
-                        ESP_LOGV(CommandDispatcher::TAG, "Mirroring SET to display: %s",
-                                 command.originalMessage.c_str());
-                        radioManager.sendToDisplay(command.originalMessage);
-                    }
+                if (shouldMirrorToDisplay(command)) {
+                    ESP_LOGV(CommandDispatcher::TAG, "Mirroring SET to display: %s", command.originalMessage.c_str());
+                    radioManager.sendToDisplay(command.originalMessage);
                 }
 
                 // Auto-query after SET commands when not in AI2/AI4 mode
