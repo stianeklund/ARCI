@@ -126,6 +126,13 @@ The firmware provides a complete virtual TS-590SG interface on UART2 for externa
 - **Smart Filtering**: Frequency updates suppressed during tuning to prevent flicker
 - **Bidirectional Control**: Display can query AND control radio functions
 
+**TX time limit:** ARCI ends a transmission that it commanded after 30 s. The display can
+set another limit for SEND and DATA SEND with `UITLnnn;` (whole seconds, three digits,
+`030` to `600`); ARCI confirms with the same frame. Only the display may set it. `UITL;`
+is answered with the value in use and is allowed from the display, USB and TCP. The value
+is not stored: after a restart ARCI uses 30 s until the display sends it again. TX Tune
+always ends after 30 s, and so does any transmission that the radio no longer reports. One keyed at the radio itself has no limit.
+
 **Use Cases:**
 - External frequency displays with S-meter
 - Remote control interfaces

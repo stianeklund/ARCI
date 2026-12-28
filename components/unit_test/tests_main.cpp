@@ -62,6 +62,7 @@ extern "C" void run_cat_parser_tests(void);
 extern "C" void run_cat_parser_frame_tests(void);
 extern "C" void run_cache_tests(void); // Consolidated cache tests (replaces cache_behavior + cache_system)
 extern "C" void run_transverter_tests(void);
+extern "C" void run_ui_tx_limit_tests(void);
 extern "C" void run_consolidated_command_handlers_tests(void);
 extern "C" void run_serial_handler_queue_tests(void);
 extern "C" void run_transmit_control_tests(void);
@@ -105,6 +106,7 @@ extern "C" void run_all_tests(void)
     runTestSuiteWithFailureTracking("CAT Parser Frame", run_cat_parser_frame_tests);
     runTestSuiteWithFailureTracking("Cache", run_cache_tests); // Consolidated cache tests
     runTestSuiteWithFailureTracking("Transverter", run_transverter_tests);
+    runTestSuiteWithFailureTracking("UI TX limit", run_ui_tx_limit_tests);
     runTestSuiteWithFailureTracking("EncoderHandler", run_encoder_handler_tests);
     runTestSuiteWithFailureTracking("RadioMacroManager", run_radio_macro_manager_tests);
     runTestSuiteWithFailureTracking("Consolidated Command Handlers", run_consolidated_command_handlers_tests);

@@ -83,11 +83,15 @@ Pure decision logic is in small lock-free classes that unit tests call directly.
   radio_task). It only calls `NvsManager::requestTunerBandSave()` (a notification bit);
   the `nvs_save` worker reads the latest masks and commits. Requests made before the
   worker runs fold into one commit.
-- **TxSafetyMonitor.** `tx_timeout` (1 s): a TX that ARCI commanded is ended after
-  30 s with RX;, repeated until the radio reports RX. A TX keyed at the radio (MIC PTT, a
-  Remoterig) has no limit. If the radio does not answer, TX is force-released and RX sent
-  through the panel handler, with a direct urgent RX as fallback; clears a stale
-  `isTuning`; polls `IF;` every 500 ms while transmitting. Optional `keepalive`
+- **TxSafetyMonitor.** `tx_timeout` (1 s): a TX that ARCI commanded is ended with RX;
+  when it reaches its time limit, repeated until the radio reports RX. The limit is 30 s;
+  for SEND and DATA SEND the display may set 30 to 600 s (`UITLnnn;`, kept in RAM only),
+  TX Tune stays at 30 s. A new value also counts for a TX that is on, from its start. A TX
+  keyed at the radio (MIC PTT, a Remoterig) has no limit while the radio reports it. Any TX
+  ends 30 s after the last report of it, and a commanded one that comes back after a lost
+  RX; gets 30 s. If the radio does not answer, TX is force-released
+  and RX sent through the panel handler, with a direct urgent RX as fallback; clears a
+  stale `isTuning`; polls `IF;` every 500 ms while transmitting. Optional `keepalive`
   (`CONFIG_RADIOCORE_MANUAL_KEEPALIVE`): PS1; every 5 s while on and not transmitting.
 - **QueryOriginRouter.** One slot per 2-char prefix with the source, exact prefix
   and a pending count; a burst of same-prefix queries from one source gets one answer
