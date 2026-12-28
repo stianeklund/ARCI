@@ -57,6 +57,8 @@ extern "C" void run_values_after_switch_tests(void);
 extern "C" void run_extended_menu_value_tests(void);
 extern "C" void run_openrrc_tests(void);
 extern "C" void run_multi_encoder_openrrc_tests(void);
+extern "C" void run_multi_menu_knob_tests(void);
+extern "C" void run_push_switch_tests(void);
 extern "C" void run_encoder_handler_tests(void);
 extern "C" void run_radio_macro_manager_tests(void);
 extern "C" void run_cat_parser_tests(void);
@@ -104,6 +106,8 @@ extern "C" void run_all_tests(void)
     runTestSuiteWithFailureTracking("Extended menu values", run_extended_menu_value_tests);
     runTestSuiteWithFailureTracking("OpenRrc", run_openrrc_tests);
     runTestSuiteWithFailureTracking("MultiEncoder OpenRRC", run_multi_encoder_openrrc_tests);
+    runTestSuiteWithFailureTracking("MULTI menu knob", run_multi_menu_knob_tests);
+    runTestSuiteWithFailureTracking("PushSwitch", run_push_switch_tests);
     runTestSuiteWithFailureTracking("CAT Parser", run_cat_parser_tests);
     runTestSuiteWithFailureTracking("CAT Parser Frame", run_cat_parser_frame_tests);
     runTestSuiteWithFailureTracking("Cache", run_cache_tests); // Consolidated cache tests

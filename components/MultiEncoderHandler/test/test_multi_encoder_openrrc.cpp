@@ -14,23 +14,10 @@
 #include "test_hooks.h"
 #include "../../SerialHandler/mock/include/MockSerialHandler.h"
 #include "MultiEncoderHandler.h"
+#include "MultiEncoderHandlerTestAccess.h"
 #include "OpenRrc.h"
 #include "RadioManager.h"
 #include "esp_timer.h"
-
-class MultiEncoderHandlerTestAccess {
-public:
-    static void pressAf(MultiEncoderHandler &handler)
-    {
-        handler.m_switchCallback(MultiEncoderHandler::EncoderId::AF_GAIN, true);
-    }
-    static void rotateAf(MultiEncoderHandler &handler, const int32_t delta)
-    {
-        // An accepted detent without waiting out the physical switch guard.
-        handler.m_afGainSwitchPressTime.store(0);
-        handler.m_encoderCallback(MultiEncoderHandler::EncoderId::AF_GAIN, delta);
-    }
-};
 
 namespace {
 using MuteStatus = radio::OpenRrc::MuteStatus;

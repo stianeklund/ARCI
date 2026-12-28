@@ -157,12 +157,13 @@ esp_err_t PCF8575Handler::readAllPins(uint16_t &pins)
     return readPort(pins);
 }
 
-void PCF8575Handler::setChangeCallback(PinChangeCallback callback)
+void PCF8575Handler::setCallbacks(PinChangeCallback changeCallback, PollCallback pollCallback)
 {
-    m_changeCallback = std::move(callback);
+    m_changeCallback = std::move(changeCallback);
+    m_pollCallback = std::move(pollCallback);
     // Publish AFTER the assignment so the interrupt task (already running) never
     // observes a half-assigned std::function. Pairs with the acquire load in
-    // processChanges().
+    // processChanges() and interruptTask().
     m_callbackReady.store(true, std::memory_order_release);
 }
 
@@ -243,7 +244,7 @@ esp_err_t PCF8575Handler::readPort(uint16_t &value)
 
 void PCF8575Handler::processChanges(uint16_t newState, uint16_t oldState)
 {
-    // Acquire pairs with the release in setChangeCallback(): if the callback has
+    // Acquire pairs with the release in setCallbacks(): if the callback has
     // not been published yet, the running interrupt task must not read the
     // std::function while it is being assigned on another task (data race / UB).
     if (!m_callbackReady.load(std::memory_order_acquire)) {
@@ -282,15 +283,18 @@ void PCF8575Handler::interruptTask(void *param)
 
     uint32_t interruptCount = 0;
     uint32_t failedReads = 0;
+    constexpr TickType_t RECOVERY_TICKS = pdMS_TO_TICKS(250);
+    TickType_t lastReadTick = xTaskGetTickCount();
 
     while (true) {
         // Bounded wait: a single missed edge (ISR lost under load, or INT already
         // asserted before the handler was installed) must not freeze the panel
-        // encoders until reboot. On timeout, poll the INT line and force a recovery
-        // read if it is still asserted (PCF8575 INT is active-LOW). Mirrors the
-        // TCA8418 semaphore-timeout fallback.
-        if (xSemaphoreTake(handler->m_interruptSemaphore, pdMS_TO_TICKS(250)) == pdTRUE) {
+        // encoders until reboot. After RECOVERY_TICKS without a read, poll the INT line
+        // and force a recovery read if it is still asserted (PCF8575 INT is active-LOW).
+        // Mirrors the TCA8418 semaphore-timeout fallback.
+        if (xSemaphoreTake(handler->m_interruptSemaphore, pdMS_TO_TICKS(POLL_INTERVAL_MS)) == pdTRUE) {
             interruptCount++;
+            lastReadTick = xTaskGetTickCount();
 
             // Read all pins (clears interrupt on PCF8575 side)
             uint16_t pins = 0;
@@ -308,12 +312,18 @@ void PCF8575Handler::interruptTask(void *param)
             }
             // processChanges() called within readPort()
             // No need to re-enable interrupt with ANYEDGE (edge-triggered)
-        } else if (handler->m_interruptPin != GPIO_NUM_NC && gpio_get_level(handler->m_interruptPin) == 0) {
+        } else if (xTaskGetTickCount() - lastReadTick >= RECOVERY_TICKS && handler->m_interruptPin != GPIO_NUM_NC &&
+                   gpio_get_level(handler->m_interruptPin) == 0) {
+            lastReadTick = xTaskGetTickCount();
             // Timed out with INT still asserted => an edge was missed. Read the port
             // to service and clear it (readPort() logs its own I2C errors and invokes
             // processChanges()); this releases the stuck INT line.
             uint16_t pins = 0;
             (void)handler->readPort(pins);
+        }
+
+        if (handler->m_callbackReady.load(std::memory_order_acquire)) {
+            handler->m_pollCallback(handler->m_lastPinState);
         }
     }
 }

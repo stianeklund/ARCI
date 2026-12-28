@@ -12,6 +12,8 @@ idf_component_register(
          "../RadioCore/test/test_values_after_switch.cpp"
          "../RadioCore/test/test_openrrc.cpp"
          "../MultiEncoderHandler/test/test_multi_encoder_openrrc.cpp"
+         "../MultiEncoderHandler/test/test_multi_menu_knob.cpp"
+         "../MultiEncoderHandler/test/test_push_switch.cpp"
          "../RadioCore/test/CATTestUtils.cpp"
          "../CatParser/test/test_cat_parser.cpp"
          "../CatParser/test/test_cat_parser_utils.cpp"

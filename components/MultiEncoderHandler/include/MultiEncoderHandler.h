@@ -3,6 +3,7 @@
 #include "../../SimpleQuadratureEncoder/include/SimpleQuadratureEncoder.h"
 #include "../../PCF8575Handler/include/PCF8575Handler.h"
 #include "../../RadioCore/include/RadioManager.h"
+#include "PushSwitch.h"
 #include "esp_err.h"
 #include <atomic>
 #include <cstdlib>
@@ -35,10 +36,10 @@ public:
 
     /**
      * @brief Switch event callback
-     * @param encoderId Which encoder's switch was pressed
-     * @param isPressed true=pressed, false=released
+     * @param encoderId Which encoder's switch changed
+     * @param event MULTI_KNOB only reports Press
      */
-    using SwitchCallback = std::function<void(EncoderId encoderId, bool isPressed)>;
+    using SwitchCallback = std::function<void(EncoderId encoderId, PushSwitch::Event event)>;
 
     explicit MultiEncoderHandler(radio::RadioManager *radioManager);
 
@@ -74,9 +75,13 @@ public:
      * - RF_GAIN: Controls RF gain (0-255)
      * - AF_GAIN: Controls AF gain (0-255), switch toggles mute
      * - MULTI_KNOB: Sends CH0/CH1 commands
-     * - EC11E2_ENC1: IF Shift (CW/CW-R) or High Cut (SSB/FM/AM); switch resets IF shift
-     *   or toggles FM normal/narrow
-     * - EC11E2_ENC2: Low Cut (SSB/FM/AM) or Filter Width (CW/FSK)
+     * - EC11E2_ENC1 (SHIFT): IF Shift (CW/CW-R) or High Cut (SSB/FM/AM), or the RIT/XIT
+     *   offset while RIT or XIT is on. Switch: a short press opens and closes the MULTI
+     *   menu, a hold resets the filter (SSB/AM) or IF shift, or toggles FM narrow
+     * - EC11E2_ENC2 (WIDTH): Low Cut (SSB/FM/AM) or Filter Width (CW/FSK)
+     *
+     * While the MULTI menu is open (RadioManager::isMultiOpen), SHIFT changes the value and
+     * WIDTH picks the item. MULTI_KNOB adjusts and confirms any open popup.
      */
     void configureDefaultCallbacks();
 
@@ -90,10 +95,8 @@ private:
     // I2C encoder state (via PCF8575)
     PCF8575Handler *m_pcf8575;
     struct I2CEncoderState {
-        uint8_t lastState; // 2-bit quadrature state (A:B)
-        bool switchPressed;
-        int64_t lastSwitchPressTime; // Timestamp of last switch press (microseconds)
-        int8_t accumulator;          // Accumulate transitions before firing callback (for detent encoders)
+        uint8_t lastState;  // 2-bit quadrature state (A:B)
+        int8_t accumulator; // Accumulate transitions before firing callback (for detent encoders)
         // Speed tracking for acceleration (AF/RF gain only)
         int64_t lastDetentTime; // Timestamp of last detent completion (microseconds)
         uint8_t accelBand;      // Current acceleration band (0-4)
@@ -103,8 +106,17 @@ private:
     I2CEncoderState m_ec11e2Enc1State{}; // EC11E #2 Axis 1
     I2CEncoderState m_ec11e2Enc2State{}; // EC11E #2 Axis 2
 
+    PushSwitch m_filterSwitch; // EC11E #2: one switch for both halves
+    PushSwitch m_afSwitch;     // EC11E #1: AF mute
+
+    // The two halves can drag each other along: after a click of one half, the other half is
+    // ignored for this long while the MULTI menu is open.
+    static constexpr int64_t OTHER_HALF_GUARD_US = 300'000;
+    EncoderId m_multiHalf{EncoderId::EC11E2_ENC1};
+    int64_t m_multiClickUs{0};
+
     // Debounce settings
-    static constexpr int64_t SWITCH_ROTATION_DEBOUNCE_US = 50000; // 50ms ignore rotation after switch press
+    static constexpr int64_t SWITCH_ROTATION_DEBOUNCE_US = 50000; // 50ms ignore rotation around a push
     static constexpr int8_t ACCUMULATOR_THRESHOLD = 2;            // Require 2 transitions (1 detent) for EC11E encoders
 
     // Acceleration settings - speed thresholds in detents per second
@@ -172,10 +184,13 @@ private:
     static constexpr uint8_t EC11E2_ENC2_B =
         11; // Inner shaft B (Low Cut in SSB/FM/AM, Filter Width in CW/FSK) - P13 (B2) → bit 11
     static constexpr uint8_t EC11E2_SW =
-        12; // Outer shaft switch (IF Shift/High Cut reset, FM narrow; active low) - P14 (D1) → bit 12
+        12; // Outer shaft switch (MULTI menu; hold: IF shift reset, FM narrow; active low) - P14 (D1) → bit 12
 
-    void handlePCF8575Change(uint8_t pinNumber, bool newState);
-    void processI2CEncoder(I2CEncoderState &state, bool pinA, bool pinB, bool pinSw, EncoderId encoderId);
+    void handlePCF8575Change();
+    void updateSwitches(uint16_t pins);
+    void processI2CEncoder(I2CEncoderState &state, bool pinA, bool pinB, bool blocked, EncoderId encoderId);
+    void turnMultiMenu(EncoderId encoderId, int32_t delta);
+    void pushFilterKnob(PushSwitch::Event event);
     int8_t decodeQuadrature(uint8_t oldState, uint8_t newState);
     uint8_t updateAccelBand(I2CEncoderState &state, int64_t now);
     static int32_t getAccelMultiplier(uint8_t band);

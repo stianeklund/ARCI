@@ -30,6 +30,13 @@ public:
     using PinChangeCallback = std::function<void(uint8_t pinNumber, bool newState)>;
 
     /**
+     * @brief Called from the interrupt task at least every POLL_INTERVAL_MS
+     * @param pins Last read 16-bit pin state
+     */
+    using PollCallback = std::function<void(uint16_t pins)>;
+    static constexpr uint32_t POLL_INTERVAL_MS = 20;
+
+    /**
      * @brief Construct PCF8575 handler
      * @param i2cAddr I2C address (default 0x20)
      * @param interruptPin ESP32 GPIO for interrupt line (default GPIO_NUM_NC for polling)
@@ -60,10 +67,12 @@ public:
     esp_err_t readAllPins(uint16_t &pins);
 
     /**
-     * @brief Register callback for pin changes (interrupt-driven)
-     * @param callback Callback function
+     * @brief Register the callbacks for pin changes (interrupt-driven) and for time-based
+     *        input handling such as debounce. Both run on the interrupt task.
+     * @param changeCallback Called for every changed pin
+     * @param pollCallback Called periodically, changed or not
      */
-    void setChangeCallback(PinChangeCallback callback);
+    void setCallbacks(PinChangeCallback changeCallback, PollCallback pollCallback);
 
     /**
      * @brief Get last read pin states
@@ -98,11 +107,12 @@ private:
     TaskHandle_t m_taskHandle;
     SemaphoreHandle_t m_interruptSemaphore;
     PinChangeCallback m_changeCallback;
-    // Publishes m_changeCallback to the interrupt task. The task starts in
-    // initialize() but the callback is registered later (setChangeCallback),
+    PollCallback m_pollCallback;
+    // Publishes the callbacks to the interrupt task. The task starts in
+    // initialize() but the callbacks are registered later (setCallbacks),
     // so the task must not touch a half-assigned std::function. Set with
-    // release AFTER m_changeCallback is assigned; checked with acquire before
-    // invocation. One-shot publish: the callback is registered exactly once.
+    // release AFTER both are assigned; checked with acquire before
+    // invocation. One-shot publish: the callbacks are registered exactly once.
     std::atomic<bool> m_callbackReady{false};
 
     // I2C multiplexer support

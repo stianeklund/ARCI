@@ -74,6 +74,7 @@ bool CwCommandHandler::handleKS(const RadioCommand &command, ISerialChannel &rad
         if (isValidSpeed(speed)) {
             // Update local state from radio response
             radioManager.getState().cw.keyingSpeed = speed;
+            radioManager.correctUnturnedPopup(UIControl::KeyingSpeed, speed);
 
             // Use unified routing for KS answers
             routeAnswerResponse(command, formatResponse3D("KS", speed), usbSerial, radioManager);

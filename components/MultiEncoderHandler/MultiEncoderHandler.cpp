@@ -13,6 +13,20 @@ static constexpr bool hasCutFilters(const int mode)
     return mode == 1 || mode == 2 || mode == 4 || mode == 5;
 }
 
+// The two halves of the SHIFT/WIDTH knob.
+static constexpr bool isFilterKnob(const MultiEncoderHandler::EncoderId encoderId)
+{
+    using EncoderId = MultiEncoderHandler::EncoderId;
+    return encoderId == EncoderId::EC11E2_ENC1 || encoderId == EncoderId::EC11E2_ENC2;
+}
+
+// SHIFT tunes the RIT/XIT offset while one of them is on. Not during a scan: RU/RD then
+// change the scan speed.
+static bool shiftTunesOffset(const radio::RadioState &state)
+{
+    return (state.vfo.ritOn.load() || state.vfo.xitOn.load()) && state.memory.scanStatus.load() == 0;
+}
+
 MultiEncoderHandler::MultiEncoderHandler(radio::RadioManager *radioManager)
     : m_radioManager(radioManager), m_multiKnobEncoder(nullptr), m_pcf8575(nullptr), m_encoderCallback(nullptr),
       m_switchCallback(nullptr)
@@ -33,8 +47,8 @@ esp_err_t MultiEncoderHandler::initializeDirectEncoders()
         }
     });
     m_multiKnobEncoder->setSwitchCallback([this](bool pressed) {
-        if (m_switchCallback) {
-            m_switchCallback(EncoderId::MULTI_KNOB, pressed);
+        if (pressed && m_switchCallback) {
+            m_switchCallback(EncoderId::MULTI_KNOB, PushSwitch::Event::Press);
         }
     });
 
@@ -94,8 +108,7 @@ esp_err_t MultiEncoderHandler::initializeI2CEncoders(PCF8575Handler *pcf8575Hand
 
     m_ec11e2Enc1State.lastState = (enc2_outerA ? 0x02 : 0x00) | (enc2_outerB ? 0x01 : 0x00);
     m_ec11e2Enc2State.lastState = (enc2_innerA ? 0x02 : 0x00) | (enc2_innerB ? 0x01 : 0x00);
-    m_ec11e2Enc1State.switchPressed = enc2_switchPressed; // Outer shaft has switch (non-standard PCB wiring)
-    m_ec11e2Enc2State.switchPressed = false;              // Inner shaft has no switch (non-standard PCB wiring)
+    m_filterSwitch.reset(enc2_switchPressed);
 
     // Initialize EC11E #1 encoder states from current pin states
     const bool enc1_innerA = (pins & (1 << EC11E1_ENC1_A)) != 0; // Inner shaft A (RF)
@@ -106,11 +119,10 @@ esp_err_t MultiEncoderHandler::initializeI2CEncoders(PCF8575Handler *pcf8575Hand
 
     m_rfGainState.lastState = (enc1_innerA ? 0x02 : 0x00) | (enc1_innerB ? 0x01 : 0x00);
     m_afGainState.lastState = (enc1_outerA ? 0x02 : 0x00) | (enc1_outerB ? 0x01 : 0x00);
-    m_rfGainState.switchPressed = false;   // Inner shaft has no switch (non-standard PCB wiring)
-    m_afGainState.switchPressed = enc1_sw; // Outer shaft has switch (non-standard PCB wiring)
+    m_afSwitch.reset(enc1_sw);
 
-    // Register pin change callback
-    m_pcf8575->setChangeCallback([this](uint8_t pin, bool state) { handlePCF8575Change(pin, state); });
+    m_pcf8575->setCallbacks([this](uint8_t, bool) { handlePCF8575Change(); },
+                            [this](const uint16_t pins) { updateSwitches(pins); });
 
     return ESP_OK;
 }
@@ -125,7 +137,21 @@ void MultiEncoderHandler::setSwitchCallback(SwitchCallback callback)
     m_switchCallback = callback;
 }
 
-void MultiEncoderHandler::handlePCF8575Change(uint8_t pinNumber, bool newState)
+void MultiEncoderHandler::updateSwitches(const uint16_t pins)
+{
+    const auto update = [this, pins](PushSwitch &knob, const uint8_t pin, const EncoderId encoderId) {
+        const bool down = (pins & (1 << pin)) == 0; // active low
+        const PushSwitch::Event event = knob.update(down, esp_timer_get_time());
+        if (event != PushSwitch::Event::None && m_switchCallback) {
+            m_switchCallback(encoderId, event);
+        }
+    };
+    // The outer shafts carry the switches (non-standard wiring).
+    update(m_filterSwitch, EC11E2_SW, EncoderId::EC11E2_ENC1);
+    update(m_afSwitch, EC11E1_SW, EncoderId::AF_GAIN);
+}
+
+void MultiEncoderHandler::handlePCF8575Change()
 {
     // Read all pins to get consistent state
     const uint16_t pins = m_pcf8575->getLastPinStates();
@@ -135,29 +161,31 @@ void MultiEncoderHandler::handlePCF8575Change(uint8_t pinNumber, bool newState)
     const bool enc2_outerB = (pins & (1 << EC11E2_ENC1_B)) != 0; // Outer shaft B
     const bool enc2_innerA = (pins & (1 << EC11E2_ENC2_A)) != 0; // Inner shaft A
     const bool enc2_innerB = (pins & (1 << EC11E2_ENC2_B)) != 0; // Inner shaft B
-    const bool enc2_sw = (pins & (1 << EC11E2_SW)) == 0;         // Inner shaft switch (active low)
 
     // Extract EC11E #1 (AF/RF Gain) states
     const bool enc1_innerA = (pins & (1 << EC11E1_ENC1_A)) != 0; // Inner shaft A (RF)
     const bool enc1_innerB = (pins & (1 << EC11E1_ENC1_B)) != 0; // Inner shaft B (RF)
     const bool enc1_outerA = (pins & (1 << EC11E1_ENC2_A)) != 0; // Outer shaft A (AF)
     const bool enc1_outerB = (pins & (1 << EC11E1_ENC2_B)) != 0; // Outer shaft B (AF)
-    const bool enc1_sw = (pins & (1 << EC11E1_SW)) == 0;         // Inner shaft switch (active low)
 
-    // Process EC11E #2 encoders (High Cut/Low Cut control)
-    processI2CEncoder(m_ec11e2Enc1State, enc2_outerA, enc2_outerB, enc2_sw,
-                      EncoderId::EC11E2_ENC1); // Outer shaft (with switch - non-std wiring)
-    processI2CEncoder(m_ec11e2Enc2State, enc2_innerA, enc2_innerB, false,
-                      EncoderId::EC11E2_ENC2); // Inner shaft (no switch - non-std wiring)
+    // The switches first, so that a push blocks a twist that arrives with it.
+    updateSwitches(pins);
+    const int64_t now = esp_timer_get_time();
+
+    // Process EC11E #2 encoders (High Cut/Low Cut control). A push acts at its release, so
+    // neither half may turn while it is down.
+    const bool filterBlocked =
+        m_filterSwitch.isPressed() || m_filterSwitch.changedWithin(SWITCH_ROTATION_DEBOUNCE_US, now);
+    processI2CEncoder(m_ec11e2Enc1State, enc2_outerA, enc2_outerB, filterBlocked, EncoderId::EC11E2_ENC1);
+    processI2CEncoder(m_ec11e2Enc2State, enc2_innerA, enc2_innerB, filterBlocked, EncoderId::EC11E2_ENC2);
 
     // Process EC11E #1 encoders (AF/RF Gain)
-    processI2CEncoder(m_rfGainState, enc1_innerA, enc1_innerB, false,
-                      EncoderId::RF_GAIN); // Inner shaft (no switch - non-std wiring)
-    processI2CEncoder(m_afGainState, enc1_outerA, enc1_outerB, enc1_sw,
-                      EncoderId::AF_GAIN); // Outer shaft (with switch - non-std wiring)
+    const bool afBlocked = m_afSwitch.isPressed() && m_afSwitch.changedWithin(SWITCH_ROTATION_DEBOUNCE_US, now);
+    processI2CEncoder(m_rfGainState, enc1_innerA, enc1_innerB, false, EncoderId::RF_GAIN);
+    processI2CEncoder(m_afGainState, enc1_outerA, enc1_outerB, afBlocked, EncoderId::AF_GAIN);
 }
 
-void MultiEncoderHandler::processI2CEncoder(I2CEncoderState &state, bool pinA, bool pinB, bool pinSw,
+void MultiEncoderHandler::processI2CEncoder(I2CEncoderState &state, bool pinA, bool pinB, bool blocked,
                                             EncoderId encoderId)
 {
     // Build new 2-bit state
@@ -167,12 +195,10 @@ void MultiEncoderHandler::processI2CEncoder(I2CEncoderState &state, bool pinA, b
     const int8_t delta = decodeQuadrature(state.lastState, newState);
 
     if (delta != 0) {
-        // Check if we're within debounce window after switch press
         const int64_t now = esp_timer_get_time();
-        const int64_t timeSincePress = now - state.lastSwitchPressTime;
 
-        if (timeSincePress < SWITCH_ROTATION_DEBOUNCE_US) {
-            // Ignore rotation during switch debounce window
+        if (blocked) {
+            // Ignore the twist that comes with a push
             state.accumulator = 0;
         } else {
             // Accumulate transitions (2 transitions = 1 detent for EC11E encoders)
@@ -203,20 +229,6 @@ void MultiEncoderHandler::processI2CEncoder(I2CEncoderState &state, bool pinA, b
     }
 
     state.lastState = newState;
-
-    // Check switch state change
-    if (pinSw != state.switchPressed) {
-        state.switchPressed = pinSw;
-
-        // Record timestamp when switch is pressed
-        if (pinSw) {
-            state.lastSwitchPressTime = esp_timer_get_time();
-        }
-
-        if (m_switchCallback) {
-            m_switchCallback(encoderId, pinSw);
-        }
-    }
 }
 
 int8_t MultiEncoderHandler::decodeQuadrature(uint8_t oldState, uint8_t newState)
@@ -317,6 +329,54 @@ bool MultiEncoderHandler::ensureGainPrimed(const char *cacheKey, const char *rea
     return false;
 }
 
+// The caller holds the dispatch lock, as in the callbacks below.
+void MultiEncoderHandler::turnMultiMenu(const EncoderId encoderId, const int32_t delta)
+{
+    const int64_t now = esp_timer_get_time();
+    if (encoderId != m_multiHalf && now - m_multiClickUs < OTHER_HALF_GUARD_US) {
+        ESP_LOGD(TAG, "Encoder %d detent ignored: the other half just turned", static_cast<int>(encoderId));
+        return;
+    }
+    m_multiHalf = encoderId;
+    m_multiClickUs = now;
+
+    if (encoderId == EncoderId::EC11E2_ENC1) {
+        m_radioManager->adjustUIValueFine(static_cast<int>(delta));
+    } else {
+        m_radioManager->selectMultiItem(static_cast<int>(delta));
+    }
+    m_radioManager->recordEncoderActivity();
+}
+
+void MultiEncoderHandler::pushFilterKnob(const PushSwitch::Event event)
+{
+    if (m_radioManager->getOnOffState() != 1) {
+        return;
+    }
+    if (m_radioManager->isMultiOpen()) {
+        m_radioManager->exitUIMode(true);
+        return;
+    }
+    if (event == PushSwitch::Event::ShortRelease) {
+        m_radioManager->openMulti();
+        return;
+    }
+
+    // Hold
+    const int currentMode = m_radioManager->getState().vfo.mode.load();
+    if (radio::cat::cw_if_shift::appliesInMode(currentMode)) {
+        // Reset IF Shift: centre the passband on the CW pitch
+        m_radioManager->resetIfShift();
+        ESP_LOGI(TAG, "SHIFT/WIDTH held: IF Shift reset to the CW pitch");
+    } else if (currentMode == 4) { // FM
+        m_radioManager->toggleFmNarrow();
+        ESP_LOGI(TAG, "SHIFT/WIDTH held: FM normal/narrow toggled");
+    } else if (hasCutFilters(currentMode)) { // SSB and AM
+        m_radioManager->resetCuts();
+        ESP_LOGI(TAG, "SHIFT/WIDTH held: filter reset to the radio's default");
+    }
+}
+
 void MultiEncoderHandler::configureDefaultCallbacks()
 {
     // Guard window for AF gain switch press (ignore rotation within 150ms)
@@ -350,6 +410,12 @@ void MultiEncoderHandler::configureDefaultCallbacks()
             ESP_LOGW(TAG, "Encoder %d detent dropped - dispatch lock unavailable", static_cast<int>(encoderId));
             return;
         }
+
+        if (isFilterKnob(encoderId) && m_radioManager->isMultiOpen()) {
+            turnMultiMenu(encoderId, delta);
+            return;
+        }
+
         auto &state = m_radioManager->getState();
 
         switch (encoderId) {
@@ -403,30 +469,31 @@ void MultiEncoderHandler::configureDefaultCallbacks()
         }
 
         case EncoderId::MULTI_KNOB: {
-            // Multi-knob encoder: UI adjustment mode or normal CH command mode
-            // When UI mode is active, adjust the UI value instead of sending CH commands
-
             if (m_radioManager->isUIModeActive()) {
-                // UI mode: adjust the active control value
                 m_radioManager->adjustUIValue(static_cast<int>(delta));
                 m_radioManager->recordEncoderActivity();
-                ESP_LOGV(TAG, "MULTI_KNOB: UI value adjusted (delta=%ld)", delta);
-            } else {
-                // Normal mode: Send CH (MULTI/CH encoder) CAT commands to radio
-                // CH0; = Up one step (CW rotation), CH1; = Down one step (CCW rotation)
-                const int32_t absDelta = std::abs(delta);
-                const char *command = (delta > 0) ? "CH0;" : "CH1;";
+                break;
+            }
+            // Send CH (MULTI/CH encoder) CAT commands to radio
+            // CH0; = Up one step (CW rotation), CH1; = Down one step (CCW rotation)
+            const int32_t absDelta = std::abs(delta);
+            const char *command = (delta > 0) ? "CH0;" : "CH1;";
 
-                // Send one CH command per encoder step
-                for (int32_t i = 0; i < absDelta; i++) {
-                    m_radioManager->dispatchMessage(m_radioManager->getPanelCATHandler(), command);
-                }
+            // Send one CH command per encoder step
+            for (int32_t i = 0; i < absDelta; i++) {
+                m_radioManager->dispatchMessage(m_radioManager->getPanelCATHandler(), command);
             }
             break;
         }
 
         case EncoderId::EC11E2_ENC1: {
-            // EC11E #2 Encoder 1 (Outer shaft): High Cut (LSB/USB/FM/AM) or IF Shift (CW/CW-R)
+            // EC11E #2 Encoder 1 (Outer shaft): RIT/XIT offset while one of them is on, else
+            // High Cut (LSB/USB/FM/AM) or IF Shift (CW/CW-R)
+            if (shiftTunesOffset(state)) {
+                m_radioManager->adjustRitXit(static_cast<int>(delta));
+                m_radioManager->recordEncoderActivity();
+                break;
+            }
             const int currentMode = state.vfo.mode.load();
             if (radio::cat::cw_if_shift::appliesInMode(currentMode)) {
                 // IF Shift: one 50 Hz radio step per click, from the shift the radio
@@ -468,9 +535,10 @@ void MultiEncoderHandler::configureDefaultCallbacks()
         }
     });
 
-    setSwitchCallback([this](EncoderId encoderId, bool isPressed) {
-        // Only act on button press, not release
-        if (!isPressed) {
+    setSwitchCallback([this](EncoderId encoderId, PushSwitch::Event event) {
+        // SHIFT/WIDTH acts on the length of the push, the other knobs on the press.
+        const bool actsOnPress = encoderId != EncoderId::EC11E2_ENC1;
+        if (actsOnPress != (event == PushSwitch::Event::Press)) {
             return;
         }
 
@@ -491,6 +559,7 @@ void MultiEncoderHandler::configureDefaultCallbacks()
             ESP_LOGW(TAG, "Encoder %d switch dropped - dispatch lock unavailable", static_cast<int>(encoderId));
             return;
         }
+
         auto &state = m_radioManager->getState();
 
         switch (encoderId) {
@@ -523,43 +592,22 @@ void MultiEncoderHandler::configureDefaultCallbacks()
             // RF Gain encoder has no switch on this PCB (non-standard wiring)
             break;
 
-        case EncoderId::MULTI_KNOB:
-            // Multi-knob switch: Confirm UI mode selection or toggle VFO
+        case EncoderId::MULTI_KNOB: {
             if (m_radioManager->isUIModeActive()) {
-                // UI mode active: confirm and apply the value, then exit UI mode
-                ESP_LOGI(TAG, "MULTI_KNOB: Confirming UI selection");
-                m_radioManager->exitUIMode(true); // Apply the value
-            } else {
-                // Normal mode: Toggle VFO A/B (FR command)
-                const int currentVfo = state.vfo.currentRxVfo.load();
-                const char *command = (currentVfo == 0) ? "FR1;" : "FR0;";
-                m_radioManager->dispatchMessage(m_radioManager->getPanelCATHandler(), command);
-                ESP_LOGI(TAG, "MULTI_KNOB: VFO toggle %s -> %s", currentVfo == 0 ? "A" : "B",
-                         currentVfo == 0 ? "B" : "A");
+                m_radioManager->exitUIMode(true); // Confirm and close the popup
+                break;
             }
-            break;
-
-        case EncoderId::EC11E2_ENC1: {
-            // EC11E #2 Encoder 1 switch (outer shaft - non-standard wiring):
-            // Reset IF Shift (CW), toggle narrow (FM) or reset High Cut (SSB/AM)
-            const int currentMode = state.vfo.mode.load();
-
-            if (radio::cat::cw_if_shift::appliesInMode(currentMode)) {
-                // Reset IF Shift: centre the passband on the CW pitch
-                m_radioManager->resetIfShift();
-                ESP_LOGI(TAG, "EC11E2_ENC1: IF Shift reset to the CW pitch");
-            } else if (currentMode == 4) { // FM
-                m_radioManager->toggleFmNarrow();
-                ESP_LOGI(TAG, "EC11E2_ENC1: FM normal/narrow toggled");
-            } else if (currentMode == 1 || currentMode == 2 || currentMode == 5) { // LSB/USB/AM
-                // Reset High Cut to default
-                ESP_LOGI(TAG, "EC11E2_ENC1: High cut reset");
-                // TODO: Implement high cut reset to default value
-            } else {
-                ESP_LOGV(TAG, "EC11E2_ENC1 switch: No function in current mode %d", currentMode);
-            }
+            // Multi-knob switch: Toggle VFO A/B (FR command)
+            const int currentVfo = state.vfo.currentRxVfo.load();
+            const char *command = (currentVfo == 0) ? "FR1;" : "FR0;";
+            m_radioManager->dispatchMessage(m_radioManager->getPanelCATHandler(), command);
+            ESP_LOGI(TAG, "MULTI_KNOB: VFO toggle %s -> %s", currentVfo == 0 ? "A" : "B", currentVfo == 0 ? "B" : "A");
             break;
         }
+
+        case EncoderId::EC11E2_ENC1:
+            pushFilterKnob(event);
+            break;
 
         case EncoderId::EC11E2_ENC2:
             // EC11E #2 Encoder 2: No switch (inner shaft - non-standard wiring)

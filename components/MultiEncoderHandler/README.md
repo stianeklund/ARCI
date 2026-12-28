@@ -46,8 +46,29 @@ encoders.setEncoderCallback([](EncoderId id, int32_t delta) {
 - **RF_GAIN**: Adjusts RF gain (0-255)
 - **AF_GAIN**: Adjusts AF gain, switch toggles mute
 - **MULTI_KNOB**: Sends CH0/CH1 commands
-- **EC11E2_ENC1**: IF Shift (CW/CW-R) or High Cut (SSB/FM/AM); switch resets IF shift (CW/CW-R) or toggles FM normal/narrow
-- **EC11E2_ENC2**: Low Cut (SSB/FM/AM) or Filter Width (CW/FSK)
+- **EC11E2_ENC1** (SHIFT): IF Shift (CW/CW-R) or High Cut (SSB/FM/AM)
+- **EC11E2_ENC2** (WIDTH): Low Cut (SSB/FM/AM) or Filter Width (CW/FSK)
+
+MULTI_KNOB adjusts any open value popup, and its switch closes it.
+
+### MULTI menu on the SHIFT/WIDTH knob
+
+| State | SHIFT | WIDTH | Push |
+|---|---|---|---|
+| Normal | Filter | Filter | Opens the menu |
+| RIT or XIT on | Offset, 10 Hz per click | Filter | Opens the menu |
+| Menu open | Changes the value | Picks the item | Closes the menu |
+
+- Holding the knob for 0.5 s centres the IF shift (CW/CW-R), sets the filter to the radio's
+  default (SSB/AM) or toggles FM normal/narrow. With the menu open a hold only closes it.
+- The menu opens on the item shown last, also when a panel key opened that one. It offers what
+  applies: output power, TX monitor (not in CW), keying speed and carrier level (CW), and the
+  NR, NB, manual notch and speech processor levels while those are on (`MultiMenu.cpp`).
+- Power moves 1 W per click when the radio's menu 54 (Power Fine) is on, else 5 W. Power in 1 W
+  steps, notch, carrier and processor levels move faster when the knob is turned fast.
+- It closes 5 s after an item opened or its value was last turned.
+- For 300 ms after a click of one half the other half is ignored, as the two can drag each
+  other along. Both are ignored while the knob is pushed down.
 
 ## Dependencies
 

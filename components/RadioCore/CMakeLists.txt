@@ -12,6 +12,7 @@ idf_component_register(
         "BandTunerPolicy.cpp"
         "DisplaySink.cpp"
         "PanelUiController.cpp"
+        "MultiMenu.cpp"
         "ExtendedMenuState.cpp"
         "OpenRrc.cpp"
     INCLUDE_DIRS 

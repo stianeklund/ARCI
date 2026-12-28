@@ -102,6 +102,7 @@ bool TransmitterCommandHandler::handlePC(const RadioCommand &command, ISerialCha
             state.tx.transmitPower = power;
             // Update cache timestamp when we receive answer from radio
             state.commandCache.record("PC", esp_timer_get_time());
+            radioManager.correctUnturnedPopup(UIControl::Power, power);
         }
         // Use unified routing for PC answers - preserve original formatting
         routeAnswerResponse(command, command.originalMessage, usbSerial, radioManager);
@@ -529,6 +530,8 @@ bool TransmitterCommandHandler::handlePL(const RadioCommand &command, ISerialCha
             if (inLevel && outLevel && *inLevel >= 0 && *inLevel <= 100 && *outLevel >= 0 && *outLevel <= 100) {
                 state.tx.speechProcessorInLevel = *inLevel;
                 state.tx.speechProcessorOutLevel = *outLevel;
+                radioManager.correctUnturnedPopup(UIControl::ProcInputLevel, *inLevel);
+                radioManager.correctUnturnedPopup(UIControl::ProcOutputLevel, *outLevel);
             } else {
                 ESP_LOGW(TAG, "PL answer: invalid levels '%s'", command.originalMessage.c_str());
             }
