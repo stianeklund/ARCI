@@ -164,27 +164,27 @@ private:
 
     // PCF8575 pin mapping for EC11E #1 (AF/RF Gain)
     // PCB layout: P0=A1, P1=A2, P2=B1, P3=B2, P4=D1 (interleaved A signals, then B signals)
-    // Note: A1/B1 = outer shaft (AF Gain), A2/B2 = inner shaft (RF Gain)
-    static constexpr uint8_t EC11E1_ENC1_A = 1; // Inner shaft A (RF Gain) - P1 (A2)
-    static constexpr uint8_t EC11E1_ENC1_B = 3; // Inner shaft B (RF Gain) - P3 (B2)
-    static constexpr uint8_t EC11E1_ENC2_A = 0; // Outer shaft A (AF Gain) - P0 (A1)
-    static constexpr uint8_t EC11E1_ENC2_B = 2; // Outer shaft B (AF Gain) - P2 (B1)
-    static constexpr uint8_t EC11E1_SW = 4; // Outer shaft switch (AF mute, active low) - P4 (D1) ⚠️ Non-standard wiring!
+    // Note: A1/B1 = inner shaft (AF Gain), A2/B2 = outer shaft (RF Gain)
+    static constexpr uint8_t EC11E1_ENC1_A = 1; // Outer shaft A (RF Gain) - P1 (A2)
+    static constexpr uint8_t EC11E1_ENC1_B = 3; // Outer shaft B (RF Gain) - P3 (B2)
+    static constexpr uint8_t EC11E1_ENC2_A = 0; // Inner shaft A (AF Gain) - P0 (A1)
+    static constexpr uint8_t EC11E1_ENC2_B = 2; // Inner shaft B (AF Gain) - P2 (B1)
+    static constexpr uint8_t EC11E1_SW = 4;     // Inner shaft switch (AF mute, active low) - P4 (D1)
 
     // PCF8575 pin mapping for EC11E #2 (High Cut/Low Cut control)
     // PCB layout: P10=A1, P11=A2, P12=B1, P13=B2, P14=D1 (interleaved A signals, then B signals)
-    // Note: A1/B1 = outer shaft, A2/B2 = inner shaft
+    // Note: A1/B1 = inner shaft, A2/B2 = outer shaft
     // CRITICAL: PCF8575 uses P10-P17 naming but they map to bits 8-15, NOT bits 10-17!
     //           P10→bit8, P11→bit9, P12→bit10, P13→bit11, P14→bit12
-    static constexpr uint8_t EC11E2_ENC1_A = 8; // Outer shaft A (High Cut in SSB/FM/AM, IF Shift in CW) - P10 (A1) → bit 8
+    static constexpr uint8_t EC11E2_ENC1_A = 8; // Inner shaft A (High Cut in SSB/FM/AM, IF Shift in CW) - P10 (A1) → bit 8
     static constexpr uint8_t EC11E2_ENC1_B =
-        10; // Outer shaft B (High Cut in SSB/FM/AM, IF Shift in CW) - P12 (B1) → bit 10
+        10; // Inner shaft B (High Cut in SSB/FM/AM, IF Shift in CW) - P12 (B1) → bit 10
     static constexpr uint8_t EC11E2_ENC2_A =
-        9; // Inner shaft A (Low Cut in SSB/FM/AM, Filter Width in CW/FSK) - P11 (A2) → bit 9
+        9; // Outer shaft A (Low Cut in SSB/FM/AM, Filter Width in CW/FSK) - P11 (A2) → bit 9
     static constexpr uint8_t EC11E2_ENC2_B =
-        11; // Inner shaft B (Low Cut in SSB/FM/AM, Filter Width in CW/FSK) - P13 (B2) → bit 11
+        11; // Outer shaft B (Low Cut in SSB/FM/AM, Filter Width in CW/FSK) - P13 (B2) → bit 11
     static constexpr uint8_t EC11E2_SW =
-        12; // Outer shaft switch (MULTI menu; hold: IF shift reset, FM narrow; active low) - P14 (D1) → bit 12
+        12; // Inner shaft switch (MULTI menu; hold: filter reset, FM narrow; active low) - P14 (D1) → bit 12
 
     void handlePCF8575Change();
     void updateSwitches(uint16_t pins);
