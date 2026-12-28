@@ -2,13 +2,14 @@
 #include "RadioManager.h"
 #include "esp_log.h"
 #include "esp_timer.h"
+#include <charconv>
 #include <cstdio>
 
 namespace radio {
 
 UICommandHandler::UICommandHandler()
-    : BaseCommandHandler({"UIPC", "UIML", "UICG", "UIRL", "UIRS", "UINL", "UIPI", "UIPO", "UINF", "UIIS", "UIDA",
-                          "UIRI", "UIMN", "UIBL", "UIXD", "UIPS", "UIDE", "UIKS", "UIFF"},
+    : BaseCommandHandler({"UIPC", "UIML", "UICG", "UIRL", "UIRS", "UINL", "UIPI", "UIPO", "UINF", "UIIS",
+                          "UIDA", "UIRI", "UIMN", "UIBL", "UIXD", "UIPS", "UIDE", "UIKS", "UIFF", "UITL"},
                          "UI Meta Commands (Panel-Display Only)")
 {}
 
@@ -76,6 +77,9 @@ bool UICommandHandler::handleCommand(const RadioCommand &cmd, ISerialChannel &ra
     }
     if (cmd.command == "UIFF") {
         return handleUIFF(cmd, rm);
+    }
+    if (cmd.command == "UITL") {
+        return handleUITL(cmd, usbSerial, rm);
     }
 
     return false;
@@ -942,6 +946,42 @@ bool UICommandHandler::handleUIKS(const RadioCommand &cmd, RadioManager &rm) con
     return false;
 }
 
+bool UICommandHandler::handleUITL(const RadioCommand &cmd, ISerialChannel &usbSerial, RadioManager &rm) const
+{
+    // UITL: TX time limit in seconds
+    // Format: UITLnnn; where nnn is 030-600, always three digits
+    // A safety limit: only the display may set it (the user's setting), anyone may ask.
+    auto &ownership = rm.getState().transmitOwnership;
+
+    if (isQuery(cmd)) {
+        const int seconds = static_cast<int>(ownership.commandedLimitSeconds());
+        respondToSource(cmd, formatUITL(seconds), usbSerial, rm);
+        return true;
+    }
+
+    if (isSet(cmd)) {
+        if (cmd.source != CommandSource::Display) {
+            ESP_LOGW(TAG, "UITL set refused: only the display sets the TX time limit");
+            return false;
+        }
+
+        const std::string value = getStringParam(cmd, 0);
+        const char *const end = value.data() + value.size();
+        uint32_t seconds = 0;
+        const bool threeDigits = value.size() == 3 && std::from_chars(value.data(), end, seconds).ptr == end;
+        if (!threeDigits || !ownership.setCommandedLimitSeconds(seconds)) {
+            ESP_LOGW(TAG, "Invalid UITL value: '%s' (must be 030-600)", value.c_str());
+            return false;
+        }
+
+        // Confirmation to the display, as for the other UI settings
+        sendToDisplayOnly(formatUITL(static_cast<int>(seconds)), rm);
+        return true;
+    }
+
+    return false;
+}
+
 // =============================================================================
 // Static helper functions
 // =============================================================================
@@ -1049,6 +1089,13 @@ std::string UICommandHandler::formatUIXD(const bool enabled)
 std::string UICommandHandler::formatUIFF(const bool enabled)
 {
     return enabled ? "UIFF1;" : "UIFF0;";
+}
+
+std::string UICommandHandler::formatUITL(const int seconds)
+{
+    char buf[16];
+    snprintf(buf, sizeof(buf), "UITL%03d;", seconds);
+    return std::string(buf);
 }
 
 std::string UICommandHandler::formatUIPS(const bool active)

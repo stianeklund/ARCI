@@ -18,6 +18,7 @@ using namespace radio;
 static MockSerialHandler *mockRadioSerial;
 static MockSerialHandler *mockUsbSerial;
 static std::unique_ptr<RadioManager> testRadioManager;
+static constexpr uint64_t DEFAULT_TX_LIMIT_US = TransmitOwnership::DEFAULT_LIMIT_S * 1'000'000ULL;
 
 
 // Clean initialization function since Unity setUp() is not being called reliably
@@ -1129,7 +1130,7 @@ void test_tx_activation_time_preserved_on_reacquire()
     // A same-owner re-acquire while TX is already active (e.g. the
     // txTimeoutTask's periodic "IF;" poll confirming the existing owner is
     // still transmitting) must NOT reset the activation time, otherwise the
-    // TransmitOwnership::TIMEOUT_US watchdog never fires because it keeps getting reset.
+    // TX time limit watchdog never fires because it keeps getting reset.
     initializeTestObjects();
 
     auto &state = testRadioManager->getState();
@@ -1370,27 +1371,27 @@ void test_stuck_tx_local_owner_cleared_by_radio_rx()
 
 void test_stuck_tx_timeout_check_works_with_activation_time()
 {
-    // isTimedOut() is true once TransmitOwnership::TIMEOUT_US has passed since activation
+    // isTimedOut() is true once the default limit has passed since activation
     initializeTestObjects();
 
     auto &state = testRadioManager->getState();
     state.transmitOwnership.forceRelease();
 
     // Simulate TX started long ago (beyond timeout)
-    const uint64_t oldTime = 1000000ULL;                                               // 1 second in the past
-    const uint64_t currentTime = oldTime + TransmitOwnership::TIMEOUT_US + 1000000ULL; // Beyond timeout
+    const uint64_t oldTime = 1000000ULL;                                     // 1 second in the past
+    const uint64_t currentTime = oldTime + DEFAULT_TX_LIMIT_US + 1000000ULL; // Beyond timeout
 
     TEST_ASSERT_TRUE(state.transmitOwnership.tryAcquire(CommandSource::UsbCdc0, oldTime));
 
     // Verify timeout is detected
     TEST_ASSERT_TRUE_MESSAGE(state.transmitOwnership.isTimedOut(currentTime),
-                             "isTimedOut should return true when TIMEOUT_US exceeded");
+                             "isTimedOut should return true past the limit");
 
     // Verify timeout is NOT detected when within timeout
     const uint64_t recentTime = oldTime + 1000000ULL; // 1 second after start
     const bool timedOutWithinLimit = state.transmitOwnership.isTimedOut(recentTime);
     state.transmitOwnership.forceRelease();
-    TEST_ASSERT_FALSE_MESSAGE(timedOutWithinLimit, "isTimedOut should return false when within TIMEOUT_US");
+    TEST_ASSERT_FALSE_MESSAGE(timedOutWithinLimit, "isTimedOut should return false within the limit");
 }
 
 void test_stuck_tx_timeout_ignores_clock_before_activation()
@@ -1402,16 +1403,15 @@ void test_stuck_tx_timeout_ignores_clock_before_activation()
     auto &state = testRadioManager->getState();
     state.transmitOwnership.forceRelease();
 
-    const uint64_t activationTime = TransmitOwnership::TIMEOUT_US * 2;
+    const uint64_t activationTime = DEFAULT_TX_LIMIT_US * 2;
     TEST_ASSERT_TRUE(state.transmitOwnership.tryAcquire(CommandSource::UsbCdc0, activationTime));
 
     const bool timedOutBeforeActivation = state.transmitOwnership.isTimedOut(activationTime - 1);
-    const bool timedOutAfterLimit =
-        state.transmitOwnership.isTimedOut(activationTime + TransmitOwnership::TIMEOUT_US + 1);
+    const bool timedOutAfterLimit = state.transmitOwnership.isTimedOut(activationTime + DEFAULT_TX_LIMIT_US + 1);
     state.transmitOwnership.forceRelease();
 
     TEST_ASSERT_FALSE_MESSAGE(timedOutBeforeActivation, "clock reading older than activation must not time out");
-    TEST_ASSERT_TRUE_MESSAGE(timedOutAfterLimit, "isTimedOut should fire once TIMEOUT_US has passed");
+    TEST_ASSERT_TRUE_MESSAGE(timedOutAfterLimit, "isTimedOut should fire once the limit has passed");
 }
 
 void test_panel_tx_can_override_remote_ownership()
@@ -1506,7 +1506,7 @@ void test_if_tx_answer_does_not_steal_local_owner()
     // the radio is *always* solicited while TX is in progress. "Solicited"
     // therefore must not be treated as a reason to (re)assign ownership -
     // otherwise the watchdog's own poll steals ownership away from the real
-    // owner every 500ms and resets the activation time, so TIMEOUT_US never
+    // owner every 500ms and resets the activation time, so the time limit never
     // elapses.
     initializeTestObjects();
 

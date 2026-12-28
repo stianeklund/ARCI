@@ -1,5 +1,6 @@
 #include "TransmitOwnership.h"
 #include "esp_log.h"
+#include <algorithm>
 
 namespace radio {
 
@@ -26,6 +27,7 @@ bool TransmitOwnership::tryAcquire(const CommandSource source, const uint64_t no
     if (newTransmission) {
         ESP_LOGI(TAG, "TX ownership: source %d -> %d", sourceLogId(owner_), static_cast<int>(source));
         activationUs_ = nowUs;
+        cameBack_ = false;
         mode_ = mode.value_or(TransmitMode::Send);
     } else if (mode) {
         mode_ = *mode;
@@ -75,6 +77,7 @@ void TransmitOwnership::onRadioReportedTx(const uint64_t nowUs)
     owner_ = CommandSource::Remote;
     mode_ = TransmitMode::Send;
     activationUs_ = nowUs;
+    cameBack_ = commanded_;
     transmitting_.store(true, std::memory_order_release);
 }
 
@@ -86,6 +89,7 @@ void TransmitOwnership::onRadioSentTx(const uint64_t nowUs, const TransmitMode m
     }
     if (!owner_) {
         activationUs_ = nowUs;
+        cameBack_ = commanded_;
     }
     owner_ = CommandSource::Remote;
     mode_ = mode;
@@ -106,6 +110,26 @@ bool TransmitOwnership::isTimedOut(const uint64_t nowUs) const
 {
     RtosLockGuard<RtosMutex> lock(mutex_);
     return isTimedOutLocked(nowUs);
+}
+
+bool TransmitOwnership::setCommandedLimitSeconds(const uint32_t seconds)
+{
+    if (seconds < MIN_LIMIT_S || seconds > MAX_LIMIT_S) {
+        return false;
+    }
+    RtosLockGuard<RtosMutex> lock(mutex_);
+    if (commandedLimitS_ != seconds) {
+        ESP_LOGI(TAG, "TX time limit: %u s -> %u s", static_cast<unsigned>(commandedLimitS_),
+                 static_cast<unsigned>(seconds));
+        commandedLimitS_ = seconds;
+    }
+    return true;
+}
+
+uint32_t TransmitOwnership::commandedLimitSeconds() const
+{
+    RtosLockGuard<RtosMutex> lock(mutex_);
+    return commandedLimitS_;
 }
 
 bool TransmitOwnership::isConfirmedByRadio(const uint64_t nowUs) const
@@ -131,8 +155,17 @@ bool TransmitOwnership::isTimedOutLocked(const uint64_t nowUs) const
 {
     // nowUs can be older than the activation when a caller sampled the clock before
     // another task acquired TX; that transmission has not timed out.
-    const uint64_t sinceUs = commanded_ ? activationUs_ : reportedUs_;
-    return owner_ && nowUs > sinceUs && nowUs - sinceUs > TIMEOUT_US;
+    const auto isPast = [nowUs](const uint64_t sinceUs, const uint64_t limitUs) {
+        return nowUs > sinceUs && nowUs - sinceUs > limitUs;
+    };
+    if (!owner_) {
+        return false;
+    }
+    if (isPast(std::max(activationUs_, reportedUs_), SILENT_RADIO_LIMIT_US)) {
+        return true;
+    }
+    const bool fixed = mode_ == TransmitMode::Tune || cameBack_;
+    return commanded_ && isPast(activationUs_, fixed ? FIXED_LIMIT_US : uint64_t{commandedLimitS_} * 1000 * 1000);
 }
 
 void TransmitOwnership::clearLocked()

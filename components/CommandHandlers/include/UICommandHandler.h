@@ -30,6 +30,7 @@ namespace radio {
      * - UIDE: Display communication enable/disable (0=disabled, 1=enabled)
      * - UIKS: Keying Speed UI (slider for KS command, 4-60 WPM)
      * - UIFF: IF-filter follow on Split+CW toggle (0=OFF, 1=ON)
+     * - UITL: TX time limit in seconds (030-600). Only the display sets it, anyone may ask
      *
      * Command format: UIxxPPP; where xx is the control type and PPP is the value
      *
@@ -66,6 +67,7 @@ public:
     static std::string formatUIDE(bool enabled); // Display communication: UIDE0; or UIDE1;
     static std::string formatUIKS(int value);    // Keying speed: UIKS020;
     static std::string formatUIFF(bool enabled); // IF-filter follow on split+CW: UIFF0; or UIFF1;
+    static std::string formatUITL(int seconds);  // TX time limit: UITL180;
 
     static constexpr auto TAG = "UICommandHandler";
 
@@ -90,6 +92,7 @@ private:
     bool handleUIDE(const RadioCommand &cmd, RadioManager &rm) const;
     bool handleUIKS(const RadioCommand &cmd, RadioManager &rm) const;
     bool handleUIFF(const RadioCommand &cmd, RadioManager &rm) const;
+    bool handleUITL(const RadioCommand &cmd, ISerialChannel &usbSerial, RadioManager &rm) const;
 
     // Sends a UI frame to the display only (RadioManager::sendToDisplay: dropped while
     // UIDE0). The UIDE answer uses RadioManager::sendDisplayCommsReply instead.
