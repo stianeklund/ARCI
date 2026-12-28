@@ -261,6 +261,19 @@ public:
     // UIDE: whether the display accepts frames (UIDE0 drops all but the UIDE answer).
     bool displayCommunicationEnabled() const { return displaySink_.communicationEnabled(); }
     void setDisplayCommunicationEnabled(const bool enabled) { displaySink_.setCommunicationEnabled(enabled); }
+    // UISN: while the display's settings are open, the SHIFT/WIDTH knob works there.
+    void setDisplaySettingsOpen(const bool open, const uint64_t nowUs = esp_timer_get_time())
+    {
+        displaySink_.setSettingsOpen(open, nowUs);
+    }
+    bool displaySettingsOpen(const uint64_t nowUs = esp_timer_get_time()) const
+    {
+        return displaySink_.settingsOpen(nowUs);
+    }
+    void sendDisplayKnob(const DisplaySink::KnobEvent event, const int32_t delta = 0)
+    {
+        displaySink_.sendKnob(event, delta);
+    }
     void setDisplayScreensaverTimeout(const uint8_t minutes) { displaySink_.setScreensaverTimeout(minutes); }
 
     // The display UART. Set at boot; nullptr detaches (tests).

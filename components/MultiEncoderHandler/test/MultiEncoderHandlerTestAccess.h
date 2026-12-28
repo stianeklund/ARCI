@@ -30,10 +30,10 @@ public:
         press(handler, EncoderId::EC11E2_ENC1);
         sendSwitch(handler, EncoderId::EC11E2_ENC1, Event::Hold);
     }
-    // As if the last click in the MULTI menu was long ago.
+    // As if the last click in a menu was long ago.
     static void forgetLastMultiClick(MultiEncoderHandler &handler)
     {
-        handler.m_multiClickUs = -MultiEncoderHandler::OTHER_HALF_GUARD_US;
+        handler.m_menuClickUs = -MultiEncoderHandler::OTHER_HALF_GUARD_US;
     }
 
     static void pressAf(MultiEncoderHandler &handler) { press(handler, EncoderId::AF_GAIN); }

@@ -8,8 +8,8 @@
 namespace radio {
 
 UICommandHandler::UICommandHandler()
-    : BaseCommandHandler({"UIPC", "UIML", "UICG", "UIRL", "UIRS", "UINL", "UIPI", "UIPO", "UINF", "UIIS",
-                          "UIDA", "UIRI", "UIMN", "UIBL", "UIXD", "UIPS", "UIDE", "UIKS", "UIFF", "UITL"},
+    : BaseCommandHandler({"UIPC", "UIML", "UICG", "UIRL", "UIRS", "UINL", "UIPI", "UIPO", "UINF", "UIIS", "UIDA",
+                          "UIRI", "UIMN", "UIBL", "UIXD", "UIPS", "UIDE", "UIKS", "UIFF", "UITL", "UISN"},
                          "UI Meta Commands (Panel-Display Only)")
 {}
 
@@ -80,6 +80,9 @@ bool UICommandHandler::handleCommand(const RadioCommand &cmd, ISerialChannel &ra
     }
     if (cmd.command == "UITL") {
         return handleUITL(cmd, usbSerial, rm);
+    }
+    if (cmd.command == "UISN") {
+        return handleUISN(cmd, rm);
     }
 
     return false;
@@ -971,6 +974,26 @@ bool UICommandHandler::handleUITL(const RadioCommand &cmd, ISerialChannel &usbSe
     }
 
     return false;
+}
+
+bool UICommandHandler::handleUISN(const RadioCommand &cmd, RadioManager &rm) const
+{
+    // UISN: the settings of the display are open
+    // Format: UISN1; when they open and about every 2 s after that, UISN0; when they close
+    if (!isSet(cmd)) {
+        return false;
+    }
+    if (cmd.source != CommandSource::Display) {
+        ESP_LOGW(TAG, "UISN set refused: only the display knows whether its settings are open");
+        return false;
+    }
+    const std::string value = getStringParam(cmd, 0);
+    if (value != "0" && value != "1") {
+        ESP_LOGW(TAG, "Invalid UISN value: '%s' (must be 0 or 1)", value.c_str());
+        return false;
+    }
+    rm.setDisplaySettingsOpen(value == "1");
+    return true; // No answer: the display repeats it anyway
 }
 
 // =============================================================================

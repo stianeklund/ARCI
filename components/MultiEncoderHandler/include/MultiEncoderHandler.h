@@ -82,6 +82,9 @@ public:
      *
      * While the MULTI menu is open (RadioManager::isMultiOpen), SHIFT changes the value and
      * WIDTH picks the item. MULTI_KNOB adjusts and confirms any open popup.
+     *
+     * While the settings of the display are open (RadioManager::displaySettingsOpen), SHIFT,
+     * WIDTH and the switch only work there, also with the radio off.
      */
     void configureDefaultCallbacks();
 
@@ -110,10 +113,11 @@ private:
     PushSwitch m_afSwitch;     // EC11E #1: AF mute
 
     // The two halves can drag each other along: after a click of one half, the other half is
-    // ignored for this long while the MULTI menu is open.
+    // ignored for this long while the MULTI menu or the display's settings are open.
+    // Only used by the task that reads the PCF8575.
     static constexpr int64_t OTHER_HALF_GUARD_US = 300'000;
-    EncoderId m_multiHalf{EncoderId::EC11E2_ENC1};
-    int64_t m_multiClickUs{0};
+    EncoderId m_menuHalf{EncoderId::EC11E2_ENC1};
+    int64_t m_menuClickUs{-OTHER_HALF_GUARD_US};
 
     // Debounce settings
     static constexpr int64_t SWITCH_ROTATION_DEBOUNCE_US = 50000; // 50ms ignore rotation around a push
@@ -189,7 +193,9 @@ private:
     void handlePCF8575Change();
     void updateSwitches(uint16_t pins);
     void processI2CEncoder(I2CEncoderState &state, bool pinA, bool pinB, bool blocked, EncoderId encoderId);
+    bool draggedAlong(EncoderId encoderId);
     void turnMultiMenu(EncoderId encoderId, int32_t delta);
+    void turnSettings(EncoderId encoderId, int32_t delta);
     void pushFilterKnob(PushSwitch::Event event);
     int8_t decodeQuadrature(uint8_t oldState, uint8_t newState);
     uint8_t updateAccelBand(I2CEncoderState &state, int64_t now);
