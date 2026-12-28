@@ -652,6 +652,8 @@ public:
     // SH / SL index by delta.
     void setHighCut(const int delta) const { panelUi_.setHighCut(delta); }
     void setLowCut(const int delta) const { panelUi_.setLowCut(delta); }
+    // SSB and AM only: the radio's default filter.
+    void resetCuts() const { panelUi_.resetCuts(); }
 
     /**
          * @brief Set data mode (dispatches DA through the local CAT handler; used by tests)
@@ -678,6 +680,8 @@ public:
     {
         panelUi_.enter(control, initialValue, minValue, maxValue, stepSize, timeoutUs);
     }
+    // Opens the popup of a MULTI item or of the RIT/XIT offset with its own value and range.
+    bool openPopup(const UIControl control) { return panelUi_.openItem(control); }
     // Opens the popup of an NR, NB or manual notch level; false while that function is off.
     bool openReceiverLevel(const UIControl control) { return panelUi_.openReceiverLevel(control); }
     // The radio's own value for a popup that is open but not turned yet.
@@ -686,6 +690,13 @@ public:
     void exitUIMode(const bool applyValue = true) { panelUi_.exit(applyValue); }
     // Lock-free hint for routing input; the UI methods re-check under the lock.
     bool isUIModeActive() const { return panelUi_.uiState().isActive(); }
+    // The MULTI menu on the SHIFT/WIDTH knob: SHIFT changes the value, WIDTH picks the item.
+    bool isMultiOpen() const { return panelUi_.isMultiOpen(); }
+    void openMulti() { panelUi_.openMulti(); }
+    void selectMultiItem(const int delta) { panelUi_.selectItem(delta); }
+    int adjustUIValueFine(const int delta) { return panelUi_.adjustFine(delta); }
+    // The RIT/XIT offset by delta clicks of 10 Hz, with a short readout.
+    void adjustRitXit(const int delta) { panelUi_.adjustRitXit(delta); }
     // The popup state PanelUiController owns; write it only under the dispatch lock.
     UIState &uiState() const { return panelUi_.uiState(); }
     // One encoder move; returns the new clamped value (0 when no popup is open).

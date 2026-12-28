@@ -5,6 +5,7 @@
 #include <cstdlib>
 #include "CwIfShift.h"
 #include "DisplaySink.h"
+#include "MultiMenu.h"
 #include "ParserUtils.h"
 #include "RadioManager.h"
 #include "UICommandHandler.h"
@@ -15,6 +16,8 @@ namespace radio {
 namespace {
 constexpr int MODE_CW = 3;
 constexpr int MODE_FM = 4;
+constexpr int MODE_LSB = 1;
+constexpr int MODE_USB = 2;
 constexpr int MODE_AM = 5;
 constexpr int MODE_FSK = 6;
 constexpr int MODE_CW_R = 7;
@@ -29,6 +32,36 @@ constexpr int AM_CUT_MAX = 3;         // SH and SL
 constexpr int HIGH_CUT_MAX = 13;      // SH in SSB and FM; also the SSB shift table
 constexpr int LOW_CUT_MAX = 11;       // SL in SSB and FM
 constexpr int SSB_WIDTH_MAX = 13;     // SL as width
+
+// Factory defaults as table indexes (TS-590SG manual, "Changing the DSP filter bandwidth").
+struct Cuts {
+    int high; // SH
+    int low;  // SL
+};
+constexpr Cuts AM_DEFAULT{3, 1};               // 5000 and 100 Hz
+constexpr Cuts SSB_DEFAULT{8, 4};              // 2600 and 300 Hz
+constexpr Cuts SSB_WIDTH_SHIFT_DEFAULT{5, 13}; // shift 1500 Hz, width 2500 Hz
+
+constexpr int RIT_XIT_LIMIT_HZ = 9999;
+constexpr int RIT_XIT_STEP_HZ = 10;
+
+// Clicks closer together than this count for more in adjustFine().
+constexpr uint64_t FAST_CLICK_US = 125'000;     // 8 clicks a second
+constexpr uint64_t VERY_FAST_CLICK_US = 65'000; // about 15 clicks a second
+
+// Wide ranges that need many clicks from end to end.
+constexpr bool speedsUp(const UIControl control)
+{
+    return control == UIControl::Power || control == UIControl::CwCarrierLevel ||
+           control == UIControl::NotchFrequency || control == UIControl::ProcInputLevel ||
+           control == UIControl::ProcOutputLevel;
+}
+
+// PL levels read 0 before the first PL answer; show 50 until it arrives.
+int procLevelOrDefault(const int level)
+{
+    return level == 0 ? 50 : level;
+}
 
 template <size_t N>
 int stepTable(const std::array<int, N> &table, const int currentHz, const int delta)
@@ -52,6 +85,14 @@ int PanelUiController::steppedValue(const int current, const int delta, const in
                                     const int maxValue)
 {
     return std::clamp(current + delta * step, minValue, maxValue);
+}
+
+int PanelUiController::speedUp(const uint64_t sinceLastClickUs)
+{
+    if (sinceLastClickUs < VERY_FAST_CLICK_US) {
+        return 5;
+    }
+    return sinceLastClickUs < FAST_CLICK_US ? 2 : 1;
 }
 
 int PanelUiController::stepCwBandwidthHz(const int currentHz, const int delta)
@@ -145,6 +186,9 @@ void PanelUiController::enter(const UIControl control, const int initialValue, c
     ui.activationTime.store(now);
     ui.lastUpdateTime.store(now);
     ui.timeoutUs.store(timeout);
+    if (multi_menu::isItem(control)) {
+        lastItem() = control;
+    }
 
     ESP_LOGI(TAG, "Entering UI mode: control=%d, value=%d, range=[%d-%d], step=%d, timeout=%llums",
              static_cast<int>(control), initialValue, minValue, maxValue, stepSize, timeout / 1000);
@@ -152,6 +196,47 @@ void PanelUiController::enter(const UIControl control, const int initialValue, c
     // Controls without a value frame show the generic menu-active overlay.
     const std::string frame = popupFrame(control, initialValue);
     showOnDisplay(frame.empty() ? UICommandHandler::formatUIMN(true) : frame);
+}
+
+bool PanelUiController::openItem(const UIControl control)
+{
+    const auto lock = rm_.lockDispatch();
+    if (!lock.owns_lock()) {
+        return false;
+    }
+
+    // Read on every open: the radio does not report a change of these on its own panel or
+    // with the band or mode, and CG is not part of the boot read.
+    const auto open = [this, control](const char *read, const int cached, const int minValue, const int maxValue,
+                                      const int step) {
+        enter(control, std::clamp(cached, minValue, maxValue), minValue, maxValue, step,
+              UIState::UI_TIMEOUT_DEFAULT_US);
+        rm_.sendRawRadioCommand(read);
+        return true;
+    };
+    const auto &tx = state_.tx;
+    switch (control) {
+    case UIControl::Power:
+        return open("PC;", tx.transmitPower.load(), 5, 100, 5);
+    case UIControl::CarrierLevel:
+        return open("ML;", tx.txMonitorLevel.load(), 0, 20, 1);
+    case UIControl::CwCarrierLevel:
+        return open("CG;", tx.carrierLevel.load(), 0, 100, 1);
+    case UIControl::KeyingSpeed:
+        return open("KS;", state_.cw.keyingSpeed.load(), 4, 60, 1);
+    case UIControl::ProcInputLevel:
+        return open("PL;", procLevelOrDefault(tx.speechProcessorInLevel.load()), 0, 100, 1);
+    case UIControl::ProcOutputLevel:
+        return open("PL;", procLevelOrDefault(tx.speechProcessorOutLevel.load()), 0, 100, 1);
+    case UIControl::RitXitOffset:
+        // The offset comes with every IF answer.
+        enter(control,
+              std::clamp(static_cast<int>(state_.vfo.ritXitOffset.load()), -RIT_XIT_LIMIT_HZ, RIT_XIT_LIMIT_HZ),
+              -RIT_XIT_LIMIT_HZ, RIT_XIT_LIMIT_HZ, RIT_XIT_STEP_HZ, UIState::UI_TIMEOUT_DEFAULT_US);
+        return true;
+    default:
+        return openReceiverLevel(control);
+    }
 }
 
 bool PanelUiController::openReceiverLevel(const UIControl control)
@@ -190,6 +275,12 @@ bool PanelUiController::openReceiverLevel(const UIControl control)
     }
 }
 
+// enter() sets both times equal; the first detent moves lastUpdateTime on.
+bool PanelUiController::isUnturned() const
+{
+    return uiState_.lastUpdateTime.load() == uiState_.activationTime.load();
+}
+
 void PanelUiController::correctUnturned(const UIControl control, const int value)
 {
     const auto lock = rm_.lockDispatch();
@@ -198,9 +289,7 @@ void PanelUiController::correctUnturned(const UIControl control, const int value
     }
 
     auto &ui = uiState_;
-    // enter() sets both times equal; the first detent moves lastUpdateTime on.
-    const bool unturned = ui.lastUpdateTime.load() == ui.activationTime.load();
-    if (!ui.isActive() || ui.getActiveControl() != control || !unturned) {
+    if (!ui.isActive() || ui.getActiveControl() != control || !isUnturned()) {
         return;
     }
     const int corrected = std::clamp(value, static_cast<int>(ui.minValue.load()), static_cast<int>(ui.maxValue.load()));
@@ -233,9 +322,6 @@ void PanelUiController::exit(const bool applyValue)
         char cmd[16];
         cmd[0] = '\0';
         switch (control) {
-        case UIControl::CarrierLevel:
-            std::snprintf(cmd, sizeof(cmd), "ML%03d;", value);
-            break;
         case UIControl::AfGain:
             std::snprintf(cmd, sizeof(cmd), "AG0%03d;", value);
             break;
@@ -260,18 +346,38 @@ void PanelUiController::exit(const bool applyValue)
 int PanelUiController::adjust(const int delta)
 {
     const auto lock = rm_.lockDispatch();
-    if (!lock.owns_lock()) {
+    if (!lock.owns_lock() || !uiState_.isActive()) {
+        return 0;
+    }
+    return turn(delta, uiState_.stepSize.load());
+}
+
+int PanelUiController::adjustFine(const int delta)
+{
+    const auto lock = rm_.lockDispatch();
+    if (!lock.owns_lock() || !uiState_.isActive()) {
         return 0;
     }
 
-    auto &ui = uiState_;
-    if (!ui.isActive()) {
-        return 0;
-    }
-
-    // One consistent read: the control, range, step and value of the same popup.
+    const auto &ui = uiState_;
     const UIControl control = ui.getActiveControl();
-    const int step = ui.stepSize.load();
+    // With EX054 (Power Fine) off the radio rounds PC down to a multiple of 5 W.
+    const bool powerFine = rm_.getExtendedMenuState().intValue("054") == 1;
+    if (!speedsUp(control) || (control == UIControl::Power && !powerFine)) {
+        return turn(delta, ui.stepSize.load());
+    }
+    const int factor = isUnturned() ? 1 : speedUp(esp_timer_get_time() - ui.lastUpdateTime.load());
+    return turn(delta * factor, 1);
+}
+
+// Moves the open popup's value by delta steps and sends it. The caller holds the lock.
+int PanelUiController::turn(const int delta, const int step)
+{
+    auto &ui = uiState_;
+    ui.lastUpdateTime.store(esp_timer_get_time());
+
+    // One consistent read: the control, range and value of the same popup.
+    const UIControl control = ui.getActiveControl();
     const int current = ui.currentValue.load();
     const int newValue = steppedValue(current, delta, step, ui.minValue.load(), ui.maxValue.load());
     if (newValue == current) {
@@ -279,7 +385,6 @@ int PanelUiController::adjust(const int delta)
     }
 
     ui.currentValue.store(static_cast<int16_t>(newValue));
-    ui.lastUpdateTime.store(esp_timer_get_time());
     ESP_LOGI(TAG, "UI value adjusted: %d -> %d (delta=%d, step=%d)", current, newValue, delta, step);
 
     // DATA and PROC are mutually exclusive: switch PROC off before DA1 so the radio
@@ -292,13 +397,16 @@ int PanelUiController::adjust(const int delta)
         showOnDisplay(frame);
     }
 
-    // Controls applied live, for real-time feedback. CarrierLevel applies on confirm.
+    // Controls applied live, for real-time feedback.
     char cmd[16];
     cmd[0] = '\0';
     switch (control) {
     case UIControl::Power:
         state_.tx.transmitPower = newValue;
         std::snprintf(cmd, sizeof(cmd), "PC%03d;", newValue);
+        break;
+    case UIControl::CarrierLevel:
+        std::snprintf(cmd, sizeof(cmd), "ML%03d;", newValue);
         break;
     case UIControl::NrLevel:
         state_.rx.nr1Level = newValue;
@@ -370,6 +478,55 @@ void PanelUiController::checkTimeout(const uint64_t nowUs)
         ESP_LOGI(TAG, "UI mode timed out - dismissing without applying");
         exit(false);
     }
+}
+
+// =============================================================================
+// MULTI menu on the SHIFT/WIDTH knob
+// =============================================================================
+
+bool PanelUiController::isMultiOpen() const
+{
+    const UIControl control = uiState_.getActiveControl();
+    return control != UIControl::None && control != UIControl::IfShift && control != UIControl::RitXitOffset;
+}
+
+UIControl &PanelUiController::lastItem()
+{
+    return isCw(state_.vfo.mode.load()) ? lastCwItem_ : lastItem_;
+}
+
+void PanelUiController::openMulti()
+{
+    const auto lock = rm_.lockDispatch();
+    if (lock.owns_lock()) {
+        openItem(multi_menu::openingItem(lastItem(), state_));
+    }
+}
+
+void PanelUiController::selectItem(const int delta)
+{
+    const auto lock = rm_.lockDispatch();
+    if (lock.owns_lock() && isMultiOpen()) {
+        openItem(multi_menu::step(uiState_.getActiveControl(), delta, state_));
+    }
+}
+
+void PanelUiController::adjustRitXit(const int delta)
+{
+    const auto lock = rm_.lockDispatch();
+    if (!lock.owns_lock()) {
+        return;
+    }
+
+    auto &ui = uiState_;
+    if (ui.getActiveControl() == UIControl::RitXitOffset) {
+        // The offset can also change at the radio or from a CAT client.
+        ui.currentValue.store(static_cast<int16_t>(state_.vfo.ritXitOffset.load()));
+    } else {
+        openItem(UIControl::RitXitOffset);
+        ui.timeoutUs.store(UIState::UI_TIMEOUT_SHORT_US);
+    }
+    adjust(delta);
 }
 
 // =============================================================================
@@ -491,6 +648,37 @@ void PanelUiController::setLowCut(const int delta)
     stepCut(FilterCut::Low, delta);
 }
 
+void PanelUiController::resetCuts()
+{
+    const auto lock = rm_.lockDispatch();
+    if (!lock.owns_lock()) {
+        return;
+    }
+
+    const int mode = state_.vfo.mode.load();
+    Cuts cuts = AM_DEFAULT;
+    if (mode == MODE_LSB || mode == MODE_USB) {
+        const std::optional<int> filterMenu = ssbFilterMenu();
+        if (!filterMenu) {
+            return; // The same index means different things in the two tables.
+        }
+        cuts = *filterMenu == 0 ? SSB_DEFAULT : SSB_WIDTH_SHIFT_DEFAULT;
+    } else if (mode != MODE_AM) {
+        return;
+    }
+
+    char cmd[16];
+    std::snprintf(cmd, sizeof(cmd), "SH%02d;", cuts.high);
+    dispatchPanel(cmd);
+    std::snprintf(cmd, sizeof(cmd), "SL%02d;", cuts.low);
+    dispatchPanel(cmd);
+}
+
+std::optional<int> PanelUiController::ssbFilterMenu() const
+{
+    return rm_.getExtendedMenuState().intValue(state_.vfo.dataMode.load() != 0 ? "029" : "028");
+}
+
 void PanelUiController::stepCut(const FilterCut cut, const int delta)
 {
     const auto lock = rm_.lockDispatch();
@@ -508,10 +696,8 @@ void PanelUiController::stepCut(const FilterCut cut, const int delta)
         return;
     }
 
-    // EX028 (SSB) / EX029 (SSB-DATA): 0 is high/low cut, 1 is width/shift. A menu not
-    // read yet gets the longer width table; the radio clamps the excess.
-    const char *filterMenu = state_.vfo.dataMode.load() != 0 ? "029" : "028";
-    const bool widthShift = rm_.getExtendedMenuState().intValue(filterMenu) != 0;
+    // A menu not read yet gets the longer width table; the radio clamps the excess.
+    const bool widthShift = ssbFilterMenu() != 0;
     const int max = maxCutIndex(cut, state_.vfo.mode.load(), widthShift);
 
     // The set is cached as sent, so it must not leave the table. The cached index

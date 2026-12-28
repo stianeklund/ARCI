@@ -39,14 +39,15 @@ gpio.initialize(i2cBusHandle);
 uint16_t inputs = 0;
 gpio.readAllPins(inputs);
 
-// Interrupt-driven change reports, one call per changed pin
-gpio.setChangeCallback([](uint8_t pin, bool level) {
-    // Decode encoder/button edges here
-});
+gpio.setCallbacks(
+    // Interrupt-driven change reports, one call per changed pin
+    [](uint8_t pin, bool level) { /* decode encoder edges */ },
+    // At least every POLL_INTERVAL_MS with the last read pins
+    [](uint16_t pins) { /* debounce switches, detect holds */ });
 ```
 
 Contact bounce is not filtered here. MultiEncoderHandler's quadrature decoder
-and detent accumulator filter encoder bounce.
+and detent accumulator filter encoder bounce, and its PushSwitch debounces the switches.
 
 ## Common Applications
 

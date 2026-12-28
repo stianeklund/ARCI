@@ -332,6 +332,7 @@ bool GainLevelCommandHandler::handleCG(const RadioCommand &command, ISerialChann
         const int level = parseGainValue(command);
         // Update local state from radio response
         radioManager.getState().tx.carrierLevel = level;
+        radioManager.correctUnturnedPopup(UIControl::CwCarrierLevel, level);
 
         // Route via unified policy
         {
@@ -410,6 +411,7 @@ bool GainLevelCommandHandler::handleML(const RadioCommand &command, ISerialChann
             const uint64_t currentTime = esp_timer_get_time();
             radioManager.getState().commandCache.record("ML", currentTime);
 
+            radioManager.correctUnturnedPopup(UIControl::CarrierLevel, level);
             ESP_LOGD(TAG, "Updated monitor level from radio: %d", level);
         }
 

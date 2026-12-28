@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
 #include "RadioState.h"
@@ -46,6 +47,11 @@ public:
     // Opens (or replaces) the popup for control and shows its first value.
     // timeoutUs 0: UIState::UI_TIMEOUT_DEFAULT_US.
     void enter(UIControl control, int initialValue, int minValue, int maxValue, int stepSize, uint64_t timeoutUs);
+    // Opens the popup of a MULTI item, or of the RIT/XIT offset, at its cached value and with
+    // its own range. The value is read again as well; the answer reaches correctUnturned().
+    // False, with nothing changed, for any other control and for a receiver level whose
+    // function is off.
+    bool openItem(UIControl control);
     // Opens the popup of a receiver level at its cached value: NR1 level, NR2 speed, NB
     // level or manual notch position. False, with nothing changed, for any other control
     // and while the radio function the level belongs to is not on.
@@ -55,13 +61,29 @@ public:
     // already turned it.
     void correctUnturned(UIControl control, int value);
     // Closes the popup; applyValue sends the value of the controls that apply on
-    // confirm (ML, AG, RG, MG). The others were applied on every detent.
+    // confirm (AG, RG, MG). The others were applied on every detent.
     void exit(bool applyValue);
-    // One encoder move of delta detents. Returns the new clamped value, 0 when no
+    // One encoder move of delta detents in the popup's own step; restarts the popup
+    // timeout, also at the end of the range. Returns the new clamped value, 0 when no
     // popup is open.
     int adjust(int delta);
     // Dismisses an open popup without applying once it is idle past its timeout.
     void checkTimeout(uint64_t nowUs);
+
+    // === MULTI menu on the SHIFT/WIDTH knob ===
+
+    // True while a popup is open that belongs to the menu. The IF-shift and RIT/XIT popups
+    // do not: they only show what SHIFT does, and WIDTH must keep working beside them.
+    bool isMultiOpen() const;
+    // Opens the menu on the item shown last, however that one was opened. CW keeps its own
+    // last item.
+    void openMulti();
+    // Moves the open menu delta items along (multi_menu::step).
+    void selectItem(int delta);
+    // As adjust(), in the finest step the radio takes, and larger when turned fast.
+    int adjustFine(int delta);
+    // Moves the RIT/XIT offset and shows it for a short time.
+    void adjustRitXit(int delta);
 
     // === Panel adjustments (panel handler) ===
 
@@ -78,6 +100,8 @@ public:
     // queries the radio when the value was never read (0 would be a wrong starting point).
     void setHighCut(int delta);
     void setLowCut(int delta);
+    // SSB and AM only: both cuts, or width and shift, to the radio's factory defaults.
+    void resetCuts();
 
     // === Pure helpers ===
 
@@ -90,6 +114,8 @@ public:
 
     // current + delta * step, clamped to [minValue, maxValue].
     static int steppedValue(int current, int delta, int step, int minValue, int maxValue);
+    // How much one click counts for in adjustFine(), from the time since the last one.
+    static int speedUp(uint64_t sinceLastClickUs);
     // The next FW bandwidth (Hz) in the CW / FSK table, delta entries away and
     // clamped to the table. An unknown currentHz counts as the first entry.
     static int stepCwBandwidthHz(int currentHz, int delta);
@@ -106,11 +132,19 @@ private:
     void dispatchPanel(std::string_view frame) const;
     void showOnDisplay(std::string_view frame) const;
     void stepCut(FilterCut cut, int delta);
+    bool isUnturned() const;
+    int turn(int delta, int step);
+    // SSB filter menu EX028 (EX029 for SSB-DATA): 0 high/low cut, 1 width/shift; empty until read.
+    std::optional<int> ssbFilterMenu() const;
+    // The MULTI item shown last in the current mode; dispatch lock.
+    UIControl &lastItem();
 
     RadioManager &rm_;
     RadioState &state_;
     DisplaySink &display_;
     UIState uiState_;
+    UIControl lastItem_{UIControl::Power}; // all modes but CW
+    UIControl lastCwItem_{UIControl::KeyingSpeed};
 
     static constexpr const char *TAG = "PanelUi";
 };

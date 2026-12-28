@@ -189,9 +189,8 @@ bool UICommandHandler::handleUICG(const RadioCommand &cmd, RadioManager &rm) con
             rm.uiState().isActive() && rm.uiState().getActiveControl() == UIControl::CwCarrierLevel;
 
         if ((mode == 3 || mode == 7) && !alreadyActive) {
-            const int level = state.tx.carrierLevel;
-            ESP_LOGI(TAG, "UICG query in CW - entering CW carrier UI mode (level=%d)", level);
-            rm.enterUIMode(UIControl::CwCarrierLevel, level, 0, 100, 1); // emits initial UICG
+            ESP_LOGI(TAG, "UICG query in CW - entering CW carrier UI mode");
+            rm.openPopup(UIControl::CwCarrierLevel); // emits initial UICG
             return true;
         }
 
