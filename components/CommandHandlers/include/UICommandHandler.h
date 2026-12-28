@@ -32,6 +32,8 @@ namespace radio {
      * - UIKS: Keying Speed UI (slider for KS command, 4-60 WPM)
      * - UIFF: IF-filter follow on Split+CW toggle (0=OFF, 1=ON)
      * - UITL: TX time limit in seconds (030-600). Only the display sets it, anyone may ask
+     * - UISN: The settings of the display are open (0/1, from the display only, no answer).
+     *   The SHIFT/WIDTH knob then works there, sent as UIKN (RadioManager::sendDisplayKnob)
      *
      * A bare UICG;, UIRL;, UIRS;, UINL; or UINF; from the display also opens that control
      * on the MULTI knob when the radio is in a state that allows it. Otherwise, and for
@@ -98,6 +100,7 @@ private:
     bool handleUIKS(const RadioCommand &cmd, RadioManager &rm) const;
     bool handleUIFF(const RadioCommand &cmd, RadioManager &rm) const;
     bool handleUITL(const RadioCommand &cmd, ISerialChannel &usbSerial, RadioManager &rm) const;
+    bool handleUISN(const RadioCommand &cmd, RadioManager &rm) const;
 
     // UIRL;, UIRS;, UINL; and UINF;: opens the popup when the display asks, the panel keys
     // are live and the radio function is on. Else shows the open popup's value or cachedValue.

@@ -329,16 +329,34 @@ bool MultiEncoderHandler::ensureGainPrimed(const char *cacheKey, const char *rea
     return false;
 }
 
+// True when the other half of the SHIFT/WIDTH knob turned a moment ago. Otherwise remembers this click.
+bool MultiEncoderHandler::draggedAlong(const EncoderId encoderId)
+{
+    const int64_t now = esp_timer_get_time();
+    if (encoderId != m_menuHalf && now - m_menuClickUs < OTHER_HALF_GUARD_US) {
+        ESP_LOGD(TAG, "Encoder %d detent ignored: the other half just turned", static_cast<int>(encoderId));
+        return true;
+    }
+    m_menuHalf = encoderId;
+    m_menuClickUs = now;
+    return false;
+}
+
+void MultiEncoderHandler::turnSettings(const EncoderId encoderId, const int32_t delta)
+{
+    using KnobEvent = radio::DisplaySink::KnobEvent;
+    if (draggedAlong(encoderId)) {
+        return;
+    }
+    m_radioManager->sendDisplayKnob(encoderId == EncoderId::EC11E2_ENC1 ? KnobEvent::Shift : KnobEvent::Width, delta);
+}
+
 // The caller holds the dispatch lock, as in the callbacks below.
 void MultiEncoderHandler::turnMultiMenu(const EncoderId encoderId, const int32_t delta)
 {
-    const int64_t now = esp_timer_get_time();
-    if (encoderId != m_multiHalf && now - m_multiClickUs < OTHER_HALF_GUARD_US) {
-        ESP_LOGD(TAG, "Encoder %d detent ignored: the other half just turned", static_cast<int>(encoderId));
+    if (draggedAlong(encoderId)) {
         return;
     }
-    m_multiHalf = encoderId;
-    m_multiClickUs = now;
 
     if (encoderId == EncoderId::EC11E2_ENC1) {
         m_radioManager->adjustUIValueFine(static_cast<int>(delta));
@@ -384,6 +402,15 @@ void MultiEncoderHandler::configureDefaultCallbacks()
 
     setEncoderCallback([this](EncoderId encoderId, int32_t delta) {
         ESP_LOGV(TAG, "Encoder %d rotated: delta=%ld", static_cast<int>(encoderId), delta);
+
+        // The settings of the display work without the radio. The display wakes itself, so
+        // that the click that wakes it changes nothing.
+        if (isFilterKnob(encoderId) && m_radioManager->displaySettingsOpen()) {
+            if (!m_radioManager->getState().panelLock.load(std::memory_order_relaxed)) {
+                turnSettings(encoderId, delta);
+            }
+            return;
+        }
 
         // Check if radio interface is on before processing encoder changes
         if (m_radioManager->getOnOffState() != 1) {
@@ -545,6 +572,12 @@ void MultiEncoderHandler::configureDefaultCallbacks()
         // Check panel lock state - block all multi-encoder switches when locked
         if (m_radioManager->getState().panelLock.load(std::memory_order_relaxed)) {
             ESP_LOGV(TAG, "Panel is LOCKED, ignoring encoder %d switch", static_cast<int>(encoderId));
+            return;
+        }
+
+        if (isFilterKnob(encoderId) && m_radioManager->displaySettingsOpen()) {
+            using KnobEvent = radio::DisplaySink::KnobEvent;
+            m_radioManager->sendDisplayKnob(event == PushSwitch::Event::Hold ? KnobEvent::Hold : KnobEvent::Push);
             return;
         }
 

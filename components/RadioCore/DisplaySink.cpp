@@ -1,4 +1,6 @@
 #include "DisplaySink.h"
+#include <algorithm>
+#include <cstdio>
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "include/ForwardingPolicy.h"
@@ -104,6 +106,37 @@ void DisplaySink::setCommunicationEnabled(const bool enabled)
     if (communicationEnabled_.exchange(enabled, std::memory_order_relaxed) != enabled) {
         ESP_LOGI(TAG, "UIDE: display communication %s", enabled ? "enabled" : "disabled");
     }
+}
+
+void DisplaySink::setSettingsOpen(const bool open, const uint64_t nowUs)
+{
+    const bool wasOpen = settingsOpen(nowUs);
+    settingsOpenUntilUs_.store(open ? nowUs + SETTINGS_LEASE_US : 0, std::memory_order_relaxed);
+    if (open != wasOpen) {
+        ESP_LOGI(TAG, "UISN: SHIFT/WIDTH knob is for the %s", open ? "display settings" : "filter");
+    }
+}
+
+void DisplaySink::sendKnob(const KnobEvent event, const int32_t delta)
+{
+    switch (event) {
+    case KnobEvent::Push:
+        (void)sendCommsControl("UIKNP;");
+        return;
+    case KnobEvent::Hold:
+        (void)sendCommsControl("UIKNH;");
+        return;
+    case KnobEvent::Width:
+    case KnobEvent::Shift:
+        break;
+    }
+    if (delta == 0) {
+        return;
+    }
+    char frame[12];
+    const int length = std::snprintf(frame, sizeof(frame), "UIKN%c%+d;", event == KnobEvent::Width ? 'W' : 'S',
+                                     static_cast<int>(std::clamp(delta, -MAX_KNOB_CLICKS, MAX_KNOB_CLICKS)));
+    (void)sendCommsControl({frame, static_cast<size_t>(length)});
 }
 
 void DisplaySink::setScreensaverTimeout(const uint8_t minutes)
