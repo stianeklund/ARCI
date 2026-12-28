@@ -71,20 +71,20 @@ esp_err_t MultiEncoderHandler::initializeI2CEncoders(PCF8575Handler *pcf8575Hand
     m_pcf8575 = pcf8575Handler;
 
     // Configure PCF8575 pins as inputs for EC11E #2 (High Cut / Low Cut control)
-    // PCB layout: A1, A2, B1, B2, D1 on P10-P14 (A1/B1=outer, A2/B2=inner)
-    esp_err_t ret = m_pcf8575->setPinMode(EC11E2_ENC1_A, true); // P10 (A1): Outer shaft A (High Cut/IF Shift)
-    ret |= m_pcf8575->setPinMode(EC11E2_ENC1_B, true);          // P12 (B1): Outer shaft B (High Cut/IF Shift)
-    ret |= m_pcf8575->setPinMode(EC11E2_ENC2_A, true);          // P11 (A2): Inner shaft A (Low Cut/Filter Width)
-    ret |= m_pcf8575->setPinMode(EC11E2_ENC2_B, true);          // P13 (B2): Inner shaft B (Low Cut/Filter Width)
-    ret |= m_pcf8575->setPinMode(EC11E2_SW, true);              // P14 (D1): Outer shaft switch
+    // PCB layout: A1, A2, B1, B2, D1 on P10-P14 (A1/B1=inner, A2/B2=outer)
+    esp_err_t ret = m_pcf8575->setPinMode(EC11E2_ENC1_A, true); // P10 (A1): Inner shaft A (High Cut/IF Shift)
+    ret |= m_pcf8575->setPinMode(EC11E2_ENC1_B, true);          // P12 (B1): Inner shaft B (High Cut/IF Shift)
+    ret |= m_pcf8575->setPinMode(EC11E2_ENC2_A, true);          // P11 (A2): Outer shaft A (Low Cut/Filter Width)
+    ret |= m_pcf8575->setPinMode(EC11E2_ENC2_B, true);          // P13 (B2): Outer shaft B (Low Cut/Filter Width)
+    ret |= m_pcf8575->setPinMode(EC11E2_SW, true);              // P14 (D1): Inner shaft switch
 
     // Configure PCF8575 pins as inputs for EC11E #1 (AF/RF Gain)
-    // PCB layout: A1, A2, B1, B2, D1 on P0-P4 (A1/B1=outer, A2/B2=inner)
-    ret |= m_pcf8575->setPinMode(EC11E1_ENC1_A, true); // P1 (A2): Inner shaft A (RF)
-    ret |= m_pcf8575->setPinMode(EC11E1_ENC1_B, true); // P3 (B2): Inner shaft B (RF)
-    ret |= m_pcf8575->setPinMode(EC11E1_ENC2_A, true); // P0 (A1): Outer shaft A (AF)
-    ret |= m_pcf8575->setPinMode(EC11E1_ENC2_B, true); // P2 (B1): Outer shaft B (AF)
-    ret |= m_pcf8575->setPinMode(EC11E1_SW, true);     // P4 (D1): Outer shaft switch (AF mute)
+    // PCB layout: A1, A2, B1, B2, D1 on P0-P4 (A1/B1=inner, A2/B2=outer)
+    ret |= m_pcf8575->setPinMode(EC11E1_ENC1_A, true); // P1 (A2): Outer shaft A (RF)
+    ret |= m_pcf8575->setPinMode(EC11E1_ENC1_B, true); // P3 (B2): Outer shaft B (RF)
+    ret |= m_pcf8575->setPinMode(EC11E1_ENC2_A, true); // P0 (A1): Inner shaft A (AF)
+    ret |= m_pcf8575->setPinMode(EC11E1_ENC2_B, true); // P2 (B1): Inner shaft B (AF)
+    ret |= m_pcf8575->setPinMode(EC11E1_SW, true);     // P4 (D1): Inner shaft switch (AF mute)
 
     if (ret != ESP_OK) {
         ESP_LOGE(TAG, "Failed to configure PCF8575 pins");
@@ -100,25 +100,25 @@ esp_err_t MultiEncoderHandler::initializeI2CEncoders(PCF8575Handler *pcf8575Hand
     }
 
     // Initialize EC11E #2 encoder states from current pin states
-    const bool enc2_outerA = (pins & (1 << EC11E2_ENC1_A)) != 0;    // Outer shaft A
-    const bool enc2_outerB = (pins & (1 << EC11E2_ENC1_B)) != 0;    // Outer shaft B
-    const bool enc2_innerA = (pins & (1 << EC11E2_ENC2_A)) != 0;    // Inner shaft A
-    const bool enc2_innerB = (pins & (1 << EC11E2_ENC2_B)) != 0;    // Inner shaft B
+    const bool enc2_innerA = (pins & (1 << EC11E2_ENC1_A)) != 0;    // Inner shaft A
+    const bool enc2_innerB = (pins & (1 << EC11E2_ENC1_B)) != 0;    // Inner shaft B
+    const bool enc2_outerA = (pins & (1 << EC11E2_ENC2_A)) != 0;    // Outer shaft A
+    const bool enc2_outerB = (pins & (1 << EC11E2_ENC2_B)) != 0;    // Outer shaft B
     const bool enc2_switchPressed = (pins & (1 << EC11E2_SW)) == 0; // Inner shaft switch (active low)
 
-    m_ec11e2Enc1State.lastState = (enc2_outerA ? 0x02 : 0x00) | (enc2_outerB ? 0x01 : 0x00);
-    m_ec11e2Enc2State.lastState = (enc2_innerA ? 0x02 : 0x00) | (enc2_innerB ? 0x01 : 0x00);
+    m_ec11e2Enc1State.lastState = (enc2_innerA ? 0x02 : 0x00) | (enc2_innerB ? 0x01 : 0x00);
+    m_ec11e2Enc2State.lastState = (enc2_outerA ? 0x02 : 0x00) | (enc2_outerB ? 0x01 : 0x00);
     m_filterSwitch.reset(enc2_switchPressed);
 
     // Initialize EC11E #1 encoder states from current pin states
-    const bool enc1_innerA = (pins & (1 << EC11E1_ENC1_A)) != 0; // Inner shaft A (RF)
-    const bool enc1_innerB = (pins & (1 << EC11E1_ENC1_B)) != 0; // Inner shaft B (RF)
-    const bool enc1_outerA = (pins & (1 << EC11E1_ENC2_A)) != 0; // Outer shaft A (AF)
-    const bool enc1_outerB = (pins & (1 << EC11E1_ENC2_B)) != 0; // Outer shaft B (AF)
+    const bool enc1_outerA = (pins & (1 << EC11E1_ENC1_A)) != 0; // Outer shaft A (RF)
+    const bool enc1_outerB = (pins & (1 << EC11E1_ENC1_B)) != 0; // Outer shaft B (RF)
+    const bool enc1_innerA = (pins & (1 << EC11E1_ENC2_A)) != 0; // Inner shaft A (AF)
+    const bool enc1_innerB = (pins & (1 << EC11E1_ENC2_B)) != 0; // Inner shaft B (AF)
     const bool enc1_sw = (pins & (1 << EC11E1_SW)) == 0;         // Inner shaft switch (active low)
 
-    m_rfGainState.lastState = (enc1_innerA ? 0x02 : 0x00) | (enc1_innerB ? 0x01 : 0x00);
-    m_afGainState.lastState = (enc1_outerA ? 0x02 : 0x00) | (enc1_outerB ? 0x01 : 0x00);
+    m_rfGainState.lastState = (enc1_outerA ? 0x02 : 0x00) | (enc1_outerB ? 0x01 : 0x00);
+    m_afGainState.lastState = (enc1_innerA ? 0x02 : 0x00) | (enc1_innerB ? 0x01 : 0x00);
     m_afSwitch.reset(enc1_sw);
 
     m_pcf8575->setCallbacks([this](uint8_t, bool) { handlePCF8575Change(); },
@@ -146,7 +146,7 @@ void MultiEncoderHandler::updateSwitches(const uint16_t pins)
             m_switchCallback(encoderId, event);
         }
     };
-    // The outer shafts carry the switches (non-standard wiring).
+    // The inner shafts carry the switches.
     update(m_filterSwitch, EC11E2_SW, EncoderId::EC11E2_ENC1);
     update(m_afSwitch, EC11E1_SW, EncoderId::AF_GAIN);
 }
@@ -157,16 +157,16 @@ void MultiEncoderHandler::handlePCF8575Change()
     const uint16_t pins = m_pcf8575->getLastPinStates();
 
     // Extract EC11E #2 (High Cut/Low Cut control) states
-    const bool enc2_outerA = (pins & (1 << EC11E2_ENC1_A)) != 0; // Outer shaft A
-    const bool enc2_outerB = (pins & (1 << EC11E2_ENC1_B)) != 0; // Outer shaft B
-    const bool enc2_innerA = (pins & (1 << EC11E2_ENC2_A)) != 0; // Inner shaft A
-    const bool enc2_innerB = (pins & (1 << EC11E2_ENC2_B)) != 0; // Inner shaft B
+    const bool enc2_innerA = (pins & (1 << EC11E2_ENC1_A)) != 0; // Inner shaft A
+    const bool enc2_innerB = (pins & (1 << EC11E2_ENC1_B)) != 0; // Inner shaft B
+    const bool enc2_outerA = (pins & (1 << EC11E2_ENC2_A)) != 0; // Outer shaft A
+    const bool enc2_outerB = (pins & (1 << EC11E2_ENC2_B)) != 0; // Outer shaft B
 
     // Extract EC11E #1 (AF/RF Gain) states
-    const bool enc1_innerA = (pins & (1 << EC11E1_ENC1_A)) != 0; // Inner shaft A (RF)
-    const bool enc1_innerB = (pins & (1 << EC11E1_ENC1_B)) != 0; // Inner shaft B (RF)
-    const bool enc1_outerA = (pins & (1 << EC11E1_ENC2_A)) != 0; // Outer shaft A (AF)
-    const bool enc1_outerB = (pins & (1 << EC11E1_ENC2_B)) != 0; // Outer shaft B (AF)
+    const bool enc1_outerA = (pins & (1 << EC11E1_ENC1_A)) != 0; // Outer shaft A (RF)
+    const bool enc1_outerB = (pins & (1 << EC11E1_ENC1_B)) != 0; // Outer shaft B (RF)
+    const bool enc1_innerA = (pins & (1 << EC11E1_ENC2_A)) != 0; // Inner shaft A (AF)
+    const bool enc1_innerB = (pins & (1 << EC11E1_ENC2_B)) != 0; // Inner shaft B (AF)
 
     // The switches first, so that a push blocks a twist that arrives with it.
     updateSwitches(pins);
@@ -176,13 +176,13 @@ void MultiEncoderHandler::handlePCF8575Change()
     // neither half may turn while it is down.
     const bool filterBlocked =
         m_filterSwitch.isPressed() || m_filterSwitch.changedWithin(SWITCH_ROTATION_DEBOUNCE_US, now);
-    processI2CEncoder(m_ec11e2Enc1State, enc2_outerA, enc2_outerB, filterBlocked, EncoderId::EC11E2_ENC1);
-    processI2CEncoder(m_ec11e2Enc2State, enc2_innerA, enc2_innerB, filterBlocked, EncoderId::EC11E2_ENC2);
+    processI2CEncoder(m_ec11e2Enc1State, enc2_innerA, enc2_innerB, filterBlocked, EncoderId::EC11E2_ENC1);
+    processI2CEncoder(m_ec11e2Enc2State, enc2_outerA, enc2_outerB, filterBlocked, EncoderId::EC11E2_ENC2);
 
     // Process EC11E #1 encoders (AF/RF Gain)
     const bool afBlocked = m_afSwitch.isPressed() && m_afSwitch.changedWithin(SWITCH_ROTATION_DEBOUNCE_US, now);
-    processI2CEncoder(m_rfGainState, enc1_innerA, enc1_innerB, false, EncoderId::RF_GAIN);
-    processI2CEncoder(m_afGainState, enc1_outerA, enc1_outerB, afBlocked, EncoderId::AF_GAIN);
+    processI2CEncoder(m_rfGainState, enc1_outerA, enc1_outerB, false, EncoderId::RF_GAIN);
+    processI2CEncoder(m_afGainState, enc1_innerA, enc1_innerB, afBlocked, EncoderId::AF_GAIN);
 }
 
 void MultiEncoderHandler::processI2CEncoder(I2CEncoderState &state, bool pinA, bool pinB, bool blocked,
@@ -487,7 +487,7 @@ void MultiEncoderHandler::configureDefaultCallbacks()
         }
 
         case EncoderId::EC11E2_ENC1: {
-            // EC11E #2 Encoder 1 (Outer shaft): RIT/XIT offset while one of them is on, else
+            // EC11E #2 Encoder 1 (Inner shaft): RIT/XIT offset while one of them is on, else
             // High Cut (LSB/USB/FM/AM) or IF Shift (CW/CW-R)
             if (shiftTunesOffset(state)) {
                 m_radioManager->adjustRitXit(static_cast<int>(delta));
@@ -514,7 +514,7 @@ void MultiEncoderHandler::configureDefaultCallbacks()
         }
 
         case EncoderId::EC11E2_ENC2: {
-            // EC11E #2 Encoder 2 (Inner shaft): Low Cut (LSB/USB/FM/AM) or Filter Width (CW/FSK)
+            // EC11E #2 Encoder 2 (Outer shaft): Low Cut (LSB/USB/FM/AM) or Filter Width (CW/FSK)
             const int currentMode = state.vfo.mode.load();
 
             if (hasCutFilters(currentMode)) {
@@ -564,7 +564,7 @@ void MultiEncoderHandler::configureDefaultCallbacks()
 
         switch (encoderId) {
         case EncoderId::AF_GAIN: {
-            // AF Gain switch: mute/unmute audio (PCB has switch on outer/AF shaft, non-standard wiring)
+            // AF Gain switch: mute/unmute audio (PCB has switch on inner/AF shaft)
             // Record timestamp of switch press to guard against accidental rotation
             m_afGainSwitchPressTime.store(esp_timer_get_time());
 
@@ -589,7 +589,7 @@ void MultiEncoderHandler::configureDefaultCallbacks()
 
         case EncoderId::RF_GAIN:
             ESP_LOGI(TAG, "RF_GAIN switch pressed");
-            // RF Gain encoder has no switch on this PCB (non-standard wiring)
+            // RF Gain encoder has no switch on this PCB
             break;
 
         case EncoderId::MULTI_KNOB: {
@@ -610,8 +610,8 @@ void MultiEncoderHandler::configureDefaultCallbacks()
             break;
 
         case EncoderId::EC11E2_ENC2:
-            // EC11E #2 Encoder 2: No switch (inner shaft - non-standard wiring)
-            ESP_LOGW(TAG, "EC11E2_ENC2 switch event (unexpected - inner shaft has no switch on this PCB)");
+            // EC11E #2 Encoder 2: No switch (outer shaft)
+            ESP_LOGW(TAG, "EC11E2_ENC2 switch event (unexpected - outer shaft has no switch on this PCB)");
             break;
 
         default:
