@@ -147,6 +147,61 @@ void test_ownership_timeout_boundaries()
     TEST_ASSERT_FALSE_MESSAGE(tx.isTimedOut(T0 - 1), "a clock reading older than the activation must not wrap");
 }
 
+void test_ownership_keyed_at_the_radio_lasts_while_reported()
+{
+    TransmitOwnership tx;
+    constexpr uint64_t POLL_US = 500'000;
+    uint64_t now = T0;
+    for (; now < T0 + TransmitOwnership::TIMEOUT_US * 4; now += POLL_US) {
+        tx.onRadioReportedTx(now);
+        TEST_ASSERT_FALSE(tx.isTimedOut(now + POLL_US));
+    }
+    const uint64_t last = now - POLL_US;
+    TEST_ASSERT_FALSE(tx.isTimedOut(last + TransmitOwnership::TIMEOUT_US));
+    TEST_ASSERT_TRUE_MESSAGE(tx.isTimedOut(last + TransmitOwnership::TIMEOUT_US + 1), "the radio is silent");
+    TEST_ASSERT_TRUE(tx.snapshot().sinceUs == T0);
+}
+
+void test_ownership_commanded_tx_is_limited_whatever_the_radio_reports()
+{
+    TransmitOwnership tx;
+    const uint64_t end = T0 + TransmitOwnership::TIMEOUT_US + 1;
+    TEST_ASSERT_TRUE(tx.tryAcquire(CommandSource::Panel, T0));
+    tx.onRadioSentTx(T0 + 100'000, TransmitMode::Send); // The radio echoes our TX0;
+    TEST_ASSERT_TRUE(tx.owner() == CommandSource::Remote);
+    TEST_ASSERT_TRUE_MESSAGE(tx.snapshot().sinceUs == T0, "the echo must not restart the timeout");
+    tx.onRadioReportedTx(end);
+    TEST_ASSERT_TRUE(tx.isTimedOut(end));
+
+    // Released here, but RX; got lost: the radio still transmits, so it is limited again
+    TEST_ASSERT_TRUE(tx.forceRelease());
+    tx.onRadioReportedTx(end);
+    TEST_ASSERT_FALSE(tx.isTimedOut(end));
+    const uint64_t second_end = end + TransmitOwnership::TIMEOUT_US + 1;
+    tx.onRadioReportedTx(second_end);
+    TEST_ASSERT_TRUE(tx.isTimedOut(second_end));
+
+    // After RX from the radio the next one keyed at the radio is not ours
+    tx.onRadioReportedRx();
+    tx.onRadioSentTx(second_end, TransmitMode::Send);
+    const uint64_t later = second_end + TransmitOwnership::TIMEOUT_US * 2;
+    tx.onRadioReportedTx(later);
+    TEST_ASSERT_FALSE(tx.isTimedOut(later));
+}
+
+void test_ownership_confirmed_by_fresh_reports_only()
+{
+    TransmitOwnership tx;
+    TEST_ASSERT_TRUE(tx.tryAcquire(CommandSource::UsbCdc0, T0));
+    TEST_ASSERT_FALSE_MESSAGE(tx.isConfirmedByRadio(T0), "our own command is no report");
+    tx.onRadioReportedTx(T0 + 1);
+    TEST_ASSERT_TRUE(tx.isConfirmedByRadio(T0)); // The clock was read before the report
+    TEST_ASSERT_TRUE(tx.isConfirmedByRadio(T0 + 1 + TransmitOwnership::REPORT_FRESH_US));
+    TEST_ASSERT_FALSE(tx.isConfirmedByRadio(T0 + 2 + TransmitOwnership::REPORT_FRESH_US));
+    tx.onRadioReportedRx();
+    TEST_ASSERT_FALSE(tx.isConfirmedByRadio(T0 + 1));
+}
+
 void test_ownership_owner_exists_exactly_while_transmitting()
 {
     TransmitOwnership tx;
@@ -261,6 +316,9 @@ extern "C" void run_transmit_control_tests(void)
     RUN_TEST(test_ownership_radio_tx_keeps_existing_owner);
     RUN_TEST(test_ownership_radio_rx_reports_and_clears);
     RUN_TEST(test_ownership_timeout_boundaries);
+    RUN_TEST(test_ownership_keyed_at_the_radio_lasts_while_reported);
+    RUN_TEST(test_ownership_commanded_tx_is_limited_whatever_the_radio_reports);
+    RUN_TEST(test_ownership_confirmed_by_fresh_reports_only);
     RUN_TEST(test_ownership_owner_exists_exactly_while_transmitting);
     RUN_TEST(test_source_log_id);
     RUN_TEST(test_lease_free_lease_is_granted);

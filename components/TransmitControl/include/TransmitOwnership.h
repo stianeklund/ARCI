@@ -25,12 +25,19 @@ constexpr int sourceLogId(const std::optional<CommandSource> source)
  * a reader never mixes two transmissions. isTransmitting() is the one lock-free read;
  * it is written only under the mutex. Task context only, never from an ISR.
  *
- * The radio is the authority. onRadioReportedTx() and onRadioReportedRx() apply its
- * IF P8 reports under the same mutex as local acquire/release and the tx_timeout task.
+ * The radio is the authority. onRadioReportedTx(), onRadioSentTx() and onRadioReportedRx()
+ * apply its reports under the same mutex as local acquire/release and the tx_timeout task.
+ *
+ * The time limit covers a transmission ARCI commanded. One keyed at the radio (MIC PTT, a
+ * Remoterig) is not ours to end: RX; does not open that contact. It lasts as long as the
+ * radio keeps reporting TX.
  */
 class TransmitOwnership {
 public:
     static constexpr uint64_t TIMEOUT_US = uint64_t{30} * 1000 * 1000;
+    // A TX report older than this says nothing about now. IF; is polled every 500 ms
+    // while transmitting, so a few lost answers fit in.
+    static constexpr uint64_t REPORT_FRESH_US = uint64_t{3} * 1000 * 1000;
 
     struct Snapshot {
         bool transmitting;
@@ -56,14 +63,23 @@ public:
     // Ends TX whoever owns it. False when not transmitting.
     bool forceRelease();
 
-    // The radio reports TX (IF P8=1). Without an owner the radio was keyed externally
-    // (e.g. MIC PTT): Remote takes TX so the timeout covers it. An existing owner is kept.
+    // The radio reports TX (IF P8=1). Without an owner Remote takes TX. An existing owner
+    // is kept.
     void onRadioReportedTx(uint64_t nowUs);
 
-    // The radio reports RX (IF P8=0). Ends TX if it was active.
+    // The radio sent TX by itself (TXn;). Remote takes TX. A transmission that is on goes
+    // on: its start and its time limit stay.
+    void onRadioSentTx(uint64_t nowUs, TransmitMode mode);
+
+    // The radio reports RX (IF P8=0 or RX;). Ends TX if it was active.
     RxReport onRadioReportedRx();
 
+    // Commanded by ARCI: TIMEOUT_US after the start. Keyed at the radio: TIMEOUT_US after
+    // the last report of it, so only when the radio no longer answers.
     bool isTimedOut(uint64_t nowUs) const;
+
+    // The radio itself reported TX just now.
+    bool isConfirmedByRadio(uint64_t nowUs) const;
     bool isTransmitting() const { return transmitting_.load(std::memory_order_acquire); }
     std::optional<CommandSource> owner() const;
     Snapshot snapshot() const;
@@ -77,6 +93,10 @@ private:
     std::optional<CommandSource> owner_;
     TransmitMode mode_{TransmitMode::Send};
     uint64_t activationUs_{0};
+    uint64_t reportedUs_{0}; // Last TX report of the radio, 0 for none in this transmission
+    // A source of ours sent TX and the radio has not reported RX since. Outlives the owner:
+    // a TX that comes back after a lost RX; is limited again.
+    bool commanded_{false};
 };
 
 } // namespace radio

@@ -83,7 +83,9 @@ Pure decision logic is in small lock-free classes that unit tests call directly.
   radio_task). It only calls `NvsManager::requestTunerBandSave()` (a notification bit);
   the `nvs_save` worker reads the latest masks and commits. Requests made before the
   worker runs fold into one commit.
-- **TxSafetyMonitor.** `tx_timeout` (1 s): force-releases a timed-out TX and sends RX
+- **TxSafetyMonitor.** `tx_timeout` (1 s): a TX that ARCI commanded is ended after
+  30 s with RX;, repeated until the radio reports RX. A TX keyed at the radio (MIC PTT, a
+  Remoterig) has no limit. If the radio does not answer, TX is force-released and RX sent
   through the panel handler, with a direct urgent RX as fallback; clears a stale
   `isTuning`; polls `IF;` every 500 ms while transmitting. Optional `keepalive`
   (`CONFIG_RADIOCORE_MANUAL_KEEPALIVE`): PS1; every 5 s while on and not transmitting.

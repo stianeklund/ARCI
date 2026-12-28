@@ -31,6 +31,11 @@ bool TransmitOwnership::tryAcquire(const CommandSource source, const uint64_t no
         mode_ = *mode;
     }
     owner_ = source;
+    if (source == CommandSource::Remote) {
+        reportedUs_ = nowUs;
+    } else {
+        commanded_ = true;
+    }
     transmitting_.store(true, std::memory_order_release);
     return true;
 }
@@ -62,6 +67,7 @@ bool TransmitOwnership::forceRelease()
 void TransmitOwnership::onRadioReportedTx(const uint64_t nowUs)
 {
     RtosLockGuard<RtosMutex> lock(mutex_);
+    reportedUs_ = nowUs;
     if (owner_) {
         return;
     }
@@ -72,11 +78,27 @@ void TransmitOwnership::onRadioReportedTx(const uint64_t nowUs)
     transmitting_.store(true, std::memory_order_release);
 }
 
+void TransmitOwnership::onRadioSentTx(const uint64_t nowUs, const TransmitMode mode)
+{
+    RtosLockGuard<RtosMutex> lock(mutex_);
+    if (owner_ != CommandSource::Remote) {
+        ESP_LOGI(TAG, "Radio sent TX: source %d -> Remote", sourceLogId(owner_));
+    }
+    if (!owner_) {
+        activationUs_ = nowUs;
+    }
+    owner_ = CommandSource::Remote;
+    mode_ = mode;
+    reportedUs_ = nowUs;
+    transmitting_.store(true, std::memory_order_release);
+}
+
 TransmitOwnership::RxReport TransmitOwnership::onRadioReportedRx()
 {
     RtosLockGuard<RtosMutex> lock(mutex_);
     const RxReport report{owner_.has_value(), owner_};
     clearLocked();
+    commanded_ = false;
     return report;
 }
 
@@ -84,6 +106,13 @@ bool TransmitOwnership::isTimedOut(const uint64_t nowUs) const
 {
     RtosLockGuard<RtosMutex> lock(mutex_);
     return isTimedOutLocked(nowUs);
+}
+
+bool TransmitOwnership::isConfirmedByRadio(const uint64_t nowUs) const
+{
+    RtosLockGuard<RtosMutex> lock(mutex_);
+    // A report newer than the caller's clock reading is fresh.
+    return reportedUs_ != 0 && (nowUs <= reportedUs_ || nowUs - reportedUs_ <= REPORT_FRESH_US);
 }
 
 std::optional<CommandSource> TransmitOwnership::owner() const
@@ -102,7 +131,8 @@ bool TransmitOwnership::isTimedOutLocked(const uint64_t nowUs) const
 {
     // nowUs can be older than the activation when a caller sampled the clock before
     // another task acquired TX; that transmission has not timed out.
-    return owner_ && nowUs > activationUs_ && nowUs - activationUs_ > TIMEOUT_US;
+    const uint64_t sinceUs = commanded_ ? activationUs_ : reportedUs_;
+    return owner_ && nowUs > sinceUs && nowUs - sinceUs > TIMEOUT_US;
 }
 
 void TransmitOwnership::clearLocked()
@@ -110,6 +140,7 @@ void TransmitOwnership::clearLocked()
     owner_.reset();
     mode_ = TransmitMode::Send;
     activationUs_ = 0;
+    reportedUs_ = 0;
     transmitting_.store(false, std::memory_order_release);
 }
 

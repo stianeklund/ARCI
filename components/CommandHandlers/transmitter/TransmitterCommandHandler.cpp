@@ -206,15 +206,7 @@ bool TransmitterCommandHandler::handleTX(const RadioCommand &command, ISerialCha
 
             ESP_LOGW(TAG, "TXMON: radio asserted TX (mode=%d); monitoring outbound CAT", mode);
 
-            // Force acquire TX ownership for "Remote" source when radio reports TX
-            // This ensures the radio always has control when it's actually transmitting
-            if (!state.transmitOwnership.tryAcquire(CommandSource::Remote, currentTime,
-                                                    static_cast<TransmitMode>(mode))) {
-                // If we can't acquire (someone else owns), force release and try again
-                ESP_LOGW(TAG, "Radio TX answer: forcing release of current ownership");
-                state.transmitOwnership.forceRelease();
-                state.transmitOwnership.tryAcquire(CommandSource::Remote, currentTime, static_cast<TransmitMode>(mode));
-            }
+            state.transmitOwnership.onRadioSentTx(currentTime, static_cast<TransmitMode>(mode));
 
             ESP_LOGD(TAG, "Updated TX mode from radio: %d", mode);
 
@@ -312,7 +304,7 @@ bool TransmitterCommandHandler::handleRX(const RadioCommand &command, ISerialCha
         ESP_LOGV(TAG, "RX read from radio: confirming RX state");
 
         // Force release TX ownership when radio confirms RX
-        if (state.transmitOwnership.forceRelease()) {
+        if (state.transmitOwnership.onRadioReportedRx().wasTransmitting) {
             ESP_LOGI(TAG, "RX STATE: Confirmed RX mode from radio - TX ownership force released");
         }
 
@@ -329,7 +321,7 @@ bool TransmitterCommandHandler::handleRX(const RadioCommand &command, ISerialCha
         // The radio is the ultimate authority for TX/RX state
         ESP_LOGV(TAG, "RX answer from radio; routing to AI-enabled interfaces");
 
-        if (state.transmitOwnership.forceRelease()) {
+        if (state.transmitOwnership.onRadioReportedRx().wasTransmitting) {
             ESP_LOGI(TAG, "RX ANSWER: TX ownership force released due to radio RX answer");
 
             // Invalidate IF cache so next query rebuilds with updated TX/RX state

@@ -77,8 +77,16 @@ void TxSafetyMonitor::recoverTxTimeout(const uint64_t nowUs, const char *who)
     if (!state.transmitOwnership.isTimedOut(nowUs)) {
         return;
     }
-    ESP_LOGW(TAG, "TX timeout detected by %s (owner: %d), force releasing TX", who,
+    ESP_LOGW(TAG, "TX timeout detected by %s (owner: %d), ending TX", who,
              sourceLogId(state.transmitOwnership.owner()));
+    if (state.transmitOwnership.isConfirmedByRadio(nowUs)) {
+        // The radio answers, so it tells when it receives, by RX; or to the IF; poll, and
+        // that is what the clients are told. Until then this repeats on every tick.
+        if (!radioTx_.sendUrgent("RX;")) {
+            ESP_LOGE(TAG, "TX timeout recovery (%s): RX; not delivered, trying again", who);
+        }
+        return;
+    }
     if (!state.transmitOwnership.forceRelease()) {
         return;
     }

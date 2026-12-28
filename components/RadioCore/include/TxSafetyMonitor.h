@@ -14,9 +14,10 @@ class RadioTxScheduler;
      * @brief TX watchdogs: TX timeout recovery, stuck-tuning backstop, IF polling while
      *        transmitting, and the optional manual PS1 keepalive.
      *
-     * tx_timeout (1 s tick): a TX held past its timeout is force-released and the radio
-     * is sent RX through the panel handler (urgent path), with a direct urgent RX as the
-     * fallback. A stale vfoKnobActive flag is cleared (shouldClearStuckTuning). While
+     * tx_timeout (1 s tick): for a TX held past its timeout the radio is sent RX (urgent
+     * path), again on every tick while it still reports TX; clients see RX when the radio
+     * reports it. If the radio does not answer, TX is force-released and RX goes through
+     * the panel handler, with a direct urgent RX as the fallback. A stale vfoKnobActive flag is cleared (shouldClearStuckTuning). While
      * transmitting, IF; is polled every 500 ms unless a fresh IF answer exists, so the
      * RX transition is seen.
      *
@@ -60,8 +61,7 @@ private:
     static void keepaliveTask(void *pvParameters);
     [[noreturn]] void keepaliveLoop();
 
-    // Force-releases a timed-out TX and returns the radio to RX. who names the
-    // calling task in the log.
+    // Returns the radio to RX after a timed-out TX. who names the calling task in the log.
     void recoverTxTimeout(uint64_t nowUs, const char *who);
 
     RadioManager &rm_;
