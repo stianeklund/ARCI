@@ -47,7 +47,7 @@ private:
 
     // AN command parsing (P1P2P3 format)
     struct ANParams {
-        int mainAnt; // P1: Main antenna (1=ANT1, 2=ANT2, 9=no change)
+        int mainAnt; // P1: Main antenna (1=ANT1, 2=ANT2, 9=no change). Kenwood's reference says 0 and 1, the radio does not
         int rxAnt;   // P2: RX antenna (0=OFF, 1=ON, 9=no change)
         int drvOut;  // P3: Drive out (0=OFF, 1=ON, 9=no change)
         bool valid;

@@ -45,7 +45,7 @@ inline constexpr std::array<Form, 3> AI_FORMS{{
 
 // AN
 inline constexpr std::array<ParamSpec, 3> AN_PARAMS{{
-    {"P1", ParamType::Enum, 1, 1, 0, 0, "019"},
+    {"P1", ParamType::Enum, 1, 1, 0, 0, "129"},
     {"P2", ParamType::Enum, 1, 1, 0, 0, "019"},
     {"P3", ParamType::Enum, 1, 1, 0, 0, "019"},
 }};

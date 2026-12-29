@@ -127,7 +127,10 @@ bool AntennaCommandHandler::handleAN(const RadioCommand &command, ISerialChannel
         if (drvOut != 9) {
             state.tx.drvOut.store(drvOut == 1, std::memory_order_relaxed);
         }
-        state.commandCache.record("AN", esp_timer_get_time());
+        // A set with "no change" before the first answer: the antenna is still not known, so AN; has to ask the radio
+        if (state.rx.mainAntenna != 0) {
+            state.commandCache.record("AN", esp_timer_get_time());
+        }
 
         ESP_LOGD(TAG, "Set AN: MainAnt=%d, RxAnt=%d, DrvOut=%d", mainAnt, rxAnt, drvOut);
 
@@ -148,19 +151,17 @@ bool AntennaCommandHandler::handleAN(const RadioCommand &command, ISerialChannel
         return false;
 
     case CommandType::Answer: {
-        if (auto [mainAnt, rxAnt, drvOut, valid] = parseANParams(command); valid) {
-            if (mainAnt != 9) {
-                state.rx.mainAntenna = mainAnt; // Store antenna number directly
-            }
-            if (rxAnt != 9) {
-                state.rx.rxAnt.store(rxAnt == 1, std::memory_order_relaxed);
-            }
-            if (drvOut != 9) {
-                state.tx.drvOut.store(drvOut == 1, std::memory_order_relaxed);
-            }
-            state.commandCache.record("AN", esp_timer_get_time());
-            ESP_LOGD(TAG, "Updated AN from radio");
+        const auto [mainAnt, rxAnt, drvOut, valid] = parseANParams(command);
+        // The state is not the answer then: sending it would tell the clients an old antenna
+        if (!valid || mainAnt == 9 || rxAnt == 9 || drvOut == 9) {
+            ESP_LOGW(TAG, "Unexpected AN answer from the radio: %s", command.originalMessage.c_str());
+            return false;
         }
+        state.rx.mainAntenna = mainAnt;
+        state.rx.rxAnt.store(rxAnt == 1, std::memory_order_relaxed);
+        state.tx.drvOut.store(drvOut == 1, std::memory_order_relaxed);
+        state.commandCache.record("AN", esp_timer_get_time());
+        ESP_LOGD(TAG, "Updated AN from radio");
 
         // Route via unified policy
         {
@@ -212,8 +213,8 @@ AntennaCommandHandler::ANParams AntennaCommandHandler::parseANParams(const Radio
     result.rxAnt = paramStr[1] - '0';
     result.drvOut = paramStr[2] - '0';
 
-    // Validate ranges (0-1 for main antenna per JSON spec, 0-1 or 9 for others)
-    if (((result.mainAnt >= 0 && result.mainAnt <= 1) || result.mainAnt == 9) &&
+    // Validate ranges (1-2 or 9 for the main antenna, 0-1 or 9 for the others)
+    if (((result.mainAnt >= 1 && result.mainAnt <= 2) || result.mainAnt == 9) &&
         ((result.rxAnt >= 0 && result.rxAnt <= 1) || result.rxAnt == 9) &&
         ((result.drvOut >= 0 && result.drvOut <= 1) || result.drvOut == 9)) {
         result.valid = true;
