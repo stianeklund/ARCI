@@ -978,21 +978,23 @@ bool UICommandHandler::handleUITL(const RadioCommand &cmd, ISerialChannel &usbSe
 
 bool UICommandHandler::handleUISN(const RadioCommand &cmd, RadioManager &rm) const
 {
-    // UISN: the settings of the display are open
-    // Format: UISN1; when they open and about every 2 s after that, UISN0; when they close
+    // UISN: what the SHIFT/WIDTH knob works on at the display
+    // Format: UISN1; settings, UISN2; a strip, when it opens and about every 2 s after that.
+    // UISN0; when it closes
     if (!isSet(cmd)) {
         return false;
     }
     if (cmd.source != CommandSource::Display) {
-        ESP_LOGW(TAG, "UISN set refused: only the display knows whether its settings are open");
+        ESP_LOGW(TAG, "UISN set refused: only the display knows what it has open");
         return false;
     }
     const std::string value = getStringParam(cmd, 0);
-    if (value != "0" && value != "1") {
-        ESP_LOGW(TAG, "Invalid UISN value: '%s' (must be 0 or 1)", value.c_str());
+    if (value != "0" && value != "1" && value != "2") {
+        ESP_LOGW(TAG, "Invalid UISN value: '%s' (must be 0 to 2)", value.c_str());
         return false;
     }
-    rm.setDisplaySettingsOpen(value == "1");
+    using KnobUse = DisplaySink::KnobUse;
+    rm.setDisplayKnobUse(value == "1" ? KnobUse::Settings : value == "2" ? KnobUse::Strip : KnobUse::None);
     return true; // No answer: the display repeats it anyway
 }
 

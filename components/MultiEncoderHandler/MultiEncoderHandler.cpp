@@ -342,13 +342,24 @@ bool MultiEncoderHandler::draggedAlong(const EncoderId encoderId)
     return false;
 }
 
-void MultiEncoderHandler::turnSettings(const EncoderId encoderId, const int32_t delta)
+void MultiEncoderHandler::turnAtDisplay(const EncoderId encoderId, const int32_t delta)
 {
     using KnobEvent = radio::DisplaySink::KnobEvent;
     if (draggedAlong(encoderId)) {
         return;
     }
     m_radioManager->sendDisplayKnob(encoderId == EncoderId::EC11E2_ENC1 ? KnobEvent::Shift : KnobEvent::Width, delta);
+}
+
+// Whether a click of this half of the SHIFT/WIDTH knob goes to the display. The level that belongs
+// to an open strip is a value popup here, so SHIFT turns it as always.
+bool MultiEncoderHandler::worksAtDisplay(const EncoderId encoderId) const
+{
+    using KnobUse = radio::DisplaySink::KnobUse;
+    const KnobUse use = m_radioManager->displayKnobUse();
+    const bool turnsLevel =
+        use == KnobUse::Strip && encoderId == EncoderId::EC11E2_ENC1 && m_radioManager->isMultiOpen();
+    return use != KnobUse::None && !turnsLevel;
 }
 
 // The caller holds the dispatch lock, as in the callbacks below.
@@ -405,9 +416,9 @@ void MultiEncoderHandler::configureDefaultCallbacks()
 
         // The settings of the display work without the radio. The display wakes itself, so
         // that the click that wakes it changes nothing.
-        if (isFilterKnob(encoderId) && m_radioManager->displaySettingsOpen()) {
+        if (isFilterKnob(encoderId) && worksAtDisplay(encoderId)) {
             if (!m_radioManager->getState().panelLock.load(std::memory_order_relaxed)) {
-                turnSettings(encoderId, delta);
+                turnAtDisplay(encoderId, delta);
             }
             return;
         }
@@ -575,7 +586,7 @@ void MultiEncoderHandler::configureDefaultCallbacks()
             return;
         }
 
-        if (isFilterKnob(encoderId) && m_radioManager->displaySettingsOpen()) {
+        if (isFilterKnob(encoderId) && m_radioManager->displayKnobUse() != radio::DisplaySink::KnobUse::None) {
             using KnobEvent = radio::DisplaySink::KnobEvent;
             m_radioManager->sendDisplayKnob(event == PushSwitch::Event::Hold ? KnobEvent::Hold : KnobEvent::Push);
             return;

@@ -83,8 +83,9 @@ public:
      * While the MULTI menu is open (RadioManager::isMultiOpen), SHIFT changes the value and
      * WIDTH picks the item. MULTI_KNOB adjusts and confirms any open popup.
      *
-     * While the settings of the display are open (RadioManager::displaySettingsOpen), SHIFT,
-     * WIDTH and the switch only work there, also with the radio off.
+     * While the display has its settings or a strip open (RadioManager::displayKnobUse), SHIFT,
+     * WIDTH and the switch only work there, also with the radio off. In a strip SHIFT still
+     * turns a popup that is open here.
      */
     void configureDefaultCallbacks();
 
@@ -195,7 +196,8 @@ private:
     void processI2CEncoder(I2CEncoderState &state, bool pinA, bool pinB, bool blocked, EncoderId encoderId);
     bool draggedAlong(EncoderId encoderId);
     void turnMultiMenu(EncoderId encoderId, int32_t delta);
-    void turnSettings(EncoderId encoderId, int32_t delta);
+    bool worksAtDisplay(EncoderId encoderId) const;
+    void turnAtDisplay(EncoderId encoderId, int32_t delta);
     void pushFilterKnob(PushSwitch::Event event);
     int8_t decodeQuadrature(uint8_t oldState, uint8_t newState);
     uint8_t updateAccelBand(I2CEncoderState &state, int64_t now);

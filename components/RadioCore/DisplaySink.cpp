@@ -108,12 +108,16 @@ void DisplaySink::setCommunicationEnabled(const bool enabled)
     }
 }
 
-void DisplaySink::setSettingsOpen(const bool open, const uint64_t nowUs)
+void DisplaySink::setKnobUse(const KnobUse use, const uint64_t nowUs)
 {
-    const bool wasOpen = settingsOpen(nowUs);
-    settingsOpenUntilUs_.store(open ? nowUs + SETTINGS_LEASE_US : 0, std::memory_order_relaxed);
-    if (open != wasOpen) {
-        ESP_LOGI(TAG, "UISN: SHIFT/WIDTH knob is for the %s", open ? "display settings" : "filter");
+    const KnobUse before = knobUse(nowUs);
+    knobUse_.store(use, std::memory_order_relaxed);
+    knobUseUntilUs_.store(use == KnobUse::None ? 0 : nowUs + KNOB_LEASE_US, std::memory_order_release);
+    if (use != before) {
+        ESP_LOGI(TAG, "UISN: SHIFT/WIDTH knob is for the %s",
+                 use == KnobUse::Settings ? "display settings"
+                 : use == KnobUse::Strip  ? "open strip of the display"
+                                          : "filter");
     }
 }
 

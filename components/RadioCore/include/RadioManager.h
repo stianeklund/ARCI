@@ -261,14 +261,14 @@ public:
     // UIDE: whether the display accepts frames (UIDE0 drops all but the UIDE answer).
     bool displayCommunicationEnabled() const { return displaySink_.communicationEnabled(); }
     void setDisplayCommunicationEnabled(const bool enabled) { displaySink_.setCommunicationEnabled(enabled); }
-    // UISN: while the display's settings are open, the SHIFT/WIDTH knob works there.
-    void setDisplaySettingsOpen(const bool open, const uint64_t nowUs = esp_timer_get_time())
+    // UISN: while the display has its settings or a strip open, the SHIFT/WIDTH knob works there.
+    void setDisplayKnobUse(const DisplaySink::KnobUse use, const uint64_t nowUs = esp_timer_get_time())
     {
-        displaySink_.setSettingsOpen(open, nowUs);
+        displaySink_.setKnobUse(use, nowUs);
     }
-    bool displaySettingsOpen(const uint64_t nowUs = esp_timer_get_time()) const
+    DisplaySink::KnobUse displayKnobUse(const uint64_t nowUs = esp_timer_get_time()) const
     {
-        return displaySink_.settingsOpen(nowUs);
+        return displaySink_.knobUse(nowUs);
     }
     void sendDisplayKnob(const DisplaySink::KnobEvent event, const int32_t delta = 0)
     {
