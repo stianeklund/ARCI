@@ -70,13 +70,16 @@ MULTI_KNOB adjusts any open value popup, and its switch closes it.
 - For 300 ms after a click of one half the other half is ignored, as the two can drag each
   other along. Both are ignored while the knob is pushed down.
 
-### Settings of the display on the SHIFT/WIDTH knob
+### The display on the SHIFT/WIDTH knob
 
-While the settings of ARCI-Display are open the knob works there, also with the radio off. The
-display then draws the bar that shows where the knob is and decides what each event does.
+While the settings or a strip (the choices of NR, MODE and so on) of ARCI-Display are open the knob
+works there, also with the radio off. The display then draws the bar that shows where the knob is and
+decides what each event does.
 
-- The display sends `UISN1;` when its settings open and about every 2 s after that, and `UISN0;`
-  when they close. After 5 s without `UISN1;` the knob is the filter again.
+- The display sends `UISN1;` when its settings open, or `UISN2;` when a strip opens, and again about
+  every 2 s, and `UISN0;` when it closes. After 5 s without them the knob is the filter again.
+- In a strip SHIFT still turns a value that is open here, such as the NR level. The display opens the
+  one that belongs to the strip. Without an open value SHIFT goes to the display too.
 - ARCI sends `UIKNW+1;` or `UIKNW-1;` for WIDTH, `UIKNS+1;` or `UIKNS-1;` for SHIFT (1 to 9 clicks),
   `UIKNP;` for a push and `UIKNH;` for a hold of 0.5 s. These also pass while `UIDE0` is in force.
 - The panel lock blocks the knob here too.

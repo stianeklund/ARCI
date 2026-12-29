@@ -32,8 +32,9 @@ namespace radio {
      * - UIKS: Keying Speed UI (slider for KS command, 4-60 WPM)
      * - UIFF: IF-filter follow on Split+CW toggle (0=OFF, 1=ON)
      * - UITL: TX time limit in seconds (030-600). Only the display sets it, anyone may ask
-     * - UISN: The settings of the display are open (0/1, from the display only, no answer).
-     *   The SHIFT/WIDTH knob then works there, sent as UIKN (RadioManager::sendDisplayKnob)
+     * - UISN: The display has its settings (1), a strip (2) or neither (0) open. From the
+     *   display only, no answer. The SHIFT/WIDTH knob then works there, sent as UIKN
+     *   (RadioManager::sendDisplayKnob)
      *
      * A bare UICG;, UIRL;, UIRS;, UINL; or UINF; from the display also opens that control
      * on the MULTI knob when the radio is in a state that allows it. Otherwise, and for

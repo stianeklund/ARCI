@@ -99,7 +99,7 @@ Pure decision logic is in small lock-free classes that unit tests call directly.
 - **DisplaySink.** An `ISerialChannel` in front of the display UART. Every display write
   uses it: `sendToDisplay`, `sendToSource(Display)`, and the display `CATHandler`, which
   replies through `displayChannel()`. **R9.** While `UIDE0` is in force every frame is
-  dropped; only the UIDE answer (`sendDisplayCommsReply`) and the settings knob
+  dropped; only the UIDE answer (`sendDisplayCommsReply`) and the SHIFT/WIDTH knob
   (`sendDisplayKnob`) pass. A frame that does not
   arrive rolls back its display dedup slot. Also the UIPS wake/query policy
   (`signalUserActivity`).

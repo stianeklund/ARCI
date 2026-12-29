@@ -1,8 +1,8 @@
 /**
  * @file test_multi_menu_knob.cpp
  * @brief The MULTI menu on the SHIFT/WIDTH knob: SHIFT changes the value, WIDTH picks the
- *        item, a push opens and closes. Also SHIFT as the RIT/XIT control, and the whole
- *        knob in the settings of the display.
+ *        item, a push opens and closes. Also SHIFT as the RIT/XIT control, and the
+ *        knob in the settings and the strips of the display.
  *
  * Drives the real default callbacks (configureDefaultCallbacks).
  */
@@ -503,7 +503,9 @@ void test_shift_stays_the_filter_during_a_scan()
     TEST_ASSERT_TRUE(f.sent("SH06;"));
 }
 
-// === The settings of the display ===
+// === The settings and the strips of the display ===
+
+using KnobUse = radio::DisplaySink::KnobUse;
 
 // A frame from the display, through its own CAT handler as in the firmware.
 void fromDisplay(const KnobFixture &f, const char *frame)
@@ -599,26 +601,75 @@ void test_settings_knob_respects_the_panel_lock()
     TEST_ASSERT_TRUE(f.display->sentMessages.empty() && f.radioSerial->sentMessages.empty());
 }
 
+// NR, NB and so on opened by touch. WIDTH chooses there, SHIFT turns the level that ARCI has open.
+void test_knob_works_in_an_open_strip_of_the_display()
+{
+    KnobFixture f(USB_MODE);
+    f.openAt(UIControl::Power);
+    fromDisplay(f, "UISN2;");
+    TEST_ASSERT_TRUE_MESSAGE(f.display->sentMessages.empty() && f.radioSerial->sentMessages.empty(), "no answer");
+    f.click(WIDTH, 1);
+    expectOnlyShown(f, "UIKNW+1;");
+    f.expectOpen(UIControl::Power, "WIDTH takes no other item");
+    f.click(SHIFT, 1);
+    TEST_ASSERT_EQUAL_MESSAGE(51, f.value(), "SHIFT turns the level");
+    TEST_ASSERT_FALSE(f.shown("UIKNS+1;"));
+    f.clear();
+    Access::rotate(*f.encoder, WIDTH, 1);
+    TEST_ASSERT_TRUE_MESSAGE(f.display->sentMessages.empty(), "WIDTH dragged along with SHIFT");
+    f.push();
+    expectOnlyShown(f, "UIKNP;");
+    f.expectOpen(UIControl::Power, "the display closes it");
+    Access::holdFilterKnob(*f.encoder);
+    expectOnlyShown(f, "UIKNH;");
+
+    f.rm->exitUIMode(false);
+    f.clear();
+    f.click(SHIFT, 1);
+    expectOnlyShown(f, "UIKNS+1;"); // Without a level the display decides, and the filter stays as it is
+
+    fromDisplay(f, "UISN0;");
+    f.click(WIDTH, 1);
+    TEST_ASSERT_FALSE(f.shown("UIKNW+1;"));
+    TEST_ASSERT_TRUE_MESSAGE(f.sentPrefix("SL"), "closed: the filter again");
+}
+
+void test_strip_knob_respects_the_panel_lock()
+{
+    KnobFixture f(USB_MODE);
+    f.openAt(UIControl::Power);
+    fromDisplay(f, "UISN2;");
+    f.rm->getState().panelLock.store(true);
+    f.click(WIDTH, 1);
+    f.click(SHIFT, 1);
+    f.push();
+    TEST_ASSERT_TRUE(f.display->sentMessages.empty() && f.radioSerial->sentMessages.empty());
+    TEST_ASSERT_EQUAL(50, f.value());
+}
+
 // The display restarted or its cable came loose.
 void test_a_silent_display_loses_the_knob()
 {
     KnobFixture f(USB_MODE);
     const uint64_t now = esp_timer_get_time();
-    f.rm->setDisplaySettingsOpen(true, now);
-    TEST_ASSERT_TRUE(f.rm->displaySettingsOpen(now + radio::DisplaySink::SETTINGS_LEASE_US - 1));
-    TEST_ASSERT_FALSE(f.rm->displaySettingsOpen(now + radio::DisplaySink::SETTINGS_LEASE_US));
-    f.rm->setDisplaySettingsOpen(true, now + 4'000'000);
-    TEST_ASSERT_TRUE_MESSAGE(f.rm->displaySettingsOpen(now + 8'000'000), "each UISN1; extends it");
+    for (const KnobUse use : {KnobUse::Settings, KnobUse::Strip}) {
+        f.rm->setDisplayKnobUse(use, now);
+        TEST_ASSERT_TRUE(f.rm->displayKnobUse(now + radio::DisplaySink::KNOB_LEASE_US - 1) == use);
+        TEST_ASSERT_TRUE(f.rm->displayKnobUse(now + radio::DisplaySink::KNOB_LEASE_US) == KnobUse::None);
+        f.rm->setDisplayKnobUse(use, now + 4'000'000);
+        TEST_ASSERT_TRUE_MESSAGE(f.rm->displayKnobUse(now + 8'000'000) == use, "each UISN extends it");
+    }
 }
 
 void test_only_a_valid_uisn_of_the_display_counts()
 {
     KnobFixture f(USB_MODE);
     f.rm->getLocalCATHandler().parseMessage("UISN1;");
-    TEST_ASSERT_FALSE_MESSAGE(f.rm->displaySettingsOpen(), "from USB");
-    for (const char *frame : {"UISN;", "UISN2;", "UISN01;", "UISN+1;"}) {
+    f.rm->getLocalCATHandler().parseMessage("UISN2;");
+    TEST_ASSERT_TRUE_MESSAGE(f.rm->displayKnobUse() == KnobUse::None, "from USB");
+    for (const char *frame : {"UISN;", "UISN3;", "UISN01;", "UISN+1;"}) {
         fromDisplay(f, frame);
-        TEST_ASSERT_FALSE_MESSAGE(f.rm->displaySettingsOpen(), frame);
+        TEST_ASSERT_TRUE_MESSAGE(f.rm->displayKnobUse() == KnobUse::None, frame);
     }
     TEST_ASSERT_TRUE_MESSAGE(f.radioSerial->sentMessages.empty(), "never forwarded to the radio");
 }
@@ -652,6 +703,8 @@ extern "C" void run_multi_menu_knob_tests(void)
     RUN_TEST(test_settings_leave_the_other_knobs_alone);
     RUN_TEST(test_settings_knob_without_radio_or_updates);
     RUN_TEST(test_settings_knob_respects_the_panel_lock);
+    RUN_TEST(test_knob_works_in_an_open_strip_of_the_display);
+    RUN_TEST(test_strip_knob_respects_the_panel_lock);
     RUN_TEST(test_a_silent_display_loses_the_knob);
     RUN_TEST(test_only_a_valid_uisn_of_the_display_counts);
 }

@@ -19,7 +19,7 @@ namespace radio {
      * replies through this channel), UI popups, UIBL, UIPS and the transverter FA/FB
      * refresh. While the display has switched communication off (UIDE0) every frame is
      * dropped. Only the UIDE answer (sendCommsControl()), so the display can read the state
-     * back and switch it on again, and the settings knob (sendKnob()) still reach it.
+     * back and switch it on again, and the knob (sendKnob()) still reach it.
      *
      * A frame that does not reach an attached display (UIDE0 or a UART error) rolls back
      * the display dedup slot ForwardingPolicy committed for it, so the next identical
@@ -32,16 +32,19 @@ namespace radio {
      */
 class DisplaySink final : public ISerialChannel {
 public:
-    // The SHIFT/WIDTH knob in the display's settings.
+    // What the SHIFT/WIDTH knob works on at the display (UISN). In a strip (the choices of NR,
+    // MODE and so on) SHIFT stays here while a value popup is open.
+    enum class KnobUse : uint8_t { None, Settings, Strip };
+    // The SHIFT/WIDTH knob at the display.
     enum class KnobEvent : uint8_t { Width, Shift, Push, Hold };
 
     // While asleep: UIPS1; then UIPS; at most this often.
     static constexpr uint64_t WAKE_DEBOUNCE_US = 100'000;
     // While awake: UIPS; at most this often, so a stale awake flag self-corrects.
     static constexpr uint64_t STATE_QUERY_INTERVAL_US = 15'000'000;
-    // The display repeats UISN1; about every 2 s while its settings are open. Without it the
+    // The display repeats UISN1; or UISN2; about every 2 s while it uses the knob. Without it the
     // knob is the filter again, so a display that restarts or is unplugged cannot keep it.
-    static constexpr uint64_t SETTINGS_LEASE_US = 5'000'000;
+    static constexpr uint64_t KNOB_LEASE_US = 5'000'000;
 
     explicit DisplaySink(RadioState &state) : state_(state) {}
 
@@ -73,9 +76,13 @@ public:
     // UIDE state: false (UIDE0) drops every frame but the UIDE answer.
     bool communicationEnabled() const { return communicationEnabled_.load(std::memory_order_relaxed); }
     void setCommunicationEnabled(bool enabled);
-    // UISN: whether the settings of the display are open, so the SHIFT/WIDTH knob works there.
-    void setSettingsOpen(bool open, uint64_t nowUs);
-    bool settingsOpen(uint64_t nowUs) const { return nowUs < settingsOpenUntilUs_.load(std::memory_order_relaxed); }
+    // UISN: what the SHIFT/WIDTH knob works on at the display, for the next KNOB_LEASE_US.
+    void setKnobUse(KnobUse use, uint64_t nowUs);
+    KnobUse knobUse(uint64_t nowUs) const
+    {
+        return nowUs < knobUseUntilUs_.load(std::memory_order_acquire) ? knobUse_.load(std::memory_order_relaxed)
+                                                                       : KnobUse::None;
+    }
     // UIKN: written whatever UIDE says, as the user must be able to leave the settings.
     // delta: clicks of Width and Shift, at most MAX_KNOB_CLICKS per frame.
     static constexpr int32_t MAX_KNOB_CLICKS = 9;
@@ -99,9 +106,10 @@ private:
     std::atomic<ISerialChannel *> uart_{nullptr};
     std::atomic<uint64_t> lastFailureLogUs_{0};
     std::atomic<bool> communicationEnabled_{true};
-    std::atomic<bool> awake_{true};       // Screensaver state as the display last reported it
-    std::atomic<uint64_t> lastUipsUs_{0}; // Last UIPS1;/UIPS; sent, for the wake debounce and query interval
-    std::atomic<uint64_t> settingsOpenUntilUs_{0};
+    std::atomic<bool> awake_{true};               // Screensaver state as the display last reported it
+    std::atomic<uint64_t> lastUipsUs_{0};         // Last UIPS1;/UIPS; sent, for the wake debounce and query interval
+    std::atomic<KnobUse> knobUse_{KnobUse::None}; // Counts until knobUseUntilUs_
+    std::atomic<uint64_t> knobUseUntilUs_{0};
 
     static constexpr const char *TAG = "DisplaySink";
 };
