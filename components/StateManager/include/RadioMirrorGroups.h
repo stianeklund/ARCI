@@ -29,7 +29,7 @@ struct VfoMirror {
 // Receiver: antenna, front end, gains, filters, AGC, noise and notch processing
 struct RxMirror {
     std::atomic<int> ifShiftValue{0};         // IF shift value
-    std::atomic<uint8_t> mainAntenna{0};      // Main antenna (0=ANT1, 1=ANT2)
+    std::atomic<uint8_t> mainAntenna{0};      // Main antenna (0=not reported yet, 1=ANT1, 2=ANT2)
     std::atomic<bool> rxAnt{false};           // RX antenna setting
     std::atomic<bool> attenuator{false};      // Attenuator on/off
     std::atomic<bool> preAmplifier{false};    // Pre-amplifier

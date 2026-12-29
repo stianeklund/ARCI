@@ -2335,6 +2335,40 @@ void test_c1_ac_three_digit_fields()
     TEST_ASSERT_TRUE(c1Sent(*mockRadioSerial, "AC011;"));
 }
 
+// AN: the radio counts the antennas 1 and 2, not 0 and 1 as in Kenwood's reference.
+void test_c1_an_counts_the_antennas_from_one()
+{
+    c1Reset();
+    auto &state = testRadioManager->getState();
+    testRadioManager->getRemoteCATHandler().parseMessage("AN100;");
+    TEST_ASSERT_EQUAL_UINT8(1, state.rx.mainAntenna.load());
+
+    testRadioManager->getRemoteCATHandler().parseMessage("AN211;");
+    TEST_ASSERT_EQUAL_UINT8(2, state.rx.mainAntenna.load());
+    TEST_ASSERT_TRUE(state.rx.rxAnt.load());
+    TEST_ASSERT_TRUE(state.tx.drvOut.load());
+
+    testRadioManager->getLocalCATHandler().parseMessage("AN;");
+    TEST_ASSERT_TRUE(c1Sent(*mockUsbSerial, "AN211;"));
+
+    testRadioManager->getLocalCATHandler().parseMessage("AN299;");
+    TEST_ASSERT_TRUE(c1Sent(*mockRadioSerial, "AN299;"));
+}
+
+// AN: a set that leaves the antenna alone does not make it known, so the next read asks the radio.
+void test_c1_an_no_change_before_the_first_answer()
+{
+    c1Reset();
+    auto &state = testRadioManager->getState();
+    state.rx.mainAntenna.store(0);
+    testRadioManager->getLocalCATHandler().parseMessage("AN911;");
+    TEST_ASSERT_TRUE(c1Sent(*mockRadioSerial, "AN911;"));
+
+    testRadioManager->getLocalCATHandler().parseMessage("AN;");
+    TEST_ASSERT_TRUE(c1Sent(*mockRadioSerial, "AN;"));
+    TEST_ASSERT_FALSE(c1SentPrefix(*mockUsbSerial, "AN0"));
+}
+
 // P1e: an all-zero SU set is a set, forwarded with all 13 flags (not "SU0;").
 void test_c1_su_set_keeps_width()
 {
@@ -2410,6 +2444,8 @@ void run_audit_ws_c1_tests()
     RUN_TEST(test_c1_vg_uses_single_three_digit_field);
     RUN_TEST(test_c1_mr_read_forwarded_not_fabricated);
     RUN_TEST(test_c1_ac_three_digit_fields);
+    RUN_TEST(test_c1_an_counts_the_antennas_from_one);
+    RUN_TEST(test_c1_an_no_change_before_the_first_answer);
     RUN_TEST(test_c1_su_set_keeps_width);
     RUN_TEST(test_c1_ur_ut_full_band_block);
     RUN_TEST(test_c1_eq_read_and_answer_shape);

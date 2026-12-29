@@ -119,7 +119,7 @@
       "read",
       "answer"
     ],
-    "notes": "Enter only parameters you change; use 9 for 'no change'. In TS‑590SG, when DRV is configured as ANT Out, P3 shows antenna output ON/OFF. In answers P1–P3 are never 9.",
+    "notes": "Enter only parameters you change; use 9 for 'no change'. In TS‑590SG, when DRV is configured as ANT Out, P3 shows antenna output ON/OFF. The Kenwood PC command reference says P1 is 0 for ANT1 and 1 for ANT2, but the radio uses 1 and 2 (seen on a TS-590SG; Hamlib uses the same). In answers P1–P3 are never 9.",
     "formats": {
       "set": "ANP1P2P3;",
       "read": "AN;",
@@ -131,8 +131,8 @@
         "width": 1,
         "type": "enum",
         "enum": {
-          "0": "ANT1",
-          "1": "ANT2",
+          "1": "ANT1",
+          "2": "ANT2",
           "9": "No change (set only)"
         },
         "description": "Main antenna connector selection"
