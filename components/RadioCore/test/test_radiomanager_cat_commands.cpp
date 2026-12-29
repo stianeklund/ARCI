@@ -5,6 +5,7 @@
 #include <charconv>
 #include <memory>
 #include "../../SerialHandler/include/SerialHandler.h"
+#include "../include/ForwardingPolicy.h"
 #include "../include/RadioManager.h"
 #include "esp_log.h"
 #include "unity.h"
@@ -98,6 +99,12 @@ void setUpTestRadioManager()
     state.catPorts[radio::CatPort::Tcp0].aiMode.store(radio::AiMode::Off);
     state.catPorts[radio::CatPort::Tcp1].aiMode.store(radio::AiMode::Off);
     state.catPorts[radio::CatPort::Display].aiMode.store(radio::AiMode::On);
+
+    // The S-meter value and rate limit of the test before: a fast run starts the next test
+    // within the rate limit, and its first SM would be held back.
+    for (const radio::CatPort port : radio::ALL_CAT_PORTS) {
+        radio::ForwardingPolicy::invalidateDedup("SM00000;", state.catPorts[port].forward);
+    }
 
     // General isolation for band/memory tests.
     state.vfo.bandNumber.store(0);
